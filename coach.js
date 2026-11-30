@@ -174,8 +174,10 @@
     if (!previewEl) previewEl = el("aside", { class: "preview", "aria-label": "Workout preview" });
     const stage = $("stage");
     if (!active || kpiOpen || speedOpen || logOpen || teamOpen || mocapOpen) { previewEl.remove(); return; }
-    if (!previewEl.isConnected) stage.append(previewEl);
     const p = previews.get(active);
+    stage.classList.toggle("velo-wide", !!(p && p.wide)); // a velocity day (its sheet, a column a ball) takes the whole width
+    if (p && p.wide) { previewEl.remove(); return; }
+    if (!previewEl.isConnected) stage.append(previewEl);
     const a = byId(active) || { name: "" };
     if (!p) { previewEl.replaceChildren(el("h3", null, a.name), el("p", { class: "pv-sub" }, "Loading…")); return; }
     previewEl.replaceChildren(...[

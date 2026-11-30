@@ -70,6 +70,7 @@
 <script src="holiday.js"></script>
 <script src="tour.js"></script>
 <script src="program_rx.js"></script>
+<script src="velocity_day.js"></script>
 <script src="program_results.js"></script>
 <script src="reports_engine.js"></script>
 <script src="whats_new.js"></script>
@@ -842,7 +843,7 @@ const EXERCISE_LATERALITY = ["Bilateral", "Unilateral"];
 const EXERCISE_EQUIPMENT = [...window.EquipmentCheck.LIST, "Bodyweight"];
 // Extra tags an exercise can carry on top of its tier: Arm Care (scap, forearm or rotator cuff work, whatever
 // tier the exercise is) and Elbow Enforcer (the EE series).
-const EXERCISE_EXTRA_TAGS = ["Arm Care", "Elbow Enforcer"];
+const EXERCISE_EXTRA_TAGS = ["Arm Care", "Elbow Enforcer", "Velocity Drill"];
 const exerciseTags = (e) => [...new Set([e.tier, ...(e.tags || []), e.pattern, e.region, e.laterality, ...(e.equipment || [])].filter(Boolean))];
 
 // Turns a YouTube or Vimeo link (including YouTube Shorts) into its embeddable player address; null for anything else.
@@ -7467,7 +7468,7 @@ function TestingSummary({ athleteId, range }) {
   if (!entries) return null;
   const from = rangeCutoffKey(range), to = rangeEndKey(range);
   const shown = entries.filter((e) => e.kpiId && e.date && (!from || e.date >= from) && (!to || e.date <= to));
-  if (!shown.length) return <div className="empty-state">No testing results in {rangeLabel(range).toLowerCase()}.</div>;
+  if (!shown.length) return <div className="empty-state">No testing results ({rangeLabel(range)}).</div>;
   const num = (v) => { const x = parseFloat(v); return Number.isFinite(x) ? x : null; };
   const valOf = (e) => { const b = num(e.best); if (b != null) return b; const t = (Array.isArray(e.trials) && e.trials.length ? e.trials : [e.value]).map(num).filter((x) => x != null); return t.length ? (e.better === "lower" ? Math.min(...t) : Math.max(...t)) : null; };
   const byTest = new Map();

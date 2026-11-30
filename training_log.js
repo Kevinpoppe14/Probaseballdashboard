@@ -60,6 +60,18 @@
             if (edt) seen(edt.at);
             groups.unshift({ rx: `EDT ${Rx.edtMinutes(e)} min`, fail: false, weight: "", reps: edt ? edt.value : "", at: edt ? edt.at : null, source: edt ? edt.source || "" : "", est: null, text: edt ? `${edt.value} sets` : "" });
           }
+          // a velocity drill (velocity_day.js): every throw's mph, with the peak and average
+          const VD = window.VeloDay;
+          if (VD && VD.is(e)) {
+            const get = (k) => (logged[k] || {}).value || "";
+            const dk = get(VD.key(e, "drill")), drill = dk && store.allExercises().find((x) => VD.drillKey(x.id) === dk);
+            const text = VD.text(e, get) && `${drill ? `${drill.name}: ` : ""}${VD.text(e, get)}`;
+            let at = null, source = "";
+            for (let k = 1; k <= VD.MAX_REPS; k++) { const x = logged[VD.key(e, k)]; if (x && x.value) { seen(x.at); if (!at || x.at > at) { at = x.at; source = x.source || ""; } } }
+            groups.splice(0, groups.length, { rx: VD.ball(e), fail: false, weight: text ? "mph" : "", reps: "", at, source, est: null, text });
+            const day = VD.day(e, get); // session type, intent, soreness and notes, kept on the day's first drill
+            if (day) groups.push({ rx: "Session", fail: false, weight: day, reps: "", at, source, est: null, text: day });
+          }
           if (e._coach) seen(e._coach.at);
           return { label: labels[ei], name: e.name, coach: e._coach || null, groups, done: groups.some((g) => g.weight || g.reps) };
         });

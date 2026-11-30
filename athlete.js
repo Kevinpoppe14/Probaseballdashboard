@@ -947,6 +947,7 @@
   const UNLOADED = /sprint|\brun\b|running|jog|shuffle|skip|carioca|bound|hop|jump|mobility|stretch|breath|plank|bird dog|dead bug|walk|march|crawl|acceleration|flying|pogo|agility|cone|start\b|warm-?up|foam roll|90\/90|cat cow|t-spine|thoracic/i;
   const unloaded = (item, e) => {
     const name = e.name || "";
+    if (VD.is(e)) return true; // a velocity drill: its mph has boxes of its own
     if (e.section) return true; // a drill on a speed day: nothing to weigh (a best time, if asked for, has its own box)
     if (LOADED.test(name)) return false;
     return String(item.program.id || "").startsWith("gspeed-") || UNLOADED.test(name);
@@ -1270,7 +1271,7 @@
     const summary = el("button", { class: "blk-sum", onclick: () => { openBlocks.add(id); update(); } },
       el("span", { class: "blk-check", "aria-hidden": "true" }, "✓"),
       el("span", { class: "blk-letter" }, b.letter),
-      el("span", { class: "blk-names" }, b.rows.map((e) => e.name.trim()).join(" · ")),
+      el("span", { class: "blk-names" }, b.velo ? null : b.rows.map((e) => e.name.trim()).join(" · ")),
       el("span", { class: "blk-open" }, "Show"));
     const doneBtn = el("button", { class: "blk-done", onclick: () => {
       if (!isDone()) {
@@ -1283,12 +1284,286 @@
       const done = isDone();
       b.card.classList.toggle("done", done);
       b.card.classList.toggle("folded", done && !openBlocks.has(id));
+      if (b.velo) summary.querySelector(".blk-names").textContent = b.rows.map((e) => { const x = VD.stats(VD.reps(e, (k) => logged(pid, k))); return x ? `${VD.ball(e)} ${VD.nice(x.peak)}` : null; }).filter(Boolean).join(" · ");
       doneBtn.textContent = done ? "Fold up" : `✓ Done with ${b.letter}`;
     };
     b.card.prepend(summary);
     b.card.append(el("div", { class: "blk-foot" }, doneBtn));
     derived.push(update); // weights written in anywhere can finish the block
     update();
+  }
+
+  // ---- Velocity Day (velocity_day.js) -------------------------------------------------------------------
+  // A day's velocity drills (one per ball weight) share one card: for each ball, the drill thrown (a drop-down of the
+  // library's "Velocity Drill" exercises; a coach can add one), a box for each throw's mph with + for another, and the
+  // peak and average. Session type, intent, soreness and notes for the day, what to watch for, and the days before it.
+  // The athlete's phone and Coach Mode write to the same log, so either can enter the numbers.
+  const VD = window.VeloDay;
+  let veloDrills = null; // [{ id, key, name, videoUrl, cues }], read the first time a velocity day is shown
+  let veloLoading = false, veloTimer = null;
+  const VELO_TYPES = ["Pull Downs", "Baseline", "Hybrid"];
+  const VELO_INTENTS = ["100%", "95%", "90%", "85%", "80%"];
+  function setVeloDrills(list) {
+    veloDrills = list.filter((d) => (d.name || "").trim()).map((d) => ({ ...d, key: VD.drillKey(d.id) })).sort((a, b) => a.name.localeCompare(b.name));
+    veloDrills.forEach((d) => {
+      const known = exerciseInfo(d.name);
+      if (!known) data.exercises.push({ name: d.name, videoUrl: d.videoUrl, cues: d.cues });
+      else if (!known.videoUrl && d.videoUrl) known.videoUrl = d.videoUrl;
+    });
+  }
+  async function loadVeloDrills() {
+    if (veloDrills || veloLoading) return;
+    veloLoading = true;
+    let list = null;
+    try {
+      if (coachId) {
+        const { data: rows } = await sb.from("exercises").select("id,data").contains("data", { tags: [VD.TAG] }).limit(300);
+        if (rows) list = rows.map((r) => ({ id: r.id, name: r.data.name || "", videoUrl: r.data.videoUrl || "", cues: r.data.cues || "" }));
+      } else if (token) {
+        const r = await fetch(`/api/velo-drills?t=${encodeURIComponent(token)}`);
+        if (r.ok) list = (await r.json()).drills || [];
+      }
+    } catch (e) { list = null; }
+    if (!list) { setTimeout(() => { veloLoading = false; }, 15000); return; } // tried again the next time the day is drawn
+    veloLoading = false;
+    setVeloDrills(list);
+    derived.forEach((fn) => fn());
+  }
+  // the drill being thrown: the one picked for the day, else the exercise itself
+  const veloName = (pid, e) => {
+    const k = logged(pid, VD.key(e, "drill")), d = k && (veloDrills || []).find((x) => x.key === k);
+    return ((d && d.name) || e.name || "").trim();
+  };
+  // every velocity day on the plan with a throw logged, newest first
+  function veloDays() {
+    const out = [], seen = new Set();
+    (plan.blocks || []).filter((b) => b.programId && !seen.has(b.programId) && seen.add(b.programId)).forEach((b) => {
+      const program = programById(b.programId);
+      ((program && program.weeks) || []).forEach((w, wi) => (w.sessions || []).forEach((s) => {
+        const rows = (s.exercises || []).filter((e) => (e.name || "").trim() && VD.is(e));
+        if (!rows.length) return;
+        const get = (k) => logged(b.programId, k);
+        const st = new Map();
+        let at = "";
+        rows.forEach((e) => {
+          const x = VD.stats(VD.reps(e, get));
+          if (x) st.set(VD.ball(e), x);
+          for (let n = 1; n <= VD.MAX_REPS; n += 1) { const t = get(VD.key(e, n)) && logTimes[`${b.programId}|${VD.key(e, n)}`]; if (t && t > at) at = t; }
+        });
+        if (!st.size) return;
+        const wk = parseISO(plan.startDate);
+        wk.setDate(wk.getDate() + (b.start + wi) * 7);
+        out.push({ date: s.date || (at ? localDay(new Date(at)) : localDay(wk)), id: rows[0].id, stats: st, sore: get(VD.key(rows[0], "sore")), type: get(VD.key(rows[0], "type")) });
+      }));
+    });
+    return out.sort((a, b) => b.date.localeCompare(a.date));
+  }
+  function veloCard(item, si, rows) {
+    const pid = item.program.id, first = rows[0], get = (k) => logged(pid, k);
+    const s = (item.week.sessions || [])[si] || {};
+    loadVeloDrills();
+    const myDate = s.date || localDay();
+    const past = veloDays().filter((d) => d.id !== first.id && d.date <= myDate);
+    const prev = past[0] || null;
+    const best = new Map(); // ball -> best peak on an earlier day
+    past.forEach((d) => d.stats.forEach((x, b) => { if (!(best.get(b) >= x.peak)) best.set(b, x.peak); }));
+    const md = (iso) => parseISO(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const pick = (label, part, options, blank) => {
+      const sel = el("select", { "aria-label": label }, blank != null ? el("option", { value: "" }, blank) : null, options.map((o) => el("option", { value: o }, o)));
+      const draw = () => { if (document.activeElement !== sel) sel.value = get(VD.key(first, part)) || (blank != null ? "" : options[0]); };
+      sel.addEventListener("change", () => { const v = sel.value; sel.blur(); save(pid, VD.key(first, part), v); });
+      draw();
+      derived.push(draw);
+      return el("label", { class: "velo-pick" }, el("span", null, label), sel);
+    };
+
+    const alerts = el("div", { class: "velo-alerts" });
+    const drawAlerts = () => {
+      const list = [];
+      const sore = parseFloat(get(VD.key(first, "sore")));
+      if (sore > 4) list.push(`Soreness is ${sore}/10. Over 4: cap intent at 80% or deload.`);
+      if (prev) {
+        rows.forEach((e) => {
+          const now = VD.stats(VD.reps(e, get)), was = prev.stats.get(VD.ball(e));
+          const full = VD.reps(e, get).filter(Boolean).length >= VD.opensWith(e); // after all its throws, not the first
+          if (full && now && was && was.peak - now.peak > 3) list.push(`${VD.ball(e)} peak is down ${VD.nice(was.peak - now.peak)} mph from ${md(prev.date)}. Over 3: cap intent at 80% or deload.`);
+        });
+        const days = Math.round((parseISO(myDate) - parseISO(prev.date)) / 864e5);
+        if (days < 3) list.push(`The last velocity day was ${days === 0 ? "the same day" : `${days} day${days === 1 ? "" : "s"} before`} (${md(prev.date)}). Space 100% days at least 72 hours apart.`);
+      }
+      alerts.replaceChildren(...list.map((t) => el("div", null, `⚠ ${t}`)));
+    };
+
+    const balls = rows.map((e) => {
+      const ball = VD.ball(e);
+      const sel = el("select", { class: "velo-drill", "aria-label": `Drill for the ${ball} ball` });
+      const drawSel = () => {
+        if (document.activeElement === sel) return;
+        const own = (e.name || "").trim(), list = (veloDrills || []).filter((d) => nameKey(d.name) !== nameKey(own));
+        sel.replaceChildren(...[el("option", { value: "" }, own), ...list.map((d) => el("option", { value: d.key }, d.name)), canFilm ? el("option", { value: "+" }, "+ Drill…") : null].filter(Boolean));
+        const k = get(VD.key(e, "drill"));
+        sel.value = k && list.some((d) => d.key === k) ? k : "";
+      };
+      const vid = el("span", { class: "velo-vid" });
+      let vidShows = null;
+      const drawVid = () => {
+        const name = veloName(pid, e), info = exerciseInfo(name);
+        const now = `${name}|${info ? `${info.videoUrl}|${info.cues}` : ""}`;
+        if (now === vidShows) return;
+        vidShows = now;
+        const film = () => { const b = el("button", { class: "film", title: `Film a video for ${name}`, "aria-label": `Film a video for ${name}`, onclick: () => filmVideo({ name }) }); b.innerHTML = CAMERA; return b; };
+        vid.replaceChildren(...[
+          info && (info.videoUrl || info.cues) ? el("button", { class: "velo-play", title: `Watch ${name}`, "aria-label": `Watch ${name}`, onclick: () => openVideo(info) }, "▶") : null,
+          canFilm && !(info && info.videoUrl) ? film() : null].filter(Boolean));
+      };
+      sel.addEventListener("change", () => {
+        const v = sel.value;
+        sel.blur();
+        if (v === "+") { drawSel(); addVeloDrill((d) => save(pid, VD.key(e, "drill"), nameKey(d.name) === nameKey(e.name) ? "" : d.key)); return; }
+        save(pid, VD.key(e, "drill"), v);
+      });
+
+      const boxes = el("div", { class: "velo-reps" }), sum = el("div", { class: "velo-sum" });
+      let shownReps = Math.max(VD.opensWith(e), VD.reps(e, get).length);
+      const inputs = [];
+      const add = el("button", { class: "velo-add", title: "Add a throw", "aria-label": `Add a throw with the ${ball} ball`, onclick: () => { shownReps += 1; drawBoxes(); inputs[inputs.length - 1].focus(); } }, "+ Rep");
+      const drawBoxes = () => {
+        while (inputs.length < shownReps) {
+          const k = VD.key(e, inputs.length + 1);
+          const box = el("input", { type: "text", inputmode: "decimal", enterkeyhint: "next", placeholder: "mph", autocomplete: "off", maxlength: "5", "aria-label": `${ball} throw ${inputs.length + 1}, mph`, value: get(k) });
+          box.addEventListener("focus", () => box.select());
+          box.addEventListener("blur", () => {
+            const t = box.value.trim().replace(",", "."), v = Number(t);
+            if (t && !(v >= 20 && v <= 130)) { showStatus("Enter a velocity in mph"); box.value = get(k); return; }
+            box.value = t ? `${Math.round(v * 10) / 10}` : "";
+            save(pid, k, box.value);
+          });
+          box.addEventListener("keydown", (ev) => {
+            if (ev.key !== "Enter") return;
+            ev.preventDefault();
+            const all = [...document.querySelectorAll(".velo-reps input")], next = all[all.indexOf(box) + 1];
+            if (next) next.focus(); else box.blur();
+          });
+          inputs.push(box);
+        }
+        boxes.replaceChildren(...inputs);
+        if (inputs.length < VD.MAX_REPS) boxes.append(add);
+      };
+      const refresh = () => {
+        const vals = VD.reps(e, get), x = VD.stats(vals), b = best.get(ball), was = prev && prev.stats.get(ball);
+        if (vals.length > shownReps) { shownReps = vals.length; drawBoxes(); }
+        inputs.forEach((box, i) => { if (document.activeElement !== box) box.value = vals[i] || ""; });
+        sum.replaceChildren(...[
+          el("span", null, el("small", null, "Peak"), el("b", null, x ? VD.nice(x.peak) : "–")),
+          el("span", null, el("small", null, "Avg"), el("b", null, x ? VD.nice(x.avg) : "–")),
+          x && b != null && x.peak > b ? el("em", { class: "pr" }, "PR") : null,
+          was ? el("em", null, `${md(prev.date)}: ${VD.nice(was.peak)}`) : null].filter(Boolean));
+        drawSel();
+        drawVid();
+      };
+      drawBoxes();
+      refresh();
+      derived.push(refresh);
+      return el("div", { class: "velo-ball" },
+        el("div", { class: "velo-oz" }, ball),
+        el("div", { class: "velo-line" }, sel, vid),
+        boxes, sum,
+        e.notes && e !== first ? el("div", { class: "notes coach-note" }, e.notes) : null);
+    });
+
+    const note = el("textarea", { rows: 2, placeholder: "Session notes", "aria-label": "Session notes", maxlength: "240" });
+    const readNote = () => VD.readNote(first, get);
+    note.value = readNote();
+    note.addEventListener("blur", () => {
+      if (note.value.trim().replace(/\s+/g, " ") === readNote()) return;
+      const parts = VD.splitNote(note.value);
+      for (let i = 0; i < VD.NOTE_KEYS; i += 1) save(pid, VD.key(first, `n${i}`), parts[i] || "");
+    });
+    derived.push(() => { if (document.activeElement !== note) note.value = readNote(); });
+    drawAlerts();
+    derived.push(drawAlerts);
+    // the days before, as on the paper log: a row a day, each ball's peak / average
+    const hist = past.slice(0, 12);
+    const table = hist.length ? el("div", { class: "velo-hist" }, el("table", null,
+      el("thead", null, el("tr", null, el("th", null, "Peak / avg"), rows.map((e) => el("th", null, VD.ball(e))), el("th", null, "Sore"))),
+      el("tbody", null, hist.map((d) => el("tr", null,
+        el("td", null, md(d.date), d.type && d.type !== VELO_TYPES[0] ? el("small", null, ` ${d.type}`) : null),
+        rows.map((e) => { const x = d.stats.get(VD.ball(e)); return el("td", null, x ? `${VD.nice(x.peak)} / ${VD.nice(x.avg)}` : "–"); }),
+        el("td", null, d.sore || "–")))))) : null;
+    const protocol = (first.notes || "").trim();
+    return el("div", { class: "group velo" }, el("div", { class: "ex" },
+      el("div", { class: "velo-head" }, el("strong", null, first.fromSeries || "Velocity Day"),
+        el("div", { class: "velo-picks" },
+          pick("Session", "type", VELO_TYPES),
+          pick("Intent", "intent", VELO_INTENTS),
+          pick("Soreness", "sore", Array.from({ length: 10 }, (_, i) => String(i + 1)), "1–10"))),
+      alerts,
+      el("div", { class: "velo-balls" }, balls),
+      note,
+      protocol ? el("details", { class: "velo-protocol" }, el("summary", null, "Protocol and recovery rule"), el("div", null, protocol)) : null,
+      table));
+  }
+  // + Drill (a coach): the exercise library gets it, tagged for this list, and a video can be filmed for it
+  function addVeloDrill(done) {
+    const name = el("input", { type: "text", class: "swap-name", placeholder: "Drill name", autocomplete: "off", autocapitalize: "words", "aria-label": "Drill name" });
+    const msg = el("div", { class: "swap-note" });
+    const go = el("button", { class: "primary", onclick: async () => {
+      const clean = name.value.trim().replace(/\s+/g, " ").slice(0, 80);
+      if (!clean) { msg.textContent = "Type a name."; return; }
+      go.disabled = true;
+      msg.textContent = "Adding…";
+      try {
+        const row = await window.ExerciseVideo.find(clean); // one already in the library is just put in the list
+        const id = row ? row.id : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        const rec = row ? { ...row.data, tags: [...new Set([...(row.data.tags || []), VD.TAG])] }
+          : { name: clean, videoUrl: "", tier: "", pattern: "", region: "", laterality: "", equipment: [], tags: [VD.TAG], cues: "" };
+        const { error } = await sb.from("exercises").upsert({ id, data: rec });
+        if (error) throw error;
+        setVeloDrills([...(veloDrills || []).filter((d) => d.id !== id), { id, name: rec.name, videoUrl: rec.videoUrl || "", cues: rec.cues || "" }]);
+        closeVideo();
+        done(veloDrills.find((d) => d.id === id));
+        derived.forEach((fn) => fn());
+        showStatus("Added to the exercise library");
+        if (!rec.videoUrl) veloVideo(rec.name);
+      } catch (e) { go.disabled = false; msg.textContent = "Could not add it. Check your connection and try again."; }
+    } }, "Add drill");
+    name.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go.click(); });
+    overlay.replaceChildren(el("div", { class: "sheet" },
+      el("button", { class: "close", "aria-label": "Close", onclick: closeVideo }, "×"),
+      el("h2", null, "Add a drill"),
+      el("div", { class: "swap-coach" }, "It goes in the exercise library and in this list for everyone."),
+      name, msg,
+      el("div", { class: "swap-actions" }, go, el("button", { onclick: closeVideo }, "Cancel"))));
+    overlay.className = "overlay show";
+    name.focus();
+  }
+  function veloVideo(name) {
+    overlay.replaceChildren(el("div", { class: "sheet" },
+      el("button", { class: "close", "aria-label": "Close", onclick: closeVideo }, "×"),
+      el("h2", null, "Add a video?"),
+      el("div", { class: "swap-coach" }, `“${name}” is in the library. Add a video now, or later with the camera button beside it.`),
+      el("div", { class: "swap-actions" }, el("button", { class: "primary", onclick: () => filmVideo({ name }) }, "Add a video"), el("button", { onclick: closeVideo }, "Not now"))));
+    overlay.className = "overlay show";
+  }
+  // Coach Mode keeps up with what the athlete writes in on their own phone while the day is open
+  function veloFollow(pid, rows) {
+    clearInterval(veloTimer);
+    veloTimer = null;
+    if (!coachId) return;
+    const pre = rows.map((e) => `${e.id}|v|`);
+    veloTimer = setInterval(async () => {
+      if (document.visibilityState !== "visible" || (window.frameElement && window.frameElement.hidden) || pending.size) return;
+      const { data: got, error } = await sb.from("athlete_logs").select("key,value").eq("athlete_id", String(coachId)).eq("program_id", String(pid)).like("key", "%|v|%").limit(1000);
+      if (error || !got || pending.size) return;
+      const one = (plan.programLog[pid] = plan.programLog[pid] || {});
+      let changed = false;
+      got.forEach((r) => {
+        if (!pre.some((p) => r.key.startsWith(p)) || (one[r.key] || "") === (r.value || "")) return;
+        changed = true;
+        if (r.value) one[r.key] = r.value; else delete one[r.key];
+      });
+      if (changed) derived.forEach((fn) => fn());
+    }, 10000);
   }
 
   function setBox(item, si, e, g, gi) {
@@ -1531,12 +1806,17 @@
             [wk, rk].forEach((k) => { const at = logTimes[`${b.programId}|${k}`]; if (log[k] && at && at > latest) latest = at; });
             return wt || rp ? Rx.loggedText(e, g, wt, rp).replace(" x ", " × ") : null;
           }).filter(Boolean);
+          if (VD.is(e)) { // a velocity drill: the mph thrown
+            const t = VD.text(e, (k) => log[k]);
+            if (t) sets.push(t);
+            for (let n = 1; n <= VD.MAX_REPS; n += 1) { const at = log[VD.key(e, n)] && logTimes[`${b.programId}|${VD.key(e, n)}`]; if (at && at > latest) latest = at; }
+          }
           const ek = Rx.edtMinutes(e) ? Rx.edtKey(e) : null; // an EDT block's sets, on the exercise with its note
           if (ek && log[ek]) {
             sets.unshift(`EDT ${Rx.edtMinutes(e)} min: ${log[ek]} sets`);
             const at = logTimes[`${b.programId}|${ek}`]; if (at && at > latest) latest = at;
           }
-          return { label: labels[ei] || "", name: e.name.trim(), sets };
+          return { label: labels[ei] || "", name: VD.is(e) ? `${VD.ball(e)} · ${e.name.trim()}` : e.name.trim(), sets };
         });
         const markKey = `session-${wi}-${si}|0`, marked = !!log[markKey];
         if (!marked && !done.some((r) => r.sets.length)) return;
@@ -3816,6 +4096,8 @@
 
   function render() {
     derived = [];
+    clearInterval(veloTimer);
+    document.body.classList.remove("velo-wide");
     if (view === "equipment") {
       // the first time through there is no menu: the survey comes before anything else
       app.replaceChildren(el("div", { class: "top" }, el("div", { class: "brand" }, logo(), el("div", { class: "who" }, data.athlete.name || "My Equipment"))), equipmentView(), equipment.surveyedAt && plan ? menu() : "");
@@ -3949,7 +4231,7 @@
           warmup: s ? (s.warmup || "").trim() : "",
           day: s && s.name ? s.name : `Day ${dayIdx + 1}`, week: item.week.name || `Week ${item.weekNo}`, hasDay: !!s,
           done: !!s && !!logged(item.program.id, sessionKey(item, dayIdx)),
-          rows: previewRows(),
+          rows: previewRows(), wide: rows.some(VD.is), // a velocity day takes the whole width (the sheet, a column a ball)
         }, window.location.origin);
       }
       let group = null;
@@ -3998,6 +4280,17 @@
         });
       }
       else rows.forEach((e, ei) => {
+        if (VD.is(e)) { // Velocity Day: the day's velocity drills in one card, where the first of them comes
+          const velo = rows.filter(VD.is);
+          if (e !== velo[0]) return;
+          const card = veloCard(item, dayIdx, velo);
+          main.append(card);
+          blocks.push({ card, rows: velo, letter: "Velocity Day", velo: true });
+          group = null;
+          if (coachId) document.body.classList.add("velo-wide");
+          veloFollow(item.program.id, velo);
+          return;
+        }
         if (!group || !(ei > 0 && e.linked)) { // a superset shares one card
           group = el("div", { class: "group" });
           main.append(group);
@@ -4020,7 +4313,7 @@
           canSendChecks() ? checkLine(item, e) : null,
           groups.length ? el("div", { class: "sets" }, groups.map((g, gi) => setBox(item, dayIdx, e, g, gi))) : null));
       });
-      blocks.forEach((b) => { if (!b.card.classList.contains("spd")) edtBar(item, b); foldable(item, dayIdx, b); });
+      blocks.forEach((b) => { if (!b.card.classList.contains("spd") && !b.velo) edtBar(item, b); foldable(item, dayIdx, b); });
       // end of the day: mark the session as done
       if (rows.length) {
         const done = logged(item.program.id, sessionKey(item, dayIdx));

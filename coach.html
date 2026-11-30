@@ -223,6 +223,8 @@
     .board.pv-closed .stage { --page: min(680px, 100%); }
     .board.pv-closed .stage iframe { left: 50%; transform: translateX(-50%); border-left: 1px solid var(--border); }
   }
+  /* a velocity day (its sheet, a column a ball) takes the whole width; nothing beside it */
+  .stage.velo-wide iframe, .board.pv-closed .stage.velo-wide iframe { left: 0; transform: none; width: 100%; max-width: none; }
   /* phone: the athletes become a strip across the top */
   @media (max-width: 780px) {
     .board { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
