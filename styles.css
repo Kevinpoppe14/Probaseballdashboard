@@ -4734,7 +4734,7 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
 @media print { .tr-pick { display: none !important; } }
 
 /* Team Report: the testing table under Performance Metrics */
-.ts-table { font-size: 12px; width: 100%; }
+.ts-table { display: table; font-size: 12px; width: 100%; }
 .ts-table td, .ts-table th { padding: 4px 8px; }
 .ts-table td small { color: var(--text-dim); font-size: 10.5px; }
 .ts-table .ts-up { color: var(--good); font-weight: 600; }
@@ -4742,7 +4742,7 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
 
 /* the timeline laid out for a page (layoutTimelineForPage): narrower weeks, so smaller dates and two-line labels */
 .period-split-rows > div + div { margin-top: 14px; }
-.period-split-rows .period-week { font-size: 9px; }
+.period-split-rows .period-week { font-size: 9px; line-height: 1.2; padding: 3px 0 7px; }
 .period-split-rows .period-week strong { font-size: 9.5px; }
 .period-split-rows .period-block { height: 32px; margin-top: -2px; padding: 0 5px; font-size: 10px; line-height: 1.2; overflow: hidden; }
 .period-split-rows .period-block-label { white-space: normal; text-overflow: clip; overflow: visible; }
@@ -4767,5 +4767,5 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
   .report-sheet .ts-table { width: 100% !important; max-width: none !important; }
   .report-sheet .ts-table td, .report-sheet .ts-table th { padding: 3px 8px !important; }
   .report-sheet .period-ro-block, .report-sheet .period-ro-block * { color: #fff !important; }
-  .report-sheet .period-ro-block { white-space: normal !important; font-size: 9px !important; line-height: 1.05 !important; display: flex; align-items: center; padding: 0 4px !important; }
+  .report-sheet .period-ro-block { white-space: normal !important; font-size: 8.5px !important; line-height: 1.1 !important; height: 25px !important; margin-top: -2px; padding: 0 3px 2px !important; display: flex; align-items: center; text-decoration: none !important; }
 }
