@@ -973,6 +973,10 @@
   }
 
   // Read-only, fluid-width copy of the timeline for the player profile and team report.
+  // a block's name for a space one week wide: the usual short forms of the long words
+  const SHORT_WORDS = [[/acceleration/gi, "Accel"], [/deceleration/gi, "Decel"], [/velocity/gi, "Velo"], [/accumulation/gi, "Accum"], [/transmutation/gi, "Transm"], [/intensification/gi, "Intens"], [/realization/gi, "Realiz"], [/curvilinear/gi, "Curv"], [/restoration/gi, "Restore"], [/movement/gi, "Move"], [/compliance/gi, "Compl"], [/in-season/gi, "In Seas"], [/spring training/gi, "Spring"]];
+  const shortBlockName = (text) => SHORT_WORDS.reduce((t, [re, s]) => t.replace(re, s), text || "");
+  window.shortBlockName = shortBlockName;
   function ReadonlyTimeline({ plan, athlete }) {
     const p = planProgress(plan);
     const lanes = plan.lanes.filter((l) => plan.blocks.some((b) => b.lane === l.id));
@@ -1037,7 +1041,7 @@
                           onClick={programById(b.programId) ? () => setOpenBlock(b.id) : undefined}
                           data-has-program={programById(b.programId) ? "1" : undefined}
                         >
-                          {b.label || <em>Untitled</em>}
+                          {(z - a === 1 && per > 12 ? shortBlockName(b.label) : b.label) || <em>Untitled</em>}
                         </div>
                       );
                     })}

@@ -4012,6 +4012,29 @@ function layoutTimelineForPage(wrap, fitWidth) {
         if (el.style.width) el.style.width = `${Math.max(2, (b - a) * w - (s < first ? 2 : 0))}px`;
       });
     });
+    // a one-week block's name: shortened ("Accel / Max Velo") if its words don't fit, and set as small as it needs
+    copy.querySelectorAll(".period-block").forEach((el) => {
+      const name = el.querySelector(".period-block-label"), box = px(el.style.width);
+      if (!name || !box || box > 130) return;
+      const pen = document.createElement("canvas").getContext("2d");
+      const fits = (size) => {
+        pen.font = `600 ${size}px "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
+        const room = box - 6, space = pen.measureText(" ").width;
+        let lines = 1, at = 0;
+        for (const word of name.textContent.trim().split(" ").filter(Boolean).flatMap((x) => x.replace("-", "- ").split(" "))) {
+          const len = pen.measureText(word).width;
+          if (len > room) return false;
+          if (at && at + space + len > room) { lines += 1; at = len; } else at += (at ? space : 0) + len;
+        }
+        return lines * size * 1.2 <= 31;
+      };
+      let size = 10;
+      if (!fits(8) && window.shortBlockName) name.textContent = window.shortBlockName(name.textContent);
+      while (size > 6 && !fits(size)) size -= 0.25;
+      el.style.padding = "0 3px";
+      el.style.fontSize = `${size}px`;
+      el.style.lineHeight = "1.2";
+    });
     row.appendChild(copy);
     holder.appendChild(row);
   }
