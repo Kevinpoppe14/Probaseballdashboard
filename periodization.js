@@ -976,13 +976,15 @@
   function ReadonlyTimeline({ plan, athlete }) {
     const p = planProgress(plan);
     const lanes = plan.lanes.filter((l) => plan.blocks.some((b) => b.lane === l.id));
-    const pct = (weeks) => `${(weeks / plan.weeks) * 100}%`;
+    const segCount = plan.weeks > 26 ? Math.ceil(plan.weeks / 22) : 1, per = Math.ceil(plan.weeks / segCount); // weeks to a row
+    const segs = Array.from({ length: segCount }, (_, i) => [i * per, Math.min(plan.weeks, (i + 1) * per)]);
+    const pct = (weeks) => `${(weeks / per) * 100}%`;
     const [openBlock, setOpenBlock] = useState(null); // block whose linked program is open in a pop-up
     const [, setLogTick] = useState(0);
     const opened = openBlock && plan.blocks.find((b) => b.id === openBlock);
     const openedProgram = opened && (athlete ? withLogs(plan, athlete.id)._lookup : programById)(opened.programId);
     const logPlan = athlete ? withLogs(plan, athlete.id) : plan;
-    const dayPct = (days) => `${(days / (plan.weeks * 7)) * 100}%`;
+    const dayPct = (days) => `${(days / (per * 7)) * 100}%`;
     const notes = placeNotes(plan);
     return (
       <div className="period-ro">
@@ -990,48 +992,61 @@
           window.AthleteStore.setAthleteLog(athlete.id, openedProgram.id, key, val);
           setLogTick((n) => n + 1);
         } : undefined} currentNo={currentProgramWeek(plan, opened, openedProgram)} onClose={() => setOpenBlock(null)} />}
-        <div className="period-ro-row period-ro-head">
-          <div className="period-ro-label" />
-          <div className="period-ro-track period-ro-weeks">
-            {Array.from({ length: plan.weeks }, (_, i) => (
-              <span key={i} className={p.state === "active" && p.week === i + 1 ? "now" : ""} title={`Week ${i + 1} · ${fmtMD(addDaysISO(plan.startDate, i * 7))}`}>{i + 1}</span>
-            ))}
-          </div>
-        </div>
-        {notes.placed.length > 0 && (
-          <div className="period-ro-row">
-            <div className="period-ro-label"><i className="period-ro-note-dot" />Notes</div>
-            <div className="period-ro-track" style={{ height: notes.count * 20 + 6 }}>
-              {notes.placed.map(({ note, s, e, row }) => (
-                <div key={note.id} className="period-ro-note" style={{ left: `calc(${dayPct(s)} + 1px)`, width: `max(10px, calc(${dayPct(e - s)} - 2px))`, top: row * 20 + 3 }} title={`${noteRange(note)}: ${note.text}`}>{note.text}</div>
-              ))}
-            </div>
-          </div>
-        )}
-        {lanes.map((lane) => {
-          const laneBlocks = plan.blocks.filter((b) => b.lane === lane.id);
-          const { rows, count } = packRows(laneBlocks);
-          return (
-            <div className="period-ro-row" key={lane.id}>
-              <div className="period-ro-label"><i style={{ background: lane.color }} />{lane.name}</div>
-              <div className="period-ro-track" style={{ height: count * 26 + 6 }}>
-                {p.state === "active" && <div className="period-ro-now" style={{ left: pct(p.week - 1), width: pct(1) }} />}
-                {laneBlocks.map((b) => (
-                  <div
-                    key={b.id}
-                    className="period-ro-block"
-                    style={{ left: `calc(${pct(b.start)} + 1px)`, width: `calc(${pct(b.len)} - 2px)`, top: (rows[b.id] || 0) * 26 + 3, background: blockColorIn(plan, b) }}
-                    title={`${b.label || "Untitled"} · Wk ${b.start + 1}${b.len > 1 ? `–${b.start + b.len}` : ""}${b.notes ? `\n${b.notes}` : ""}${programById(b.programId) ? "\nClick to open the program" : ""}`}
-                    onClick={programById(b.programId) ? () => setOpenBlock(b.id) : undefined}
-                    data-has-program={programById(b.programId) ? "1" : undefined}
-                  >
-                    {b.label || <em>Untitled</em>}
-                  </div>
-                ))}
+        {/* a long plan (over 26 weeks) in stacked rows of weeks, so its blocks stay wide enough to read; a block that
+            runs past the end of a row carries on, labelled again, at the start of the next */}
+        {segs.map(([first, last]) => (
+          <React.Fragment key={first}>
+            <div className="period-ro-row period-ro-head" style={first ? { marginTop: 10 } : undefined}>
+              <div className="period-ro-label" />
+              <div className="period-ro-track period-ro-weeks">
+                {Array.from({ length: per }, (_, k) => {
+                  const i = first + k;
+                  return i < last
+                    ? <span key={i} className={p.state === "active" && p.week === i + 1 ? "now" : ""} title={`Week ${i + 1} · ${fmtMD(addDaysISO(plan.startDate, i * 7))}`}>{i + 1}</span>
+                    : <span key={i} />;
+                })}
               </div>
             </div>
-          );
-        })}
+            {notes.placed.length > 0 && (
+              <div className="period-ro-row">
+                <div className="period-ro-label"><i className="period-ro-note-dot" />Notes</div>
+                <div className="period-ro-track" style={{ height: notes.count * 20 + 6 }}>
+                  {notes.placed.filter(({ s, e }) => e > first * 7 && s < last * 7).map(({ note, s, e, row }) => {
+                    const a = Math.max(s, first * 7), z = Math.min(e, last * 7);
+                    return <div key={note.id} className="period-ro-note" style={{ left: `calc(${dayPct(a - first * 7)} + 1px)`, width: `max(10px, calc(${dayPct(z - a)} - 2px))`, top: row * 20 + 3 }} title={`${noteRange(note)}: ${note.text}`}>{note.text}</div>;
+                  })}
+                </div>
+              </div>
+            )}
+            {lanes.map((lane) => {
+              const laneBlocks = plan.blocks.filter((b) => b.lane === lane.id);
+              const { rows, count } = packRows(laneBlocks);
+              return (
+                <div className="period-ro-row" key={lane.id}>
+                  <div className="period-ro-label"><i style={{ background: lane.color }} />{lane.name}</div>
+                  <div className="period-ro-track" style={{ height: count * 26 + 6 }}>
+                    {p.state === "active" && p.week - 1 >= first && p.week - 1 < last && <div className="period-ro-now" style={{ left: pct(p.week - 1 - first), width: pct(1) }} />}
+                    {laneBlocks.filter((b) => b.start < last && b.start + b.len > first).map((b) => {
+                      const a = Math.max(b.start, first), z = Math.min(b.start + b.len, last);
+                      return (
+                        <div
+                          key={b.id}
+                          className="period-ro-block"
+                          style={{ left: `calc(${pct(a - first)} + 1px)`, width: `calc(${pct(z - a)} - 2px)`, top: (rows[b.id] || 0) * 26 + 3, background: blockColorIn(plan, b) }}
+                          title={`${b.label || "Untitled"} · Wk ${b.start + 1}${b.len > 1 ? `–${b.start + b.len}` : ""}${b.notes ? `\n${b.notes}` : ""}${programById(b.programId) ? "\nClick to open the program" : ""}`}
+                          onClick={programById(b.programId) ? () => setOpenBlock(b.id) : undefined}
+                          data-has-program={programById(b.programId) ? "1" : undefined}
+                        >
+                          {b.label || <em>Untitled</em>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </React.Fragment>
+        ))}
         <NotesList plan={plan} />
       </div>
     );

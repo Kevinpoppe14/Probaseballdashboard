@@ -4749,3 +4749,21 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
 
 /* the plan's notes fill their box (no divider and gap above them) */
 .period-notes-panel .team-athlete-notes { margin: 0; padding: 0; border: none; }
+
+/* the player report on paper: a short header (title beside the photo), charts without dead space under them, the
+   testing table across its box, and block names in white on two lines */
+@media print {
+  .report-sheet .period-header { padding: 10px 18px !important; min-height: 0 !important; }
+  .report-sheet .period-header .ph-center { position: absolute !important; left: 0; right: 0; top: 34px; margin: 0 !important; }
+  .report-sheet .period-header .ph-photo { width: 72px !important; height: 72px !important; }
+  .report-sheet .period-header .ph-photo-col { gap: 2px; }
+  .report-sheet .period-header .ph-name, .report-sheet .period-header .ph-name-link { font-size: 18px !important; margin: 0 !important; }
+  .report-sheet .period-header .ph-right img { max-height: 62px !important; width: auto !important; }
+  .report-sheet .kpi-trend-grid { gap: 10px !important; }
+  .report-sheet .kpi-trend-grid .panel { padding: 8px 10px 0 !important; min-height: 0 !important; }
+  .report-sheet .kpi-trend-grid .panel h2 { font-size: 13px !important; margin: 0 0 2px !important; }
+  .report-sheet .ts-table { width: 100% !important; max-width: none !important; }
+  .report-sheet .ts-table td, .report-sheet .ts-table th { padding: 3px 8px !important; }
+  .report-sheet .period-ro-block, .report-sheet .period-ro-block * { color: #fff !important; }
+  .report-sheet .period-ro-block { white-space: normal !important; font-size: 9px !important; line-height: 1.05 !important; display: flex; align-items: center; padding: 0 4px !important; }
+}
