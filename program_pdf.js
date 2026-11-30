@@ -81,11 +81,49 @@
       const lineH = fs * 1.25, rowH = fs * 1.6, pctH = fs * 1.05, lineW = fs * 4.6, sp = fs * 0.9, bandH = lineH + 3, gap = Math.max(2, fs * 0.35);
       const nameFs = fs * 1.12, nameLH = nameFs * 1.2, noteLH = fs * 1.0;
       const textW = colW - 2 * pad;
+      // A speed or throwing day (program_rx.js speedSections): its sections, each a heading with its time and description,
+      // its series, and each drill with its sets, reps and distance ("4 × 10 yd"), as the app shows them.
+      const speedItems = (s) => {
+        const out = [];
+        window.speedSections(s).forEach((sec) => {
+          const series = sec.series.map((sr) => ({ name: sr.name, drills: sr.drills.map((d) => d.e).filter((e) => (e.name || "").trim()) })).filter((sr) => sr.drills.length);
+          const desc = (sec.description || "").trim();
+          if (!series.length && !desc) return;
+          pdf.setFont("helvetica", "bold"); pdf.setFontSize(fs);
+          const lines = pdf.splitTextToSize(`${sec.name}${sec.time ? ` · ${sec.time}` : ""}`.toUpperCase(), textW - 4);
+          pdf.setFont("helvetica", "italic"); pdf.setFontSize(fs * 0.85);
+          const noteLines = desc ? pdf.splitTextToSize(desc, textW) : [];
+          out.push({ kind: "section", lines, noteLines, bodyH: lines.length * lineH + 3 + noteLines.length * noteLH, rxLines: [], newGroup: true });
+          series.forEach((sr) => {
+            if (sr.name) {
+              pdf.setFont("helvetica", "bold"); pdf.setFontSize(fs);
+              const sl = pdf.splitTextToSize(sr.name, textW);
+              out.push({ kind: "series", lines: sl, noteLines: [], bodyH: sl.length * lineH, rxLines: [] });
+            }
+            sr.drills.forEach((e) => {
+              const copy = window.speedNormalize(JSON.parse(JSON.stringify(e)));
+              if ("level" in s && /^\d+(\.\d+)?$/.test(`${copy.distance || ""}`.trim())) copy.distance = `${copy.distance.trim()} ft`;
+              const rx = [window.speedText(copy), (e.weight || "").trim()].filter(Boolean).join(" · ").replace(/×/g, "x");
+              pdf.setFont("helvetica", "bold"); pdf.setFontSize(fs);
+              const rxT = rx ? pdf.splitTextToSize(rx, textW * 0.48) : [];
+              const rxW = Math.max(0, ...rxT.map((t) => pdf.getTextWidth(t)));
+              const nameW = textW - (rxW ? rxW + 6 : 0);
+              const dl = pdf.splitTextToSize(e.name.trim(), nameW);
+              pdf.setFont("helvetica", "italic"); pdf.setFontSize(fs * 0.85);
+              const note = [(e.notes || "").trim(), (e.rest || "").trim() ? `Rest ${e.rest.trim()}` : "", Rx.extrasText(e)].filter(Boolean).join(" · ");
+              const nl = note ? pdf.splitTextToSize(note, nameW) : [];
+              out.push({ kind: "drill", lines: dl, noteLines: nl, rxT, rxLines: [], bodyH: Math.max(dl.length * lineH + nl.length * noteLH, rxT.length * lineH) + 1 });
+            });
+          });
+        });
+        pdf.setFont("helvetica", "normal"); pdf.setFontSize(fs);
+        return out;
+      };
       const rows = weeks.map((w) => {
         const cells = (w.sessions || []).map((s, si) => {
           const named = (s.exercises || []).filter((e) => (e.name || "").trim());
           const labels = window.exerciseLabels(named);
-          const items = named.map((e, i) => {
+          const items = window.isSpeedSession && window.isSpeedSession(s) ? speedItems(s) : named.map((e, i) => {
             // The write-in lines always sit at the right of the day column, never under the name. Set groups wrap
             // onto more rows once a row would pass rxMax, and every row is pushed against the right edge.
             const rxMax = textW * 0.62;
@@ -187,6 +225,31 @@
             cy += gap;
           }
           cell.items.forEach((it, k) => {
+            if (it.kind) { // a speed or throwing day's section, series or drill
+              if (k > 0) {
+                cy += gap;
+                if (it.kind === "drill" && cell.items[k - 1].kind === "drill") { pdf.setDrawColor(190); pdf.setLineWidth(0.35); pdf.line(x + pad, cy, x + colW - pad, cy); }
+                cy += gap;
+              }
+              const t0 = cy;
+              if (it.kind === "section") {
+                const h = it.lines.length * lineH + 3;
+                pdf.setFillColor(...C.label); pdf.rect(x + pad, cy, colW - 2 * pad, h, "F");
+                pdf.setFont("helvetica", "bold"); pdf.setFontSize(fs); pdf.setTextColor(255);
+                it.lines.forEach((line, li) => pdf.text(line, x + pad + 3, cy + lineH * 0.82 + li * lineH + 0.8));
+                cy += h;
+              } else {
+                pdf.setFont("helvetica", "bold"); pdf.setFontSize(fs);
+                if (it.kind === "series") pdf.setTextColor(...theme); else pdf.setTextColor(20);
+                it.lines.forEach((line) => { pdf.text(line, x + pad, cy + lineH * 0.8); cy += lineH; });
+                (it.rxT || []).forEach((line, li) => { pdf.setTextColor(...theme); pdf.text(line, x + colW - pad, t0 + lineH * 0.8 + li * lineH, { align: "right" }); });
+              }
+              pdf.setFont("helvetica", "italic"); pdf.setFontSize(fs * 0.85); pdf.setTextColor(70);
+              it.noteLines.forEach((line) => { pdf.text(line, x + pad, cy + noteLH * 0.78); cy += noteLH; });
+              pdf.setFontSize(fs);
+              cy = t0 + it.bodyH;
+              return;
+            }
             if (k > 0) {
               cy += gap;
               if (it.newGroup) {
