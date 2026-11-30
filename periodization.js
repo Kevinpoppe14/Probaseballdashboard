@@ -974,7 +974,7 @@
 
   // Read-only, fluid-width copy of the timeline for the player profile and team report.
   // a block's name for a space one week wide: the usual short forms of the long words
-  const SHORT_WORDS = [[/acceleration/gi, "Accel"], [/deceleration/gi, "Decel"], [/velocity/gi, "Velo"], [/accumulation/gi, "Accum"], [/transmutation/gi, "Transm"], [/intensification/gi, "Intens"], [/realization/gi, "Realiz"], [/curvilinear/gi, "Curv"], [/restoration/gi, "Restore"], [/movement/gi, "Move"], [/compliance/gi, "Compl"], [/in-season/gi, "In Seas"], [/spring training/gi, "Spring"]];
+  const SHORT_WORDS = [[/max velocity/gi, "MaxV"], [/acceleration/gi, "Accel"], [/deceleration/gi, "Decel"], [/velocity/gi, "Velo"], [/accumulation/gi, "Accum"], [/transmutation/gi, "Transm"], [/intensification/gi, "Intens"], [/realization/gi, "Realiz"], [/curvilinear/gi, "Curv"], [/restoration/gi, "Restore"], [/movement/gi, "Move"], [/compliance/gi, "Compl"], [/in-season/gi, "In Seas"], [/spring training/gi, "Spring"]];
   const shortBlockName = (text) => SHORT_WORDS.reduce((t, [re, s]) => t.replace(re, s), text || "");
   window.shortBlockName = shortBlockName;
   function ReadonlyTimeline({ plan, athlete }) {
@@ -1035,7 +1035,7 @@
                       return (
                         <div
                           key={b.id}
-                          className="period-ro-block"
+                          className={`period-ro-block${(b.label || "").length > 13 * (z - a) && z - a < 4 ? " tight" : ""}`}
                           style={{ left: `calc(${pct(a - first)} + 1px)`, width: `calc(${pct(z - a)} - 2px)`, top: (rows[b.id] || 0) * 26 + 3, background: blockColorIn(plan, b) }}
                           title={`${b.label || "Untitled"} · Wk ${b.start + 1}${b.len > 1 ? `–${b.start + b.len}` : ""}${b.notes ? `\n${b.notes}` : ""}${programById(b.programId) ? "\nClick to open the program" : ""}`}
                           onClick={programById(b.programId) ? () => setOpenBlock(b.id) : undefined}

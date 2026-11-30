@@ -4764,7 +4764,9 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
   .report-sheet .kpi-trend-grid { gap: 10px !important; }
   .report-sheet .kpi-trend-grid .panel { padding: 8px 10px 0 !important; min-height: 0 !important; }
   .report-sheet .kpi-trend-grid .panel h2 { font-size: 13px !important; margin: 0 0 2px !important; }
-  .report-sheet .ts-table { width: 100% !important; max-width: none !important; }
+  .report-sheet .ts-table { width: 100% !important; max-width: none !important; table-layout: auto !important; }
+  .report-sheet .ts-table td:first-child, .report-sheet .ts-table th:first-child { white-space: nowrap !important; width: 42% !important; }
+  .report-sheet .period-ro-block.tight { font-size: 7px !important; line-height: 1.08 !important; }
   .report-sheet .ts-table td, .report-sheet .ts-table th { padding: 3px 8px !important; }
   .report-sheet .period-ro-block, .report-sheet .period-ro-block * { color: #fff !important; }
   .report-sheet .period-ro-block { white-space: normal !important; font-size: 8.5px !important; line-height: 1.1 !important; height: 25px !important; margin-top: -2px; padding: 0 3px 2px !important; display: flex; align-items: center; text-decoration: none !important; }
