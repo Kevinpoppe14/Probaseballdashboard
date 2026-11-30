@@ -3974,32 +3974,45 @@ async function renderElementToPdf(selector, { width, orientation }) {
   return pdf.output("datauristring").split(",")[1];
 }
 
-// A timeline too wide for the page (a 40-week plan) is laid out for the PDF as stacked rows of weeks instead of one
-// row shrunk to fit: each row is a copy of the grid in a window `rowWeeks` weeks wide, shifted along, with the row
-// labels kept at the left. Put back by the returned function.
-function splitLongTimelineForPdf(wrap, fitWidth) {
+// The plan's timeline laid out to fit `fitWidth` for the PDF and the printout. On screen every week is a fixed width
+// and the grid scrolls sideways, so drawn as it is, it widens the whole sheet, which is then shrunk to the page with
+// everything on it (the goals, the action plan, the notes). Here each row of weeks is a copy of the grid with its
+// weeks resized to fill the width: one row for up to TIMELINE_ROW_WEEKS, stacked rows for a longer plan. A block that
+// runs past the end of a row carries on at the start of the next, labelled again. Put back by the returned function.
+const TIMELINE_ROW_WEEKS = 22;
+function layoutTimelineForPage(wrap, fitWidth) {
   const scroll = wrap && wrap.querySelector(".period-scroll");
   const grid = scroll && scroll.querySelector(".period-grid");
   const weekEls = grid ? grid.querySelectorAll(".period-head .period-week") : [];
-  if (!grid || !weekEls.length) return null;
-  const weeks = weekEls.length, ww = weekEls[0].offsetWidth;
-  const lw = (grid.querySelector(".period-corner") || grid.querySelector(".period-lane-label")).offsetWidth;
-  // an off-season plan (up to ~26 weeks) fits the page in one row once the board resizes to the PDF's width; only a
-  // longer one (a 40-week rehab plan) gets stacked rows
-  if (weeks <= 26 || !ww || lw + weeks * ww <= fitWidth) return null;
-  const fit = Math.max(4, Math.floor((fitWidth - lw) / ww));
-  const rows = Math.ceil(weeks / fit), per = Math.ceil(weeks / rows);
+  if (!weekEls.length) return null;
+  const px = (v) => parseFloat(v) || 0;
+  const weeks = weekEls.length, ww = px(weekEls[0].style.width) || weekEls[0].offsetWidth;
+  const labelEl = grid.querySelector(".period-corner");
+  const lw = (labelEl && px(labelEl.style.width)) || 138;
+  if (!ww) return null;
+  const rows = Math.ceil(weeks / TIMELINE_ROW_WEEKS), per = Math.ceil(weeks / rows);
+  const w = Math.floor(((fitWidth - lw) / per) * 100) / 100; // px per week here, the same in every row
   const holder = document.createElement("div");
   holder.className = "period-split-rows";
   for (let r = 0; r < rows; r += 1) {
-    const first = r * per, n = Math.min(per, weeks - first), shift = first * ww;
-    const win = document.createElement("div");
-    win.style.cssText = `overflow:hidden;width:${lw + n * ww}px;margin:0 0 14px;position:relative`;
+    const first = r * per, last = Math.min(weeks, first + per); // weeks [first, last)
+    const row = document.createElement("div");
     const copy = grid.cloneNode(true);
-    copy.style.marginLeft = `-${shift}px`;
-    if (shift) copy.querySelectorAll(".period-lane-label").forEach((l) => { l.style.position = "relative"; l.style.left = `${shift}px`; l.style.zIndex = "3"; l.style.background = "#fff"; });
-    win.appendChild(copy);
-    holder.appendChild(win);
+    copy.style.width = `${lw + (last - first) * w}px`;
+    copy.querySelectorAll(".period-head .period-week").forEach((el, i) => { if (i < first || i >= last) el.remove(); else el.style.width = `${w}px`; });
+    copy.querySelectorAll(".period-track").forEach((track) => {
+      track.style.width = `${(last - first) * w}px`;
+      Array.from(track.children).forEach((el) => {
+        if (!el.style.left) return;
+        const s = px(el.style.left) / ww, e = s + (el.style.width ? px(el.style.width) / ww : 0);
+        if (el.classList.contains("period-cursor") || el.classList.contains("period-ghost") || e < first || s >= last || (e > s && (e <= first || s >= last))) { el.remove(); return; }
+        const a = Math.max(s, first), b = Math.min(e, last);
+        el.style.left = `${(a - first) * w + (s < first ? 2 : 0)}px`;
+        if (el.style.width) el.style.width = `${Math.max(2, (b - a) * w - (s < first ? 2 : 0))}px`;
+      });
+    });
+    row.appendChild(copy);
+    holder.appendChild(row);
   }
   scroll.style.display = "none";
   scroll.after(holder);
@@ -4011,7 +4024,7 @@ async function renderTabToPdf(tab) {
   // a long tab (the nutrition plan runs to ten pages) is compressed until it fits in an email
   const tooBig = "This tab is too large to email as one PDF.";
   if (tab === "plan") {
-    const undo = splitLongTimelineForPdf(document.querySelector(".period-wrap"), 900);
+    const undo = layoutTimelineForPage(document.querySelector(".period-wrap"), 994);
     try {
       return await renderWithinEmailLimit(() => renderElementToPdf(".period-wrap", { width: 1000, orientation: "portrait" }), [0.92, 0.75, 0.6], tooBig);
     } finally {

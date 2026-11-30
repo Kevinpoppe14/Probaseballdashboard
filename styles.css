@@ -4739,3 +4739,13 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
 .ts-table td small { color: var(--text-dim); font-size: 10.5px; }
 .ts-table .ts-up { color: var(--good); font-weight: 600; }
 .ts-table .ts-down { color: var(--danger); font-weight: 600; }
+
+/* the timeline laid out for a page (layoutTimelineForPage): narrower weeks, so smaller dates and two-line labels */
+.period-split-rows > div + div { margin-top: 14px; }
+.period-split-rows .period-week { font-size: 9px; }
+.period-split-rows .period-week strong { font-size: 9.5px; }
+.period-split-rows .period-block { padding: 0 5px; font-size: 10px; line-height: 1.1; }
+.period-split-rows .period-block-label { white-space: normal; text-overflow: clip; max-height: 26px; }
+
+/* the plan's notes fill their box (no divider and gap above them) */
+.period-notes-panel .team-athlete-notes { margin: 0; padding: 0; border: none; }

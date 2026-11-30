@@ -1822,8 +1822,8 @@
       // The whole plan is laid out ~1000px wide and scaled to the page; the (much wider) week grid is
       // shrunk on its own to fit that width, so the text everywhere else stays as large as possible.
       const naturalW = 1000;
-      // a long plan's timeline prints as stacked rows of weeks, as in the PDF (splitLongTimelineForPdf, index.html)
-      const undoSplit = window.splitLongTimelineForPdf ? window.splitLongTimelineForPdf(el, naturalW - 100) : null;
+      // the timeline laid out to the sheet, as in the PDF (layoutTimelineForPage, index.html)
+      const undoSplit = window.layoutTimelineForPage ? window.layoutTimelineForPage(el, naturalW - 6) : null;
       const gridEl = undoSplit ? null : el.querySelector(".period-grid");
       const gridW = LABEL_W + planRef.current.weeks * WEEK_W;
       el.style.zoom = "";
