@@ -839,6 +839,14 @@
     // a weight, power or momentum at or below zero can't be (a VALD export with no body weight gives -1 kg, which made
     // them negative): treated as missing
     ["systemWeight", "relativePeakPower", "peakPower", "jumpMomentum"].forEach((k) => { if (typeof n[k] === "number" && n[k] <= 0) n[k] = null; });
+    // a VALD jump saved without the Hawkin-named numbers the percentile profile reads (cmj_norms.js): made from its own
+    if (n.source === "vald-import" && !n.raw && typeof n.jumpHeight === "number") {
+      const cm = n.sheet && typeof n.sheet.jumpHeightCm === "number" ? n.sheet.jumpHeightCm : n.jumpHeight * 2.54;
+      n.raw = {
+        "System Weight(N)": n.systemWeight, "Jump Height(m)": Math.round(cm * 10) / 1000, "Jump Momentum(kg.m/s)": n.jumpMomentum,
+        "Peak Relative Propulsive Power(W/kg)": n.relativePeakPower, "mRSI": n.rsiModified,
+      };
+    }
     return n;
   }
 
