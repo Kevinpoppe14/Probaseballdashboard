@@ -907,7 +907,7 @@
     const draw = () => {
       const q = search.value.trim().toLowerCase();
       const hits = seriesList.filter((s) => !q || s.name.toLowerCase().includes(q) || named(s).some((e) => e.name.toLowerCase().includes(q)));
-      fill(results, ...hits.map((s) => el("button", { class: "qa-row", onclick: () => seriesSend(s) }, s.name, el("small", null, named(s).map((e) => e.name).join(", ")))),
+      fill(results, ...hits.map((s) => el("button", { class: "qa-row", onclick: () => seriesSend(s) }, s.name, el("small", null, [...new Set(named(s).map((e) => e.name))].join(", ")))),
         !seriesList.length ? el("div", { class: "qa-empty" }, "No series saved yet. Make one on the dashboard under Programs › Series.") : !hits.length ? el("div", { class: "qa-empty" }, "No series matches that.") : null);
     };
     search.addEventListener("input", draw);
@@ -935,7 +935,7 @@
       } catch (e) { msg.textContent = errorText(e); button.disabled = false; return false; }
     };
     const when = () => (date.value === today ? "today" : day(date.value));
-    const preview = el("ol", { class: "qa-series-drills" }, named(series).map((e) => el("li", null, e.name, Rx.text(e) ? el("small", null, ` ${Rx.text(e)}`) : null)));
+    const preview = el("ol", { class: "qa-series-drills" }, named(series).map((e) => el("li", null, e.name, Rx.text(e) || Rx.extrasText(e) ? el("small", null, ` ${[Rx.extrasText(e), Rx.text(e)].filter(Boolean).join(" · ")}`) : null)));
     const backTo = el("button", { class: "qa-back", onclick: seriesPick }, "‹ All series");
     const sub = el("div", { class: "qa-sub" }, `It goes in the app under "${ONEOFF_LANE}" on that date, beside that day's workout, ready to log.`);
 

@@ -147,7 +147,7 @@
   /* Velocity Day (veloCard in athlete.js): a card with a row a ball on a phone, a column a ball where there's room */
   .velo-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: 10px; }
   .velo-head strong { font-size: 17px; }
-  .velo-picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex: 1 1 280px; max-width: 480px; }
+  .velo-picks { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)); gap: 8px; flex: 1 1 280px; max-width: 480px; }
   .velo-pick { display: flex; flex-direction: column; gap: 3px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); min-width: 0; }
   .velo select { width: 100%; min-width: 0; height: 40px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 16px; font-weight: 600; text-transform: none; letter-spacing: 0; text-overflow: ellipsis; }
   .velo-alerts > div { margin: 0 0 8px; padding: 8px 10px; border-left: 3px solid #e0a100; border-radius: 6px; background: var(--panel-2); font-size: 13px; line-height: 1.4; }
@@ -159,7 +159,7 @@
   .velo-vid:empty { display: none; }
   .velo-vid button { width: 40px; height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 14px; cursor: pointer; }
   .velo-vid .film { border: 1px dashed var(--label, var(--accent)); color: var(--label, var(--accent)); }
-  .velo-reps { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+  .velo-reps { display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 6px; }
   .velo-reps input { width: 100%; min-width: 0; height: 46px; padding: 0 4px; text-align: center; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }
   .velo-reps input::placeholder { color: var(--placeholder); font-weight: 400; font-size: 14px; }
   .velo-reps input:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -179,7 +179,9 @@
   .velo-hist th { border-top: none; font-size: 11px; color: var(--dim); }
   .velo-hist th:first-child, .velo-hist td:first-child { text-align: left; }
   @media (min-width: 760px) {
-    .velo-balls { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+    .velo-balls { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+    .velo-alerts { display: flex; flex-wrap: wrap; gap: 0 8px; }
+    .velo-alerts > div { flex: 1 1 260px; }
   }
   .ex + .ex { border-top: 1px solid var(--border); }
   .ex-head { display: flex; align-items: baseline; gap: 8px; }

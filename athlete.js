@@ -1471,7 +1471,7 @@
         e.notes && e !== first ? el("div", { class: "notes coach-note" }, e.notes) : null);
     });
 
-    const note = el("textarea", { rows: 2, placeholder: "Session notes", "aria-label": "Session notes", maxlength: "240" });
+    const note = el("textarea", { rows: 3, placeholder: "Session notes", "aria-label": "Session notes", maxlength: "240" });
     const readNote = () => VD.readNote(first, get);
     note.value = readNote();
     note.addEventListener("blur", () => {
