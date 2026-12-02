@@ -2366,29 +2366,36 @@
         <h2>Current program <small>week of {fmtMD(weekStart)} · updates itself from the plan</small></h2>
         {items.map((it) => {
           const days = (it.week.sessions || []).filter((s) => (s.exercises || []).some((e) => (e.name || "").trim()));
+          const head = (
+            <div className="po-head"><span className="po-lane" style={{ background: it.lane.color || "#888" }}>{it.lane.name}</span><strong>{it.block.label || it.program.name}</strong><small>Week {it.weekNo} of {it.program.weeks.length} · {it.program.daily ? "every day" : `${days.length} day${days.length === 1 ? "" : "s"}/wk`}{it.program.createdBy && !/@/.test(it.program.createdBy) ? ` · ${it.program.createdBy}` : ""}</small></div>
+          );
+          // short day names: "Day 1 · LB 1 (Step Up)" -> "LB 1 (Step Up)"
+          const dayName = (s, si) => String(s.name || `Day ${si + 1}`).replace(/^Day \d+\s*[·-]\s*/, "");
+          if (it.program.layout) {
+            // speed, re-ed or throwing: one line, each day's sections as its focus
+            const parts = days.map((s, si) => {
+              const secs = window.speedSections ? window.speedSections(s).map((x) => x.name).filter((n) => n && !/recovery/i.test(n)) : [];
+              return secs.length ? <span key={si}><b>{dayName(s, si)}:</b> {secs.join(", ")}</span> : null;
+            }).filter(Boolean);
+            return <div className="po-program" key={it.block.id}>{head}{parts.length > 0 && <div className="po-line">{parts}</div>}</div>;
+          }
+          // strength: a column per day with its A and B lifts
           return (
             <div className="po-program" key={it.block.id}>
-              <div className="po-head"><span className="po-lane" style={{ background: it.lane.color || "#888" }}>{it.lane.name}</span><strong>{it.block.label || it.program.name}</strong><small>Week {it.weekNo} of {it.program.weeks.length}{it.program.daily ? " · every day" : ""}{it.program.createdBy && !/@/.test(it.program.createdBy) ? ` · ${it.program.createdBy}` : ""}</small></div>
-              {days.map((s, si) => {
-                let body;
-                if (it.program.layout) {
-                  // speed, re-ed or throwing: the day's sections are its focus
-                  const secs = window.speedSections ? window.speedSections(s).map((x) => x.name).filter((n) => n && !/recovery/i.test(n)) : [];
-                  if (!secs.length) return null;
-                  body = <div className="po-ex po-focus">{secs.join(" · ")}</div>;
-                } else {
+              {head}
+              <div className="po-days">
+                {days.map((s, si) => {
                   const labels = exerciseLabels ? exerciseLabels(s.exercises) : [];
                   const rows = s.exercises.map((e, i) => ({ e, lab: (labels[i] || "").replace(/\.$/, "") })).filter(({ e, lab }) => /^[AB]\d*$/.test(lab) && (e.name || "").trim() && !overviewSkip(e));
                   if (!rows.length) return null;
-                  body = <div className="po-ex">{rows.map(({ e, lab }, i) => <span key={i}><b>{lab}</b> {e.name}{rx(e) ? <em> {rx(e)}</em> : null}</span>)}</div>;
-                }
-                return (
-                  <div className="po-day" key={si}>
-                    <div className="po-day-name">{s.name || `Day ${si + 1}`}</div>
-                    {body}
-                  </div>
-                );
-              })}
+                  return (
+                    <div className="po-day" key={si}>
+                      <div className="po-day-name">{dayName(s, si)}</div>
+                      {rows.map(({ e }, i) => <div key={i} className="po-lift">{e.name}{rx(e) ? <em> {rx(e)}</em> : null}</div>)}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           );
         })}
