@@ -703,10 +703,20 @@
         return a.map((p, j) => [p[0] + (b[j][0] - p[0]) * f, p[1] + (b[j][1] - p[1]) * f]);
       };
       // a line across the body: along the plate from the side view, across from the behind view, each in heights
-      const lineAngle = (q, bq, l, r) => deg(Math.atan2((dir * (q[r][0] - q[l][0])) / Hpx, (bq[r][0] - bq[l][0]) / bH));
       const bAll = tReal.map((t) => at(t));
-      pelvis = unwrap(pts.map((q, i) => lineAngle(q, bAll[i], P.lHip, P.rHip)));
-      trunk = unwrap(pts.map((q, i) => lineAngle(q, bAll[i], P.lSh, P.rSh)));
+      // his size in the second view, frame by frame: he strides toward a front camera (about a third bigger by release
+      // from 20 to 30 feet) or away from a behind one, so a size taken at his set would read his hips and shoulders too
+      // wide or too narrow by release. Up and down is the same in both views, so the head-to-hips height in each gives
+      // the second view's scale against the side view's (smoothed over about 40 ms; his set's size where it can't).
+      const spanOf = (q) => mid(q[P.lHip], q[P.rHip])[1] - q[P.nose][1];
+      const rawRatio = pts.map((q, i) => { const s = spanOf(q), b = spanOf(bAll[i]); return s > 0.15 * Hpx && b > 0 ? b / s : null; });
+      const okR = rawRatio.filter((x) => x != null).sort((a, b) => a - b);
+      const medR = okR.length ? okR[Math.floor(okR.length / 2)] : null;
+      const ratio = smoothSeries(rawRatio.map((x) => (x == null || !medR || x < medR * 0.6 || x > medR * 1.6 ? null : x)), Math.max(1, perSec * 0.04));
+      const bScale = (i) => (ratio[i] != null && Number.isFinite(ratio[i]) ? Hpx * ratio[i] : bH);
+      const lineAngle = (q, bq, l, r, i) => deg(Math.atan2((dir * (q[r][0] - q[l][0])) / Hpx, (bq[r][0] - bq[l][0]) / bScale(i)));
+      pelvis = unwrap(pts.map((q, i) => lineAngle(q, bAll[i], P.lHip, P.rHip, i)));
+      trunk = unwrap(pts.map((q, i) => lineAngle(q, bAll[i], P.lSh, P.rSh, i)));
       rotSource = "measured";
       behindAt = (i) => bAll[i]; // for the trunk lean and arm slot at release, from behind
     } else {
@@ -1043,8 +1053,8 @@
     ["Most Compatible format", "Settings › Camera › Formats › Most Compatible. The default (High Efficiency) won't open in every browser on a computer."],
     ["On a tripod, landscape", "Phone sideways, on a tripod or something steady, at about hip height (3 to 4 feet). No zoom past 1×, no moving the phone, and no one walking through the shot."],
     ["Open side camera", "Square to the line from the rubber to the plate, on the side his chest faces in his set (the third-base side for a righty, first-base side for a lefty), about 20 to 30 feet away, aimed at where his front foot will land."],
-    ["Second camera: front or behind", "Two cameras measure the hips' and shoulders' turn (separation, rotation speeds), the arm slot and the trunk's lean. The second camera goes on the line through the rubber and home plate, at the same height as the first, either in front of him or behind him. Front is better when you can: the pose model sees his face, his throwing hand at release and his glove arm. Start both cameras before he comes set; the two videos are lined up afterward."],
-    ["Front camera (open side + front)", "Facing him on the line from the rubber through the plate: behind the net if he's throwing into one, or a few feet behind the catcher, raised just enough to see over him. Keep it square to that line, not off to one side and not tipped down much. If he looks small in the picture from back there, zoom to 2× (the same every session)."],
+    ["Second camera: front or behind", "Two cameras measure the hips' and shoulders' turn (separation, rotation speeds), the arm slot and the trunk's lean. The second camera goes on the line through the rubber and home plate, either in front of the mound or behind him. Front is better when you can: the pose model sees his face, his throwing hand at release and his glove arm. Start both cameras before he comes set; the two videos are lined up afterward."],
+    ["Front camera (open side + front)", "In front of the mound on the line from the rubber to the plate, 20 to 30 feet from the rubber, facing him, low to the ground (about a foot up, on a mini tripod) so he throws the ball over it. Tilt it up only as much as it takes to keep his whole body in the picture through the follow-through, when he's closest. Keep it square to the line, not off to one side. A ball in the dirt can reach it, so shield it if you can without blocking its view."],
     ["Behind camera (open side + behind)", "Directly behind him on the line through home plate, the same height, 20 to 30 feet back."],
     ["Whole body, the whole delivery", "His whole body in frame from his set through the follow-through, with a little room around him, feet included. One pitch per clip: start just before he comes set and stop after the follow-through."],
     ["Light and clothes", "Bright, even light with the sun not behind him. Fitted clothes (no baggy hoodie or jacket) and a background that isn't the same color as his uniform make the points easier to find."],
@@ -1063,7 +1073,7 @@
       label: "Pitching", hand: { label: "Throws", key: "throws" },
       setups: [["one", "One camera (open side)"], ["edger", "Edgertronic (open side)"], ["front", "Two cameras (open side + front)"], ["two", "Two cameras (open side + behind)"]],
       howTo: HOW_TO,
-      frontHint: "Facing him on the line from the rubber through the plate (behind the net, or just above the catcher)",
+      frontHint: "In front of the mound on the line to the plate, 20 to 30 feet from the rubber, low (about a foot up) so he throws over it",
       sideLabel: "Open side video", sideHint: "Square to the line to the plate, on the side his chest faces in his set",
       edgerHint: "From the open side, square to the line to the plate, with his whole body in frame (not zoomed in on the hand)",
       behindHint: "Directly behind him, on the line through home plate",
