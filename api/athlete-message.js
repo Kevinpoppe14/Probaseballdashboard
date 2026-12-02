@@ -149,7 +149,7 @@ async function coachSend(key, req, body, res) {
   const to = String(a.email || "").trim();
   if (emailRe.test(to)) {
     const [link] = await sbGet(key, "athlete_links", `athlete_id=eq.${encodeURIComponent(athleteId)}&select=token`).catch(() => []);
-    const cubs = a.rosterGroup === "cubs-40man" && (!a.dstLocation || a.cubsLook === true);
+    const cubs = (a.cubsLook === true && a.team === "Chicago Cubs") || (a.rosterGroup === "cubs-40man" && (!a.dstLocation || a.cubsLook === true));
     const appUrl = link && link.token ? `${APP_BASE_URL}/athlete.html${cubs ? "?team=cubs" : ""}#${link.token}` : "";
     const remote = a.dstLocation === REMOTE_LOCATION;
     const first = String(a.name || "").trim().split(/\s+/)[0] || "there";

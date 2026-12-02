@@ -3529,9 +3529,12 @@ function KpiCard({ label, value, tone, onClick, active, sub }) {
 // and run by the Cubs' own strength & conditioning staff, not DST — so anything sent about their
 // Player Plan should say that instead, same as the plan/report header itself (see PlanHeader).
 // `cubsLook` on a Cubs 40-man athlete who is also a DST client (Horton) gives their plan and reports the Cubs look
-// and branding all the same; their DST location still counts everywhere else.
+// and branding all the same; their DST location still counts everywhere else. The same goes for a Cubs player kept as
+// a DST client (team Chicago Cubs, not in the 40-man roster group, e.g. Happ) with `cubsLook` set.
 function isCubsOnlyAthlete(athlete) {
-  return !!athlete && athlete.rosterGroup === CUBS_ROSTER_GROUP && (!athlete.dstLocation || athlete.cubsLook === true);
+  if (!athlete) return false;
+  if (athlete.cubsLook === true && athlete.team === "Chicago Cubs") return true;
+  return athlete.rosterGroup === CUBS_ROSTER_GROUP && (!athlete.dstLocation || athlete.cubsLook === true);
 }
 const DST_CHART_COLOR = "#b5283a";
 const CUBS_CHART_COLOR = "#0e3386";
