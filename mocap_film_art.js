@@ -51,20 +51,21 @@
     const g = 210; // the ground line
     // left: the camera on its tripod, level, at hip height, beside him
     let s = `<line x1="20" y1="${g}" x2="330" y2="${g}" class="ground"/>`;
-    s += `<path d="M70,${g} L84,${g - 70} L98,${g} M84,${g - 70} L84,${g - 82}" class="tripod"/><rect x="72" y="${g - 92}" width="26" height="14" rx="2" class="cam"/>`;
-    s += `<line x1="98" y1="${g - 85}" x2="240" y2="${g - 85}" class="sight"/>`;
-    s += dim(50, g, 50, g - 85, heightLabel, -6, 4, "end");
-    s += T(84, g + 18, heightNote, "dim");
-    s += fig(250, g, "stand", 1.15);
+    s += `<path d="M100,${g} L114,${g - 70} L128,${g} M114,${g - 70} L114,${g - 82}" class="tripod"/><rect x="102" y="${g - 92}" width="26" height="14" rx="2" class="cam"/>`;
+    s += `<line x1="128" y1="${g - 85}" x2="252" y2="${g - 85}" class="sight"/>`;
+    s += dim(84, g, 84, g - 85, heightLabel, -6, 4, "end");
+    s += T(114, g + 18, heightNote, "dim");
+    s += fig(262, g, "stand", 1.0);
     s += T(175, 22, "From the side", "b");
     s += T(175, 40, "Level, not tilted · landscape · 1× zoom", "dim");
     // right: what the picture holds
     const fx = 380, fy = 40, fw = 320, fh = 180;
     s += `<rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" rx="10" class="frame"/><rect x="${fx + 16}" y="${fy + 12}" width="${fw - 32}" height="${fh - 24}" rx="4" class="safe"/>`;
     s += T(fx + fw / 2, 22, "What the picture holds", "b");
+    s += `<line x1="${fx + 30}" y1="${fy + fh - 18}" x2="${fx + fw - 30}" y2="${fy + fh - 18}" class="ground"/>`;
     if (steps) {
       [0, 1, 2].forEach((i) => { s += fig(fx + 70 + i * 95, fy + fh - 22, "run", 0.85 - 0 * i); });
-      s += `<line x1="${fx + 50}" y1="${fy + fh - 20}" x2="${fx + fw - 40}" y2="${fy + fh - 20}" class="meas" marker-end="url(#mcA)"/>`;
+      s += `<line x1="${fx + 50}" y1="${fy + 26}" x2="${fx + fw - 40}" y2="${fy + 26}" class="meas" marker-end="url(#mcA)"/>`;
     } else {
       s += fig(fx + fw / 2, fy + fh - 18 - (frameRoom ? 0 : 0), frameFig || figure, frameRoom ? 0.62 : 0.85);
     }
@@ -82,7 +83,7 @@
     plate(660, 175, 0), T(660, 205, "Home plate", "dim"),
     top(212, 175, 90), T(212, 92, "Set: his chest faces", "dim"), T(212, 106, "the open side camera", "dim"),
     `<path d="M282,168 L294,182 M294,168 L282,182" class="land"/>`, T(300, 158, "front foot lands", "dim", "start"),
-    cam(270, 300, -90, 108, 30, "1"), square(270, 175, 0), dim(304, 293, 304, 182, "20–30 ft", 8, 4, "start"),
+    cam(270, 300, -90, 140, 26, "1"), square(270, 175, 0), dim(304, 293, 304, 182, "20–30 ft", 8, 4, "start"),
     cam(48, 175, 0, 120, 20, "2"), dim(58, 205, 200, 205, "20–30 ft back", 0, 16),
   ].join(""), "Where the cameras go for pitching")
     + legend([["1", "Open side: square to the line from the rubber to the plate, aimed where the front foot lands"], ["2", "Behind (two-camera setup only): on the line through the plate, the same height"]]);
@@ -94,7 +95,7 @@
     plate(330, 190, 180),
     top(318, 240, -90), T(372, 248, "Hitter (facing the plate)", "dim", "start"),
     top(240, 190, 0), T(240, 222, "Catcher", "dim"),
-    cam(320, 58, 90, 118, 28, "1"), square(320, 190, 180), dim(368, 65, 368, 184, "15–25 ft", 8, 4, "start"),
+    cam(320, 58, 90, 145, 24, "1"), square(320, 190, 180), dim(368, 65, 368, 184, "15–25 ft", 8, 4, "start"),
     T(320, 108, "across the plate (the other box's side)", "dim"),
     cam(62, 190, 0, 150, 18, "2"), dim(72, 160, 226, 160, "15–25 ft behind the catcher", 0, -8),
   ].join(""), "Where the cameras go for hitting")
@@ -115,16 +116,16 @@
     T(360, 22, "From above", "b"),
     top(330, 110, 0), T(330, 74, "Countermovement / single-leg", "dim"),
     `<path d="M352,110 L520,110" class="axis"/><path d="M510,104 L520,110 L510,116" class="axis"/>`, T(470, 98, "broad jump", "dim"),
-    cam(330, 262, -90, 120, 30, "1"), square(330, 110, 90), dim(298, 256, 298, 122, "10–15 ft", -6, 4, "end"),
-    cam(470, 262, -90, 150, 40, "2"),
+    cam(330, 262, -90, 165, 20, "1"), square(330, 110, 90), dim(298, 256, 298, 122, "10–15 ft", -6, 4, "end"),
+    cam(480, 270, -90, 175, 30, "2"),
   ].join(""), "Where the camera goes for jumps")
     + legend([["1", "Square to him, his whole body and feet in frame, room above for the jump. Single-leg: the jumping leg on the camera's side"], ["2", "Broad jump: farther back, so the takeoff and the landing are both in the picture"]]);
 
   const screenTop = svg(720, 300, [
     T(360, 22, "From above", "b"),
     top(330, 130, 0, "tested"), T(330, 94, "Tested side toward camera 1", "dim"),
-    cam(330, 272, -90, 118, 26, "1"), square(330, 130, 90), dim(296, 266, 296, 144, "8–12 ft", -6, 4, "end"),
-    cam(600, 130, 180, 230, 18, "2"), dim(350, 200, 590, 200, "8–12 ft", 0, 16),
+    cam(330, 272, -90, 160, 20, "1"), square(330, 130, 90), dim(296, 266, 296, 144, "8–12 ft", -6, 4, "end"),
+    cam(600, 130, 180, 285, 12, "2"), dim(350, 200, 590, 200, "8–12 ft", 0, 16),
   ].join(""), "Where the camera goes for the movement screen")
     + legend([["1", "Side on, for most tests (leg raises, shoulder flexion and rotation, ankle): square to the plane the joint moves in, level with the joint, the tested side nearest"], ["2", "Facing him, for the squat from the front"]]);
 
