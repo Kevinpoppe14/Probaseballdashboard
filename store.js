@@ -859,10 +859,24 @@
   }
   // an athlete's countermovement jumps (`all`: every force plate test, whatever it was)
   function getForceTests(athleteId, all) {
+    let weighIns = null; // their weigh-ins, looked up only if a test needs one
     return state.forceTests
       .filter((e) => e.athleteId === athleteId && (all === true || isCmjTest(e)))
-      .map((e) => Object.defineProperty(normalizeForceTest(e), "__record", { value: e })) // hidden: which saved test it is, for removeForceTest
+      .map((e) => Object.defineProperty(withInferredPower(normalizeForceTest(e), () => (weighIns = weighIns || bodyweightLog(athleteId))), "__record", { value: e })) // hidden: which saved test it is, for removeForceTest
       .sort((a, b) => a.date.localeCompare(b.date));
+  }
+  // A test with relative peak power (W/kg) but no peak power (W), e.g. one from the Cubs testing sheet: peak power is
+  // worked out as W/kg x body mass, from the test's own system weight or else a weigh-in within 3 days of it.
+  function withInferredPower(n, weighIns) {
+    if (typeof n.peakPower === "number" || typeof n.relativePeakPower !== "number" || !(n.relativePeakPower > 0 && n.relativePeakPower < 200)) return n;
+    let kg = typeof n.systemWeight === "number" && n.systemWeight > 0 ? n.systemWeight / 9.81 : null;
+    if (!kg && n.date) {
+      const day = Date.parse(n.date);
+      const near = (weighIns() || []).map((w) => ({ w, gap: Math.abs(Date.parse(w.date) - day) / 864e5 })).filter((x) => x.gap <= 3).sort((a, b) => a.gap - b.gap)[0];
+      if (near) kg = near.w.lb / 2.20462;
+    }
+    if (!(kg > 30)) return n;
+    return { ...n, peakPower: Math.round(n.relativePeakPower * kg), peakPowerInferred: true };
   }
 
   function getBodyComp(athleteId) {
