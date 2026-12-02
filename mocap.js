@@ -612,9 +612,11 @@
     };
   }
 
-  // side: tracked open-side video; behind: tracked behind video or null. timeScale turns file seconds into real
+  // side: tracked open-side video; behind: the second camera's tracked video or null, filmed from behind him or, with
+  // secondView "front", from in front of him (on the line through the plate, facing him: the same view mirrored, so its
+  // points are flipped side to side and then read just like the behind view's). timeScale turns file seconds into real
   // seconds (a 30 fps file of 240 fps slow-mo runs 8× slow).
-  function analyze({ side, behind, throws, heightIn, captureFps, sideScale, behindScale, events: manual, edits, elbowDepth = true, weightKg }) {
+  function analyze({ side, behind, secondView = "behind", throws, heightIn, captureFps, sideScale, behindScale, events: manual, edits, elbowDepth = true, weightKg }) {
     const S = sidesOf(throws), n = side.frames.length;
     const tReal = side.frames.map((f) => (f.t - side.frames[0].t) * sideScale);
     const dt = (tReal[n - 1] - tReal[0]) / Math.max(1, n - 1);
@@ -673,8 +675,12 @@
     const gloveSign = throws === "L" ? 1 : -1; // from behind, a righty's glove side is to the left
     if (behind) {
       const S2 = behind;
-      const bpts = clean(S2.frames, "p", sig, med);
       const bT = S2.frames.map((f) => (f.t - S2.frames[0].t) * behindScale);
+      // smoothed by the second camera's own frame rate (it can differ from the side camera's)
+      const bdt = bT.length > 1 ? (bT[bT.length - 1] - bT[0]) / (bT.length - 1) : dt;
+      const bPerSec = bdt > 0 ? 1 / bdt : perSec;
+      const bpts = clean(S2.frames, "p", Math.max(0.6, bPerSec / 120), Math.max(3, Math.round(bPerSec * 0.02)));
+      if (secondView === "front") bpts.forEach((q) => q.forEach((p) => { p[0] = -p[0]; })); // facing him: mirrored to read as from behind
       const bn = bpts.length;
       const bEarly = bpts.slice(0, Math.max(3, Math.round(bn * 0.08)));
       const bH = bEarly.reduce((s, q) => s + (floorY(q) - q[P.nose][1]), 0) / bEarly.length / 0.91;
@@ -684,8 +690,8 @@
       const bLL = argBest(bKnee, 0, Math.round(bn * 0.75), (a, b) => a < b);
       const rough = tReal[LL] - bT[bLL];
       const bWr = bpts.map((q) => q[S.arm.wr]);
-      const bVy = deriv(bWr.map((q) => q[1]), dt);
-      const bSpeed = smoothSeries(deriv(bWr.map((q) => q[0]), dt).map((vx, i) => Math.hypot(vx || 0, bVy[i] || 0)), sig);
+      const bVy = deriv(bWr.map((q) => q[1]), bdt);
+      const bSpeed = smoothSeries(deriv(bWr.map((q) => q[0]), bdt).map((vx, i) => Math.hypot(vx || 0, bVy[i] || 0)), Math.max(0.6, bPerSec / 120));
       const near = (t) => { let k = 0; while (k < bn - 1 && bT[k] < t) k++; return k; };
       const bBR = argBest(bSpeed, near(tReal[BR] - rough - 0.15), near(tReal[BR] - rough + 0.15), (a, b) => a > b);
       const offset = bBR >= 0 ? tReal[BR] - bT[bBR] : rough;
@@ -771,7 +777,7 @@
       ["elbowFS", "Elbow flexion at foot strike", r1(elbowFlex[FS]), "°", "80–110", "Bend of the throwing elbow when the foot lands."],
       ["abdFS", "Shoulder abduction at foot strike", r1(shAbd[FS]), "°", "80–100", "Upper arm away from the trunk (90 = level with the shoulders)."],
       ["slot", `Arm slot at release${behind ? "" : " (estimate)"}`, r1(slot), "° above level", "", "Shoulder to hand above horizontal: about 0 sidearm, 30–60 three-quarters, 70+ over the top."],
-      behind ? ["lean", "Trunk lean to glove side at release", r1(lean), "°", "15–35", "Seen from behind: how far the trunk tips toward the glove side."] : null,
+      behind ? ["lean", "Trunk lean to glove side at release", r1(lean), "°", "15–35", `Seen from ${secondView === "front" ? "the front" : "behind"}: how far the trunk tips toward the glove side.`] : null,
       ["sepFS", `Hip-shoulder separation at foot strike${est ? " (estimate)" : ""}`, r1(Math.abs(sep[FS] == null ? NaN : sep[FS])), "°", "30–50", "How far the hips have turned ahead of the shoulders when the foot lands."],
       ["sepMax", `Peak hip-shoulder separation${est ? " (estimate)" : ""}`, r1(sepMaxI < 0 ? null : Math.abs(sep[sepMaxI])), "°", "40–60", "The most the hips get ahead of the shoulders."],
       ["pelvisV", `Peak pelvis rotation speed${est ? " (estimate)" : ""}`, pvI < 0 ? null : Math.round(Math.abs(pelvisV[pvI])), "°/s", "450–700", "How fast the hips turn at their fastest."],
@@ -937,7 +943,9 @@
       analysisV: R.analysisV || ANALYSIS_V,
     };
   }
-  const setupName = (s) => (s === "two" ? "Two cameras" : s === "edger" ? "Edgertronic" : "One camera");
+  // the two-camera setups: open side + behind ("two"), or open side + front ("front"); either way the second video is kept as "behind"
+  const twoCam = (s) => s === "two" || s === "front";
+  const setupName = (s) => (s === "two" ? "Two cameras" : s === "front" ? "Two cameras (front)" : s === "edger" ? "Edgertronic" : "One camera");
   const EV_LABEL = { LL: "Leg lift", FS: "Foot strike", MER: "Max layback", BR: "Release" };
   // An analysis says what its moments are (a pitch's by default): their names, the four that pace the movement (the 3D
   // skeleton's phases, the report's frames), and the one its times count from
@@ -1035,7 +1043,9 @@
     ["Most Compatible format", "Settings › Camera › Formats › Most Compatible. The default (High Efficiency) won't open in every browser on a computer."],
     ["On a tripod, landscape", "Phone sideways, on a tripod or something steady, at about hip height (3 to 4 feet). No zoom past 1×, no moving the phone, and no one walking through the shot."],
     ["Open side camera", "Square to the line from the rubber to the plate, on the side his chest faces in his set (the third-base side for a righty, first-base side for a lefty), about 20 to 30 feet away, aimed at where his front foot will land."],
-    ["Behind camera (two-camera setup)", "Directly behind him on the line through home plate, the same height, 20 to 30 feet back. Start both cameras before he comes set; they're lined up afterward at foot strike."],
+    ["Second camera: front or behind", "Two cameras measure the hips' and shoulders' turn (separation, rotation speeds), the arm slot and the trunk's lean. The second camera goes on the line through the rubber and home plate, at the same height as the first, either in front of him or behind him. Front is better when you can: the pose model sees his face, his throwing hand at release and his glove arm. Start both cameras before he comes set; the two videos are lined up afterward."],
+    ["Front camera (open side + front)", "Facing him on the line from the rubber through the plate: behind the net if he's throwing into one, or a few feet behind the catcher, raised just enough to see over him. Keep it square to that line, not off to one side and not tipped down much. If he looks small in the picture from back there, zoom to 2× (the same every session)."],
+    ["Behind camera (open side + behind)", "Directly behind him on the line through home plate, the same height, 20 to 30 feet back."],
     ["Whole body, the whole delivery", "His whole body in frame from his set through the follow-through, with a little room around him, feet included. One pitch per clip: start just before he comes set and stop after the follow-through."],
     ["Light and clothes", "Bright, even light with the sun not behind him. Fitted clothes (no baggy hoodie or jacket) and a background that isn't the same color as his uniform make the points easier to find."],
     ["Slo-Mo speed", "Check Settings › Camera › Record Slo-mo: iPhones come set to 120 fps; choose 240 if it's offered. Whatever it's on, choose the same under Recorded at here (the report warns if the timing looks off). In Photos, Edit the clip so the slow part covers the whole delivery, from leg lift to follow-through."],
@@ -1051,8 +1061,9 @@
   const KINDS = {
     pitching: {
       label: "Pitching", hand: { label: "Throws", key: "throws" },
-      setups: [["one", "One camera (open side)"], ["edger", "Edgertronic (open side)"], ["two", "Two cameras (open side + behind)"]],
+      setups: [["one", "One camera (open side)"], ["edger", "Edgertronic (open side)"], ["front", "Two cameras (open side + front)"], ["two", "Two cameras (open side + behind)"]],
       howTo: HOW_TO,
+      frontHint: "Facing him on the line from the rubber through the plate (behind the net, or just above the catcher)",
       sideLabel: "Open side video", sideHint: "Square to the line to the plate, on the side his chest faces in his set",
       edgerHint: "From the open side, square to the line to the plate, with his whole body in frame (not zoomed in on the hand)",
       behindHint: "Directly behind him, on the line through home plate",
@@ -1150,10 +1161,10 @@
         state.setup === "edger"
           ? pick("side", "Edgertronic video", kind.edgerHint)
           : pick("side", kind.sideLabel, kind.sideHint),
-        state.setup === "two" ? pick("behind", "Behind video", kind.behindHint) : null,
+        twoCam(state.setup) ? (state.setup === "front" ? pick("behind", "Front video", kind.frontHint || kind.behindHint) : pick("behind", "Behind video", kind.behindHint)) : null,
         state.error ? el("p", { class: "mc-err" }, state.error) : null,
         el("div", { class: "mc-row" },
-          el("button", { type: "button", class: "mc-btn", disabled: !state.side || (state.setup === "two" && !state.behind) || !!state.busy, onclick: run }, kind.analyzeLabel || "Analyze the delivery"),
+          el("button", { type: "button", class: "mc-btn", disabled: !state.side || (twoCam(state.setup) && !state.behind) || !!state.busy, onclick: run }, kind.analyzeLabel || "Analyze the delivery"),
           state.busy ? el("span", { class: "mc-status", role: "status" }, state.busy) : null),
       );
     }
@@ -1227,7 +1238,7 @@
         const one = async (f, name) => {
           const res = await track(f.video, f.start, f.end, f.fps, (p) => { state.busy = `Finding his body in the ${name} video… ${Math.round(p * 100)}%`; const s = root.querySelector(".mc-status"); if (s) s.textContent = state.busy; }, null, (state.extras || {}).tape || null);
           // (one camera: just his stretch of the clip; two: kept whole, so the two videos' frames still line up)
-          if (state.setup !== "two") {
+          if (!twoCam(state.setup)) {
             const h = himOnly(res);
             if (!h.ok) throw new Error(`The ${name} video: couldn't find him in most frames. Check that his whole body is in the picture and the light is good, and that no one is between him and the camera (a coach kneeling right beside him at the start hides him).`);
             return h.res;
@@ -1237,7 +1248,7 @@
         };
         state.edits = {}; // a fresh analysis: no dots moved yet
         state.side.tracked = await one(state.side, "open side");
-        if (state.setup === "two") state.behind.tracked = await one(state.behind, "behind");
+        if (twoCam(state.setup)) state.behind.tracked = await one(state.behind, state.setup === "front" ? "front" : "behind");
         compute();
         state.busy = "";
         state.frame = zeroOf(state.result);
@@ -1259,8 +1270,8 @@
       }
       const cap = capOf(state.side);
       state.result = kind.analyze({ variant: state.variant, extras: state.extras || {},
-        side: state.side.tracked, edits: state.edits, weightKg: state.weightLb ? state.weightLb * 0.4536 : null, elbowDepth: state.elbowDepth !== false, behind: state.setup === "two" ? state.behind.tracked : null, throws: state.throws, heightIn: Number(state.heightIn) || null,
-        captureFps: cap, sideScale: scaleOf(state.side), behindScale: state.setup === "two" ? scaleOf(state.behind) : 1, events: manual || state.manual,
+        side: state.side.tracked, edits: state.edits, weightKg: state.weightLb ? state.weightLb * 0.4536 : null, elbowDepth: state.elbowDepth !== false, behind: twoCam(state.setup) ? state.behind.tracked : null, secondView: state.setup === "front" ? "front" : "behind", throws: state.throws, heightIn: Number(state.heightIn) || null,
+        captureFps: cap, sideScale: scaleOf(state.side), behindScale: twoCam(state.setup) ? scaleOf(state.behind) : 1, events: manual || state.manual,
       });
       state.cap = cap;
     }
@@ -1286,12 +1297,12 @@
       if (!store) {
         try {
           const path = `${athlete.id}/${id}.json`;
-          const body = JSON.stringify({ v: 1, side: pack(state.side.tracked), behind: state.setup === "two" && state.behind ? pack(state.behind.tracked) : null });
+          const body = JSON.stringify({ v: 1, side: pack(state.side.tracked), behind: twoCam(state.setup) && state.behind ? pack(state.behind.tracked) : null });
           const up = await sbc().storage.from(STORE).upload(path, new Blob([body], { type: "application/json" }), { contentType: "application/json", upsert: true });
           if (up.error) throw up.error;
           store = { path, sideFps: state.side.fps, behindFps: state.behind ? state.behind.fps : null };
           if (keepVideo) {
-            for (const [key, f] of [["side", state.side], ["behind", state.setup === "two" ? state.behind : null]]) {
+            for (const [key, f] of [["side", state.side], ["behind", twoCam(state.setup) ? state.behind : null]]) {
               if (!f || !f.file || !f.file.size) continue;
               const ext = (((f.file.name || "").match(/\.(\w{2,4})$/) || [])[1] || "mp4").toLowerCase();
               const vp = `${athlete.id}/${id}-${key}.${ext}`;
@@ -1708,7 +1719,7 @@
     const isOld = (rec) => (rec.analysisV || 1) < (kindOf(rec).analysisV || ANALYSIS_V);
     const trackOld = (rec) => (rec.trackV || 1) < TRACK_V;
     const canRerun = (rec) => !!(rec.store && rec.store.path);
-    const canRetrack = (rec) => canRerun(rec) && !!rec.store.sideVideo && (rec.setup !== "two" || !!rec.store.behindVideo);
+    const canRetrack = (rec) => canRerun(rec) && !!rec.store.sideVideo && (!twoCam(rec.setup) || !!rec.store.behindVideo);
     async function rerun(rec, retrack, onProgress) {
       const dl = await sbc().storage.from(STORE).download(rec.store.path);
       if (dl.error) throw dl.error;
@@ -1734,7 +1745,7 @@
       }
       const cap = savedCap(rec, { variant: rec.variant, extras: rec.extras || {}, side, behind: null, throws: rec.throws || "R", heightIn: rec.heightIn || null, weightKg: null, events: rec.store.manual, edits: rec.store.edits });
       const R = kindOf(rec).analyze({ variant: rec.variant, extras: rec.extras || {},
-        side, behind: rec.setup === "two" ? behind : null, throws: rec.throws || "R", heightIn: rec.heightIn || null, weightKg: rec.weightLb ? rec.weightLb * 0.4536 : null, captureFps: cap,
+        side, behind: twoCam(rec.setup) ? behind : null, secondView: rec.setup === "front" ? "front" : "behind", throws: rec.throws || "R", heightIn: rec.heightIn || null, weightKg: rec.weightLb ? rec.weightLb * 0.4536 : null, captureFps: cap,
         sideScale: (rec.store.sideFps || 30) / cap, behindScale: (rec.store.behindFps || 30) / cap, events: rec.store.manual, edits: rec.store.edits, elbowDepth: rec.store.elbowDepth !== false,
       });
       const { _athlete, _name, _mine, ...kept } = rec; // eslint-disable-line no-unused-vars

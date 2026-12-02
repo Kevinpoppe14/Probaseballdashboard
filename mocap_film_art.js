@@ -85,8 +85,9 @@
     `<path d="M282,168 L294,182 M294,168 L282,182" class="land"/>`, T(300, 158, "front foot lands", "dim", "start"),
     cam(270, 300, -90, 140, 26, "1"), square(270, 175, 0), dim(304, 293, 304, 182, "20–30 ft", 8, 4, "start"),
     cam(48, 175, 0, 120, 20, "2"), dim(58, 205, 200, 205, "20–30 ft back", 0, 16),
+    cam(700, 175, 180, 235, 8, "3"),
   ].join(""), "Where the cameras go for pitching")
-    + legend([["1", "Open side: square to the line from the rubber to the plate, aimed where the front foot lands"], ["2", "Behind (two-camera setup only): on the line through the plate, the same height"]]);
+    + legend([["1", "Open side: square to the line from the rubber to the plate, aimed where the front foot lands"], ["2", "Behind (open side + behind): on the line through the plate, the same height"], ["3", "Front (open side + front, better when you can): facing him on the line through the plate, behind the net or just above the catcher"]]);
 
   const hittingTop = svg(720, 330, [
     T(360, 22, "From above", "b"),
