@@ -102,3 +102,38 @@
 .mc-side-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 8px 0; }
 .mc-side-canvas { width: 100%; height: auto; border-radius: 8px; }
 .mc-compare-nums th small { display: block; font-weight: 400; }
+
+/* How to film it: the pictures (mocap_film_art.js) */
+.mc-art { margin: 6px 0 10px; padding: 12px; border: 1px solid var(--mc-line); border-radius: 10px; background: var(--mc-panel); max-width: 780px; }
+.mc-art svg { display: block; width: 100%; height: auto; margin-bottom: 6px; }
+.mc-art text { fill: var(--mc-text); font-size: 13px; font-family: inherit; }
+.mc-art text.b { font-weight: 700; }
+.mc-art text.dim { fill: var(--mc-dim); font-size: 12px; }
+.mc-art text.acc { fill: var(--mc-accent); font-weight: 700; font-size: 12px; }
+.mc-art text.badge-t { fill: #fff; font-weight: 700; }
+.mc-art .fov { fill: var(--mc-accent); fill-opacity: 0.12; stroke: var(--mc-accent); stroke-opacity: 0.5; stroke-dasharray: 4 3; }
+.mc-art .cam { fill: var(--mc-text); stroke: none; }
+.mc-art .badge { fill: var(--mc-accent); }
+.mc-art .body { fill: var(--mc-dim); fill-opacity: 0.35; stroke: var(--mc-text); stroke-width: 1.5; }
+.mc-art .head { fill: var(--mc-text); }
+.mc-art .body.tested { fill: var(--mc-accent); fill-opacity: 0.35; }
+.mc-art .chest { stroke: var(--mc-accent); stroke-width: 2; fill: none; }
+.mc-art .dim { stroke: var(--mc-accent); stroke-width: 1.5; fill: none; }
+.mc-art .arrowhead { fill: var(--mc-accent); }
+.mc-art .axis { stroke: var(--mc-dim); stroke-width: 1.5; stroke-dasharray: 6 5; fill: none; }
+.mc-art .sq { stroke: var(--mc-text); stroke-width: 1.5; fill: none; }
+.mc-art .mound { fill: var(--mc-dim); fill-opacity: 0.18; stroke: var(--mc-line); }
+.mc-art .rubber, .mc-art .plate { fill: var(--mc-text); stroke: var(--mc-line); }
+.mc-art .land { stroke: var(--mc-accent); stroke-width: 2.5; }
+.mc-art .box, .mc-art .lane { fill: none; stroke: var(--mc-dim); stroke-width: 1.5; }
+.mc-art .tick { stroke: var(--mc-dim); stroke-width: 1; }
+.mc-art .ground { stroke: var(--mc-dim); stroke-width: 2; }
+.mc-art .tripod { stroke: var(--mc-text); stroke-width: 2; fill: none; }
+.mc-art .sight { stroke: var(--mc-accent); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.mc-art .stick { stroke: var(--mc-text); stroke-width: 3; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.mc-art .stick-head { fill: var(--mc-text); }
+.mc-art .frame { fill: none; stroke: var(--mc-text); stroke-width: 3; }
+.mc-art .safe { fill: none; stroke: var(--mc-dim); stroke-dasharray: 4 4; }
+.mc-art-legend { display: grid; gap: 6px; font-size: 13px; line-height: 1.45; margin: 2px 0 14px; }
+.mc-art-legend span { display: flex; gap: 8px; align-items: flex-start; }
+.mc-art-n { flex: 0 0 auto; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--mc-accent); color: #fff; font-size: 11px; }

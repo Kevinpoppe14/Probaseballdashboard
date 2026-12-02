@@ -1085,6 +1085,7 @@
           el("button", { type: "button", class: "mc-btn ghost", onclick: () => { state.showHow = !state.showHow; render(); } }, state.showHow ? "Hide filming tips" : "How to film it"),
           // several athletes' videos at once, in the background (mocap_queue.js)
           window.MoCapQueue && !opts.auto ? el("button", { type: "button", class: "mc-btn ghost", title: "Drop several athletes' videos for one day: each is tracked, saved and made into its video (kept in Google Drive) in the background", onclick: () => window.MoCapQueue.open({ kind: kindName }) }, "Video queue") : null),
+        state.showHow && window.MoCapFilmArt && window.MoCapFilmArt[kindName] ? (() => { const d = el("div", { class: "mc-art" }); d.innerHTML = window.MoCapFilmArt[kindName]; return d; })() : null, // (the pictures: mocap_film_art.js)
         state.showHow ? el("ol", { class: "mc-how" }, kind.howTo.map(([t, d]) => el("li", null, el("b", null, t), " ", d))) : null,
         state.result ? results() : state.summary ? summaryView(state.summary) : setupForm(),
         historyBlock(),
