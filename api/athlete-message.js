@@ -5,6 +5,8 @@
 //        Kevin. The coach also gets it as a pop-up in the dashboard, Coach Mode and their phone app (athlete_inbox.js).
 //   POST { action: "thread", token }       the conversation from the last 60 days, oldest first: the athlete's own
 //        messages (read or not) and their coach's notes and replies (coach_messages, migration_029).
+//   POST { action: "coach-send", athleteId, body } with the coach's sign-in (Authorization: Bearer)   a coach's
+//        reply or new message: saved as a coach_messages row (it pops up on the athlete's app) and emailed to them.
 //
 // The phone is not signed in, so nothing in a request is trusted except the token, which is looked up here with the
 // service-role key. Only athletes who train remotely can write, and at most DAILY_LIMIT messages a day.
@@ -99,6 +101,73 @@ async function thread(key, body, res) {
   res.status(200).json({ ok: true, remote: who.remote, messages: list });
 }
 
+// ---- a coach writes to an athlete (athlete_inbox.js: a reply, or a new message) -----------------------------------
+// The coach is checked against Supabase's own auth endpoint, never taken from the body. The message is a
+// coach_messages row (migration_029): it pops up on the athlete's app until they've seen it there. The athlete is
+// emailed too, from the coach's own address (same Gmail delegation as the other emails), with a link to their app.
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF2Z2Z4d2h4Z2xmdGZ0bWx5ZGl6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAxMTc3NzcsImV4cCI6MjEwNTY5Mzc3N30.-g6HIvyDfsCIiVt4fIhswKqhLNMY8jqSDFbAN2pOHYs";
+const NAMES = { "kevin@dynamicsportstraining.com": "Kevin Poppe" };
+const emailRe = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+async function signedInCoach(bearer) {
+  if (!bearer) return null;
+  try {
+    const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${bearer}` } });
+    if (!r.ok) return null;
+    const u = await r.json();
+    return u && u.email ? u : null;
+  } catch (e) { return null; }
+}
+async function sendEmailAs(from, { to, subject, html }) {
+  const { google } = require("googleapis");
+  const creds = JSON.parse(requireEnv("GMAIL_SERVICE_ACCOUNT_JSON"));
+  const jwtClient = new google.auth.JWT({ email: creds.client_email, key: creds.private_key, scopes: ["https://www.googleapis.com/auth/gmail.send"], subject: from });
+  const gmail = google.gmail({ version: "v1", auth: jwtClient });
+  const encodeHeader = (s) => `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
+  const lines = [`From: ${from}`, `To: ${to}`, `Subject: ${encodeHeader(subject)}`, "MIME-Version: 1.0", 'Content-Type: text/html; charset="UTF-8"', "", html];
+  const raw = Buffer.from(lines.join("\r\n"), "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  await gmail.users.messages.send({ userId: "me", requestBody: { raw } });
+}
+
+async function coachSend(key, req, body, res) {
+  const coach = await signedInCoach(String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
+  if (!coach) { res.status(401).json({ error: "Sign in again, then send." }); return; }
+  const athleteId = String(body.athleteId || "").trim();
+  const text = String(body.body || "").replace(/\r\n/g, "\n").trim().slice(0, 500);
+  if (!athleteId || !text) { res.status(400).json({ error: "Write a message first." }); return; }
+  const [row] = await sbGet(key, "athletes", `id=eq.${encodeURIComponent(athleteId)}&select=data`);
+  if (!row) { res.status(404).json({ error: "That athlete wasn't found." }); return; }
+  const a = row.data || {};
+  const email = String(coach.email).toLowerCase();
+  const meta = coach.user_metadata || {};
+  const sender = meta.name || meta.full_name || NAMES[email] || email.split("@")[0].replace(/^./, (c) => c.toUpperCase());
+
+  const id = `cm-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const ins = await fetch(`${SUPABASE_URL}/rest/v1/coach_messages`, { method: "POST", headers: sbHeaders(key, { Prefer: "return=minimal" }), body: JSON.stringify({ id, athlete_id: athleteId, body: text, sender }) });
+  if (!ins.ok) throw new Error(`could not save the message: HTTP ${ins.status} ${await ins.text()}`);
+
+  let emailed = false;
+  const to = String(a.email || "").trim();
+  if (emailRe.test(to)) {
+    const [link] = await sbGet(key, "athlete_links", `athlete_id=eq.${encodeURIComponent(athleteId)}&select=token`).catch(() => []);
+    const cubs = a.rosterGroup === "cubs-40man" && (!a.dstLocation || a.cubsLook === true);
+    const appUrl = link && link.token ? `${APP_BASE_URL}/athlete.html${cubs ? "?team=cubs" : ""}#${link.token}` : "";
+    const remote = a.dstLocation === REMOTE_LOCATION;
+    const first = String(a.name || "").trim().split(/\s+/)[0] || "there";
+    const html = [
+      `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111;line-height:1.5">`,
+      `<p>Hi ${esc(first)}, you have a new message from <strong>${esc(sender)}</strong>:</p>`,
+      `<p style="margin:10px 0;padding:10px 12px;background:#f4f4f4;border-left:3px solid #a52a34;white-space:pre-wrap">${esc(text)}</p>`,
+      appUrl ? `<p><a href="${appUrl}" style="display:inline-block;padding:10px 16px;background:#a52a34;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold">Open your app</a></p>` : "",
+      `<p style="color:#666;font-size:12px">It's also waiting for you in your app.${remote ? " Reply from the Messages tab at the bottom of your app." : ""}${appUrl ? " This link is your own private link: please don't share it." : ""}</p>`,
+      `</div>`,
+    ].join("");
+    const from = /@dynamicsportstraining\.com$/.test(email) ? email : SEND_AS_EMAIL;
+    try { await sendEmailAs(from, { to, subject: `New message from ${sender}`, html }); emailed = true; }
+    catch (e) { console.error("athlete-message coach email failed:", e.message || e); }
+  }
+  res.status(200).json({ ok: true, id, emailed });
+}
+
 module.exports = async (req, res) => {
   try {
     if (req.method !== "POST") { res.status(405).json({ error: "method not allowed" }); return; }
@@ -106,6 +175,7 @@ module.exports = async (req, res) => {
     const body = req.body || {};
     if (body.action === "send") await send(key, body, res);
     else if (body.action === "thread") await thread(key, body, res);
+    else if (body.action === "coach-send") await coachSend(key, req, body, res);
     else res.status(400).json({ error: "bad request" });
   } catch (e) {
     console.error("athlete-message failed:", e.message || e);

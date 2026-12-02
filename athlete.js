@@ -2344,6 +2344,48 @@
         remote && !staff && !coachId ? el("button", { class: "coach-msg-reply", onclick: () => { view = "messages"; render(); window.scrollTo(0, 0); } }, "Reply") : null));
   }
 
+  // ---- a new message from their coach also pops up (athlete_inbox.js sends it, with an email). Got it marks it seen,
+  // so it's gone on their other devices too: every open app checks every 30 seconds. × just puts it away for now
+  // (the card at the top of the program stays until Got it).
+  let msgPop = null; // { id, el }
+  const popLater = new Set();
+  function closeMsgPop() { if (msgPop) { msgPop.el.remove(); msgPop = null; } }
+  function messagePopup() {
+    if (coachId || msgPop || view === "messages") return;
+    const m = messages.find((x) => !popLater.has(x.id));
+    if (!m) return;
+    const when = m.at ? new Date(m.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+    const seen = () => { messages = messages.filter((x) => x.id !== m.id); api.messageSeen(m.id).catch(() => false); closeMsgPop(); };
+    const box = el("div", { class: "msg-pop", role: "dialog", "aria-label": "Message from your coach" },
+      el("div", { class: "msg-pop-card" },
+        el("div", { class: "msg-pop-top" }, el("b", null, m.sender ? `From ${m.sender}` : "From your coach"), when ? el("small", null, when) : null,
+          el("button", { class: "msg-pop-x", "aria-label": "Close", onclick: () => { popLater.add(m.id); closeMsgPop(); } }, "×")),
+        el("div", { class: "msg-pop-body" }, m.body),
+        el("div", { class: "coach-msg-acts" },
+          el("button", { class: "coach-msg-ok", onclick: () => { seen(); redrawKeep(); setTimeout(messagePopup, 300); } }, "Got it"),
+          remote && !staff ? el("button", { class: "coach-msg-reply", onclick: () => { seen(); view = "messages"; render(); window.scrollTo(0, 0); } }, "Reply") : null)));
+    document.body.append(box);
+    msgPop = { id: m.id, el: box };
+  }
+  // the check every 30 seconds (and when the app comes back to the front): new messages pop up, and one seen on
+  // another device goes away here
+  let msgPollOn = false;
+  function startMessagePoll() {
+    if (coachId || msgPollOn) return;
+    msgPollOn = true;
+    const check = () => api.messages().catch(() => null).then((m) => {
+      if (!Array.isArray(m)) return;
+      const before = messages.map((x) => x.id).join(), after = m.map((x) => x.id).join();
+      messages = m;
+      if (msgPop && !messages.some((x) => x.id === msgPop.id)) closeMsgPop();
+      const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      if (before !== after && view === "program" && !typing && !overlay.className.includes("show")) redrawKeep();
+      messagePopup();
+    });
+    setInterval(() => { if (!document.hidden) check(); }, 30000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+  }
+
   // ---- Messages: a remote athlete writes to their coach (api/athlete-message.js), who gets an email and a pop-up
   // (athlete_inbox.js) and replies from there; the replies are their coach's notes (coach_messages), shown here too.
   // Opening it marks their coach's unseen notes as seen.
@@ -2379,6 +2421,7 @@
     draw();
     api.thread().then((t) => { thread = Array.isArray(t) ? t : (thread || []); if (view === "messages") draw(); });
     if (messages.length) { messages.forEach((m) => api.messageSeen(m.id).catch(() => false)); messages = []; }
+    closeMsgPop();
     return el("main", null,
       el("h2", { class: "section" }, "Messages", el("small", null, "with your coach")),
       el("div", { class: "card msg-card" }, list),
@@ -4489,7 +4532,7 @@
       if ((nutrition || view === "nutrition") && !typing && !overlay.className.includes("show")) { const y = window.scrollY; render(); window.scrollTo(0, y); }
     });
     // messages from their coach (none in Coach Mode)
-    api.messages().catch(() => []).then((m) => { messages = Array.isArray(m) ? m : []; if (messages.length && view === "program" && !overlay.className.includes("show")) redrawKeep(); });
+    api.messages().catch(() => []).then((m) => { messages = Array.isArray(m) ? m : []; if (messages.length && view === "program" && !overlay.className.includes("show")) redrawKeep(); messagePopup(); startMessagePoll(); });
     api.logTimes().catch(() => []).then((t) => {
       logTimes = {};
       (Array.isArray(t) ? t : []).forEach((r) => { logTimes[`${r.programId}|${r.key}`] = r.at; });

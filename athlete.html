@@ -383,6 +383,13 @@
   .msg-status { font-size: 13px; color: var(--dim); }
   .msg-send { min-height: 40px; padding: 0 22px; border-radius: 20px; border: none; background: var(--label, var(--accent)); color: #fff; font: inherit; font-size: 15px; font-weight: 700; }
   .msg-send:disabled { opacity: 0.5; }
+  .msg-pop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(0, 0, 0, 0.55); }
+  .msg-pop-card { width: 100%; max-width: 420px; background: var(--panel); border: 1px solid rgba(59, 130, 246, 0.7); border-radius: 14px; padding: 14px 14px 16px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); }
+  .msg-pop-top { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
+  .msg-pop-top b { color: #3b82f6; }
+  .msg-pop-top small { color: var(--dim); flex: 1; }
+  .msg-pop-x { border: none; background: none; color: var(--dim); font-size: 22px; line-height: 1; padding: 0 2px; }
+  .msg-pop-body { font-size: 17px; line-height: 1.45; margin: 10px 0 14px; white-space: pre-wrap; word-wrap: break-word; }
   /* personal records on Progress */
   .pr-row { display: flex; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
   .pr-row:first-child { border-top: none; padding-top: 2px; }

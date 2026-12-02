@@ -142,7 +142,7 @@
           <button class="ainbox-later">Later</button>
           <span class="ainbox-note ainbox-status"></span>
         </div>
-        <div class="ainbox-note">Your reply shows at the top of their app and in their Messages.</div>
+        <div class="ainbox-note">It pops up on their app until they've seen it, and is emailed to them.</div>
       </div></div>`;
     document.body.appendChild(el);
     open = { athleteId, name, el, box: el.querySelector("textarea"), ids: [], fromPopup };
@@ -161,15 +161,62 @@
       if (!text) { status.textContent = "Write a reply first."; return; }
       const send = el.querySelector(".ainbox-send");
       send.disabled = true; status.textContent = "Sending…";
-      const { error } = await sb.from("coach_messages").insert({ id: rid(), athlete_id: athleteId, body: text, sender: myName });
-      if (error) { send.disabled = false; status.textContent = "Couldn't send. Try again."; return; }
+      const r = await coachSend(athleteId, text);
+      if (!r.ok) { send.disabled = false; status.textContent = r.error || "Couldn't send. Try again."; return; }
       await markRead(open.ids);
       unread = unread.filter((m) => String(m.athlete_id) !== athleteId);
       drawBadge();
-      open.box.value = ""; send.disabled = false; status.textContent = "Sent.";
+      open.box.value = ""; send.disabled = false;
+      status.textContent = r.emailed ? "Sent. It pops up on their app and was emailed to them." : "Sent. It pops up on their app (no email on file for them).";
       refreshThread();
     };
     refreshThread();
+  }
+
+  // a message to an athlete (a reply, or a new one): api/athlete-message.js saves it as a coach_messages row and emails
+  // them; it pops up on their app until they've seen it there
+  async function coachSend(athleteId, text) {
+    try {
+      const { data } = await sb.auth.getSession();
+      const tok = data && data.session && data.session.access_token;
+      const res = await fetch("/api/athlete-message", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok || ""}` }, body: JSON.stringify({ action: "coach-send", athleteId, body: text }) });
+      const j = await res.json().catch(() => ({}));
+      return res.ok && j.ok ? { ok: true, emailed: !!j.emailed } : { ok: false, error: j.error };
+    } catch (e) { return { ok: false }; }
+  }
+
+  // New message: pick an athlete with the phone app (a private link), then write in their conversation
+  async function showPicker() {
+    if (listEl) { listEl.remove(); listEl = null; }
+    const [{ data: links }, { data: people }] = await Promise.all([
+      sb.from("athlete_links").select("athlete_id"),
+      sb.from("athletes").select("id,name:data->>name,status:data->>status,group:data->>rosterGroup").limit(2000),
+    ]);
+    const has = new Set((links || []).map((l) => String(l.athlete_id)));
+    const list = (people || []).filter((p) => has.has(String(p.id)) && p.name && p.status !== "inactive" && p.group !== "coaches").sort((a, b) => a.name.localeCompare(b.name));
+    const el = document.createElement("div");
+    el.className = "ainbox-ov";
+    el.innerHTML = `<div class="ainbox-card" role="dialog" aria-label="New message">
+      <div class="ainbox-head"><b>New message to…</b><button class="ainbox-x" aria-label="Close">×</button></div>
+      <div class="ainbox-foot" style="border-top:none"><input class="ainbox-q" placeholder="Search athletes" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #ccc;border-radius:8px;font:inherit;color:#111;background:#fff"></div>
+      <ul class="ainbox-list"></ul>
+      <div class="ainbox-foot"><div class="ainbox-note">Athletes with the app. It pops up on their app and is emailed to them; remote athletes can write back from their Messages tab.</div></div>
+    </div>`;
+    document.body.appendChild(el);
+    listEl = el;
+    const ul = el.querySelector(".ainbox-list"), q = el.querySelector(".ainbox-q");
+    const done = () => { el.remove(); listEl = null; };
+    const draw = () => {
+      const t = q.value.trim().toLowerCase();
+      const hits = list.filter((p) => !t || p.name.toLowerCase().includes(t)).slice(0, 60);
+      ul.innerHTML = hits.length ? hits.map((p, i) => `<li data-i="${i}"><b>${esc(p.name)}</b></li>`).join("") : `<li><span>No athletes found.</span></li>`;
+      ul.querySelectorAll("li[data-i]").forEach((li) => { li.onclick = () => { const p = hits[Number(li.dataset.i)]; done(); showThread(String(p.id), p.name, false); }; });
+    };
+    q.addEventListener("input", draw);
+    el.querySelector(".ainbox-x").onclick = done;
+    el.addEventListener("mousedown", (e) => { if (e.target === el) done(); });
+    draw();
+    q.focus();
   }
 
   async function showList() {
@@ -182,13 +229,14 @@
     el.className = "ainbox-ov";
     const rows = [...by.values()];
     el.innerHTML = `<div class="ainbox-card" role="dialog" aria-label="Messages from athletes">
-      <div class="ainbox-head"><b>Messages from athletes</b><button class="ainbox-x" aria-label="Close">×</button></div>
+      <div class="ainbox-head"><b>Messages</b><button class="ainbox-new" style="padding:6px 12px;border-radius:8px;border:1px solid #a52a34;background:#a52a34;color:#fff;font:inherit;font-weight:700;cursor:pointer">New message</button><button class="ainbox-x" aria-label="Close">×</button></div>
       ${rows.length ? `<ul class="ainbox-list">${rows.map((r, i) => `<li data-i="${i}"><b>${r.unread ? '<span class="ainbox-dot"></span>' : ""}${esc(r.athlete_name || "Athlete")} <small class="ainbox-note">${esc(when(r.created_at))}</small></b><span>${esc(r.body)}</span></li>`).join("")}</ul>` : `<div class="ainbox-thread"><div class="ainbox-note">No messages in the last ${DAYS} days.</div></div>`}
     </div>`;
     document.body.appendChild(el);
     listEl = el;
     const done = () => { el.remove(); listEl = null; };
     el.querySelector(".ainbox-x").onclick = done;
+    el.querySelector(".ainbox-new").onclick = () => { done(); showPicker(); };
     el.addEventListener("mousedown", (e) => { if (e.target === el) done(); });
     el.querySelectorAll(".ainbox-list li").forEach((li) => { li.onclick = () => { const r = rows[Number(li.dataset.i)]; done(); showThread(String(r.athlete_id), r.athlete_name, false); }; });
   }
