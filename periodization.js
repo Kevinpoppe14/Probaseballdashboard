@@ -2345,9 +2345,9 @@
   }
 
   // ---- Current program: a short, automatic overview of what's on the plan this week (Cubs players' Player Plan) ----
-  // Every program on a block that covers this week, with the week of it they're on and each day's exercises as
-  // label, name and prescription (sets x reps, intensity). Warm-up, mobility and recovery work is left out to keep it
-  // brief. Nothing shows when there's no program with exercises this week.
+  // Every program on a block that covers this week: the block's focus, the week of it they're on, and for each day
+  // just the A and B lifts with their prescription (sets x reps, intensity). A day laid out in sections (speed,
+  // re-ed, throwing) shows its sections as the day's focus instead. Nothing shows when there's no program this week.
   const OVERVIEW_SKIP = /stretch|bretzel|pigeon|trigger point|foam roll|^roll |neck flex|cat \/ cow|^rower$|^bike$|breathing/i;
   const overviewSkip = (e) => OVERVIEW_SKIP.test(e.name || "") || /recovery|mobility/i.test(`${e.notes || ""} ${e.section || ""}`);
   function CurrentProgramOverview({ plan, progress }) {
@@ -2368,15 +2368,24 @@
           const days = (it.week.sessions || []).filter((s) => (s.exercises || []).some((e) => (e.name || "").trim()));
           return (
             <div className="po-program" key={it.block.id}>
-              <div className="po-head"><span className="po-lane" style={{ background: it.lane.color || "#888" }}>{it.lane.name}</span><strong>{it.program.name}</strong><small>Week {it.weekNo} of {it.program.weeks.length}{it.program.daily ? " · every day" : ""}{it.program.createdBy && !/@/.test(it.program.createdBy) ? ` · ${it.program.createdBy}` : ""}</small></div>
+              <div className="po-head"><span className="po-lane" style={{ background: it.lane.color || "#888" }}>{it.lane.name}</span><strong>{it.block.label || it.program.name}</strong><small>Week {it.weekNo} of {it.program.weeks.length}{it.program.daily ? " · every day" : ""}{it.program.createdBy && !/@/.test(it.program.createdBy) ? ` · ${it.program.createdBy}` : ""}</small></div>
               {days.map((s, si) => {
-                const labels = exerciseLabels ? exerciseLabels(s.exercises) : [];
-                const rows = s.exercises.map((e, i) => ({ e, lab: it.program.layout ? "" : (labels[i] || "").replace(/\.$/, "") })).filter(({ e }) => (e.name || "").trim() && !overviewSkip(e));
-                if (!rows.length) return null;
+                let body;
+                if (it.program.layout) {
+                  // speed, re-ed or throwing: the day's sections are its focus
+                  const secs = window.speedSections ? window.speedSections(s).map((x) => x.name).filter((n) => n && !/recovery/i.test(n)) : [];
+                  if (!secs.length) return null;
+                  body = <div className="po-ex po-focus">{secs.join(" · ")}</div>;
+                } else {
+                  const labels = exerciseLabels ? exerciseLabels(s.exercises) : [];
+                  const rows = s.exercises.map((e, i) => ({ e, lab: (labels[i] || "").replace(/\.$/, "") })).filter(({ e, lab }) => /^[AB]\d*$/.test(lab) && (e.name || "").trim() && !overviewSkip(e));
+                  if (!rows.length) return null;
+                  body = <div className="po-ex">{rows.map(({ e, lab }, i) => <span key={i}><b>{lab}</b> {e.name}{rx(e) ? <em> {rx(e)}</em> : null}</span>)}</div>;
+                }
                 return (
                   <div className="po-day" key={si}>
                     <div className="po-day-name">{s.name || `Day ${si + 1}`}</div>
-                    <div className="po-ex">{rows.map(({ e, lab }, i) => <span key={i}>{lab && <b>{lab}</b>} {e.name}{rx(e) ? <em> {rx(e)}</em> : null}</span>)}</div>
+                    {body}
                   </div>
                 );
               })}
