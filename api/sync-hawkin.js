@@ -38,6 +38,7 @@ function normalizeName(n) {
 const NAME_ALIASES = {
   "gabe klobosits": "Gabriel Klobosits",
   "conner westenburg": "Connor Westenburg", // spelled "Conner" in Hawkin
+  "cam johnson": "Camden Johnson", // "Cam" in Hawkin
 };
 
 // Caps concurrent Supabase requests from this function — see store.js's identical dbLimit for why:
