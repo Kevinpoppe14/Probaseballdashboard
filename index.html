@@ -59,6 +59,7 @@
   });
 </script>
 
+<script src="rich_text.js"></script>
 <script src="data.js"></script>
 <script src="supabase-client.js"></script>
 <script src="store.js"></script>
@@ -10121,6 +10122,9 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
                       : <div className="empty-state">No periodization saved for this athlete yet.</div>}
                   </div>
 
+                  {/* the Current Program overview from the Player Plan, when a program is on his plan this week */}
+                  {hasPlan && window.CurrentProgramSnapshot && <window.CurrentProgramSnapshot athleteId={athlete.id} className="report-section" />}
+
                   <div className="panel report-section">
                     <h2>Performance Metrics <small>{rangeText}</small></h2>
                     <AthletePerformanceGraphs athleteId={athlete.id} range={perfRange} />
@@ -10174,7 +10178,7 @@ function NotesPanel({ athleteId, embedded = false }) {
       <h2>Notes</h2>
       <div className="no-print">
         <div className="field" style={{ marginBottom: 10 }}>
-          <textarea
+          <RichTextarea
             rows={3}
             placeholder="Log a note for this athlete... (e.g. observations from today's session)"
             value={text}
@@ -10204,7 +10208,7 @@ function NotesPanel({ athleteId, embedded = false }) {
               </div>
               {editing === n.id ? (
                 <div className="note-edit no-print">
-                  <textarea
+                  <RichTextarea
                     value={draft}
                     rows={Math.min(30, Math.max(4, draft.split("\n").length + 1))}
                     onChange={(e) => setDraft(e.target.value)}
@@ -10217,7 +10221,7 @@ function NotesPanel({ athleteId, embedded = false }) {
                   </div>
                 </div>
               ) : (
-                <div className="note-text">{n.text}</div>
+                <div className="note-text"><RichText text={n.text} /></div>
               )}
             </div>
           ))}

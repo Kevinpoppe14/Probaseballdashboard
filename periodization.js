@@ -62,7 +62,7 @@
         <strong>Notes</strong>
         {notes.map((n) => (
           <div key={n.id} className={onOpen ? "period-notes-item open" : "period-notes-item"} onClick={onOpen ? () => onOpen(n) : undefined} title={onOpen ? "Click to edit" : undefined}>
-            <b>{[noteWeek(plan, n), noteRange(n)].filter(Boolean).join(" · ")}</b> {n.text}
+            <b>{[noteWeek(plan, n), noteRange(n)].filter(Boolean).join(" · ")}</b> <RichText text={n.text} inline />
           </div>
         ))}
       </div>
@@ -975,7 +975,7 @@
           <div className="period-now">
             <span className="period-now-title">This week:</span>
             {now.map(({ block, lane }) => (
-              <span className="period-now-chip" key={block.id} title={block.notes || ""}>
+              <span className="period-now-chip" key={block.id} title={RichKit.strip(block.notes || "")}>
                 <i style={{ background: blockColorIn(plan, block) }} />
                 {lane.name}: {block.label || "Untitled"}
               </span>
@@ -1031,7 +1031,7 @@
                 <div className="period-ro-track" style={{ height: notes.count * 20 + 6 }}>
                   {notes.placed.filter(({ s, e }) => e > first * 7 && s < last * 7).map(({ note, s, e, row }) => {
                     const a = Math.max(s, first * 7), z = Math.min(e, last * 7);
-                    return <div key={note.id} className="period-ro-note" style={{ left: `calc(${dayPct(a - first * 7)} + 1px)`, width: `max(10px, calc(${dayPct(z - a)} - 2px))`, top: row * 20 + 3 }} title={`${noteRange(note)}: ${note.text}`}>{note.text}</div>;
+                    return <div key={note.id} className="period-ro-note" style={{ left: `calc(${dayPct(a - first * 7)} + 1px)`, width: `max(10px, calc(${dayPct(z - a)} - 2px))`, top: row * 20 + 3 }} title={`${noteRange(note)}: ${RichKit.strip(note.text)}`}>{RichKit.strip(note.text)}</div>;
                   })}
                 </div>
               </div>
@@ -1051,7 +1051,7 @@
                           key={b.id}
                           className={`period-ro-block${(b.label || "").length > 13 * (z - a) && z - a < 4 ? " tight" : ""}`}
                           style={{ left: `calc(${pct(a - first)} + 1px)`, width: `calc(${pct(z - a)} - 2px)`, top: (rows[b.id] || 0) * 26 + 3, background: blockColorIn(plan, b) }}
-                          title={`${b.label || "Untitled"} · Wk ${b.start + 1}${b.len > 1 ? `–${b.start + b.len}` : ""}${b.notes ? `\n${b.notes}` : ""}${programById(b.programId) ? "\nClick to open the program" : ""}`}
+                          title={`${b.label || "Untitled"} · Wk ${b.start + 1}${b.len > 1 ? `–${b.start + b.len}` : ""}${b.notes ? `\n${RichKit.strip(b.notes)}` : ""}${programById(b.programId) ? "\nClick to open the program" : ""}`}
                           onClick={programById(b.programId) ? () => setOpenBlock(b.id) : undefined}
                           data-has-program={programById(b.programId) ? "1" : undefined}
                         >
@@ -1249,7 +1249,7 @@
             )}
           </h2>
           {lead && <p className="action-lead">{lead}</p>}
-          <textarea
+          <RichTextarea
             rows={8}
             key={actionPlanText(plan)}
             defaultValue={actionPlanText(plan)}
@@ -1295,7 +1295,7 @@
           <div className="action-ro">
             <h3>Action Plan</h3>
             {lead && <p className="action-lead">{lead}</p>}
-            {actionPlanText(plan).trim() && <div className="action-ro-text">{actionPlanText(plan)}</div>}
+            {actionPlanText(plan).trim() && <div className="action-ro-text"><RichText text={actionPlanText(plan)} /></div>}
           </div>
         )}
       </div>
@@ -2191,7 +2191,7 @@
                           key={b.id}
                           className={`period-block ${selected ? "selected" : ""}`}
                           style={{ left: b.start * WEEK_W + 2, width: b.len * WEEK_W - 4, top: (rows[b.id] || 0) * ROW_H + 5, background: blockColor(b) }}
-                          title={`${b.label || "Untitled"} · ${rangeText(b)}${b.notes ? `\n${b.notes}` : ""}`}
+                          title={`${b.label || "Untitled"} · ${rangeText(b)}${b.notes ? `\n${RichKit.strip(b.notes)}` : ""}`}
                           onPointerDown={(e) => onBlockDown(e, b, "move")}
                           onDoubleClick={(e) => { e.stopPropagation(); setEditingId(b.id); }}
                         >
@@ -2275,7 +2275,7 @@
             </div>
             <div className="field" style={{ marginTop: 10 }}>
               <label>Note</label>
-              <textarea key={noteOpen.id} rows={2} autoFocus={!noteSaved} defaultValue={noteOpen.text} placeholder="e.g. At a wedding Fri–Sun, no lifting · bodyweight circuit at the hotel"
+              <RichTextarea key={noteOpen.id} rows={2} autoFocus={!noteSaved} defaultValue={noteOpen.text} placeholder="e.g. At a wedding Fri–Sun, no lifting · bodyweight circuit at the hotel"
                 onBlur={(e) => e.target.value.trim() !== (noteRef.current.text || "").trim() && editNote({ text: e.target.value })} />
             </div>
             <div className="period-btn-group" style={{ marginTop: 10 }}>
@@ -2312,7 +2312,7 @@
             </div>
             <div className="field" style={{ marginTop: 10 }}>
               <label>Notes (sets / reps / volume / intent, anything for this block)</label>
-              <textarea key={single.id + "n" + single.notes} rows={3} defaultValue={single.notes} onBlur={(e) => e.target.value !== single.notes && updateBlock(single.id, { notes: e.target.value })} />
+              <RichTextarea key={single.id + "n" + single.notes} rows={3} defaultValue={single.notes} onBlur={(e) => e.target.value !== single.notes && updateBlock(single.id, { notes: e.target.value })} />
             </div>
             <div className="field" style={{ marginTop: 10 }}>
               <label>Program (built on the Programs tab)</label>
@@ -2364,7 +2364,7 @@
   // re-ed, throwing) shows its sections as the day's focus instead. Nothing shows when there's no program this week.
   const OVERVIEW_SKIP = /stretch|bretzel|pigeon|trigger point|foam roll|^roll |neck flex|cat \/ cow|^rower$|^bike$|breathing/i;
   const overviewSkip = (e) => OVERVIEW_SKIP.test(e.name || "") || /recovery|mobility/i.test(`${e.notes || ""} ${e.section || ""}`);
-  function CurrentProgramOverview({ plan, progress }) {
+  function CurrentProgramOverview({ plan, progress, className }) {
     if (!progress || progress.state !== "active") return null;
     const wk = progress.week - 1;
     const items = programWeeksAt(plan, wk).filter((it) => ((it.week && it.week.sessions) || []).some((s) => (s.exercises || []).some((e) => (e.name || "").trim())));
@@ -2398,7 +2398,7 @@
       });
     });
     return (
-      <div className="panel period-overview">
+      <div className={`panel period-overview ${className || ""}`}>
         <h2>Current Program</h2>
         <div className="po-note">
           <div className="po-title">🏋️ Week of {fmtMD(weekStart)}</div>
@@ -2461,6 +2461,12 @@
 
   window.PeriodizationPlanner = PeriodizationPlanner;
   window.PeriodizationView = PeriodizationView;
+  // the Current Program overview for one athlete, wherever there is one this week (the Team Report sheets)
+  window.CurrentProgramSnapshot = function CurrentProgramSnapshot({ athleteId, className }) {
+    const plan = window.AthleteStore.getPeriodization(athleteId);
+    if (!plan || !plan.blocks || !plan.blocks.length) return null;
+    return <CurrentProgramOverview plan={plan} progress={planProgress(plan)} className={className} />;
+  };
   window.PlanSheetHeader = PlanHeader; // the athlete header used on the plan and on each team-report sheet
   window.PeriodizationBoard = PlannerBoard; // the full editable plan for one athlete (used as a tab on the player profile)
   // planProgress alone (not a component) for the roster page's program-status flag — see

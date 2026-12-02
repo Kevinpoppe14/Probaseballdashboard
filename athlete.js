@@ -1938,7 +1938,7 @@
     const action = typeof plan.actionPlan === "string" ? plan.actionPlan.trim() : "";
     if (lead || action) {
       main.append(el("h2", { class: "section" }, "Action Plan"));
-      main.append(el("div", { class: "card action" }, lead ? el("p", { class: "lead" }, lead) : null, action || null));
+      main.append(el("div", { class: "card action" }, lead ? el("p", { class: "lead" }, lead) : null, action ? (window.RichKit ? window.RichKit.toDom(action) : action) : null)); // (formatted: rich_text.js)
     }
     return main;
   }
