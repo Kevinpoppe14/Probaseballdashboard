@@ -24,6 +24,7 @@
     "api/weekly-roster-email.js": { "maxDuration": 60 },
     "api/daily-activity-email.js": { "maxDuration": 60 },
     "api/form-check.js": { "maxDuration": 30 },
+    "api/athlete-message.js": { "maxDuration": 20 },
     "api/weekly-features-email.js": { "maxDuration": 30 },
     "api/program-complete-email.js": { "maxDuration": 60 }
   }

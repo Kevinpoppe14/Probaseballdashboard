@@ -173,6 +173,8 @@
     // a coach looking at an athlete's app doesn't see (or clear) the messages sent to them
     async messages() { return []; },
     async messageSeen() { return false; },
+    async thread() { return null; },
+    async sendMessage() { return { error: "Messages are sent from the athlete's own app." }; },
     async nutrition() {
       const { data, error } = await sb.from("assessments").select("data").eq("athlete_id", String(coachId)).eq("data->>kind", "nutrition").limit(10);
       if (error) return null;
@@ -270,6 +272,21 @@
       const res = await sb.rpc("athlete_portal_message_seen", { p_token: token, p_id: id });
       return !res.error && res.data === true;
     },
+    // writing to their coach from the Messages tab (api/athlete-message.js, supabase/migration_034_athlete_messages.sql)
+    async thread() {
+      try {
+        const r = await fetch("/api/athlete-message", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "thread", token }) });
+        const j = await r.json().catch(() => ({}));
+        return r.ok && Array.isArray(j.messages) ? j.messages : null;
+      } catch (e) { return null; }
+    },
+    async sendMessage(body) {
+      try {
+        const r = await fetch("/api/athlete-message", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "send", token, body }) });
+        const j = await r.json().catch(() => ({}));
+        return r.ok && j.message ? { message: j.message } : { error: j.error || "Couldn't send. Check your connection and try again." };
+      } catch (e) { return { error: "Couldn't send. Check your connection and try again." }; }
+    },
     async nutrition() {
       const res = await sb.rpc("athlete_portal_nutrition", { p_token: token });
       return !res.error && res.data && typeof res.data === "object" ? res.data : null;
@@ -349,6 +366,8 @@
   let nutrition = null; // the nutrition plan as the dashboard wrote it out for the phone (nutrition.js), loaded the same way
   let nutRest = false, nutWeek = null, nutDay = null; // the Nutrition tab: rest-day targets, and the example week and day shown
   let messages = []; // messages from their coach not seen yet (migration_029)
+  let thread = null; // the Messages tab: their messages and their coach's, oldest first (null until loaded)
+  let msgDraft = ""; // what they're typing there, kept through redraws
   let prShowAll = false, maxLift = null; // Progress: every personal record shown, and the lift on the max trend chart
   let foodDays = null; // the food log: "YYYY-MM-DD" -> that day's entries (null until loaded, or with no food log in the database)
   let foodDay = null; // the day the food log is showing ("YYYY-MM-DD"), today to start with
@@ -1714,14 +1733,17 @@
     progress: '<path d="M4 4v16h16"/><path d="M7.5 15l4-4.5 3 3L20 7"/>',
     plan: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
     equipment: '<path d="M10 6h10M10 12h10M10 18h10M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5 2.5-2.5M3.5 18l1.5 1.5 2.5-2.5"/>',
+    messages: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
     coach: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>',
     nutrition: '<path d="M12 8c-1.6-1.6-5.2-1.7-6.6 1.2-1.3 2.7-.6 6.9 1.9 9.7 1.3 1.4 2.8 1.6 4.7.8 1.9.8 3.4.6 4.7-.8 2.5-2.8 3.2-7 1.9-9.7C17.2 6.3 13.6 6.4 12 8z"/><path d="M12 8c0-2.2 1-3.8 3-4.6"/>',
   };
   // Nutrition shows once the athlete has a nutrition plan (and always for a coach, who can see where it will be)
   const menu = () => el("nav", { class: "menu", role: "tablist" },
-    [["program", "Program"], ["progress", "Progress"]].concat(nutrition || staff || coachId ? [["nutrition", "Nutrition"]] : [], remote ? [["equipment", "Equipment"]] : [], staff ? [["coach", "Coach"]] : []).map(([id, text]) => {
+    [["program", "Program"], ["progress", "Progress"]].concat(nutrition || staff || coachId ? [["nutrition", "Nutrition"]] : [], remote && !staff && !coachId ? [["messages", "Messages"]] : [], remote ? [["equipment", "Equipment"]] : [], staff ? [["coach", "Coach"]] : []).map(([id, text]) => {
       const icon = el("span", { class: "menu-icon", "aria-hidden": "true" });
       icon.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${MENU_ICONS[id]}</svg>`;
+      // unread notes from their coach show as a count on Messages
+      if (id === "messages" && messages.length && view !== "messages") icon.append(el("span", { class: "menu-badge" }, String(messages.length)));
       // the coach button offers Coach Mode or the dashboard, each its own page with a way back here
       const go = id === "coach" ? openCoachMenu : () => { view = id; render(); window.scrollTo(0, 0); };
       return el("button", { class: `menu-item${view === id ? " on" : ""}${id === "coach" ? " to-coach" : ""}`, role: id === "coach" ? null : "tab", "aria-selected": id === "coach" ? null : view === id ? "true" : "false", onclick: go }, icon, el("span", null, text));
@@ -2313,11 +2335,54 @@
     return el("div", { class: "card coach-msg" },
       el("div", { class: "coach-msg-top" }, el("b", null, m.sender ? `From ${m.sender}` : "From your coach"), when ? el("small", null, when) : null),
       el("div", { class: "coach-msg-body" }, m.body),
-      el("button", { class: "coach-msg-ok", onclick: () => {
-        messages = messages.filter((x) => x.id !== m.id);
-        api.messageSeen(m.id).catch(() => false);
-        redrawKeep();
-      } }, "Got it"));
+      el("div", { class: "coach-msg-acts" },
+        el("button", { class: "coach-msg-ok", onclick: () => {
+          messages = messages.filter((x) => x.id !== m.id);
+          api.messageSeen(m.id).catch(() => false);
+          redrawKeep();
+        } }, "Got it"),
+        remote && !staff && !coachId ? el("button", { class: "coach-msg-reply", onclick: () => { view = "messages"; render(); window.scrollTo(0, 0); } }, "Reply") : null));
+  }
+
+  // ---- Messages: a remote athlete writes to their coach (api/athlete-message.js), who gets an email and a pop-up
+  // (athlete_inbox.js) and replies from there; the replies are their coach's notes (coach_messages), shown here too.
+  // Opening it marks their coach's unseen notes as seen.
+  function messagesView() {
+    const fmt = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
+    const list = el("div", { class: "msg-thread" });
+    const box = el("textarea", { class: "msg-box", rows: "3", maxlength: "1000", placeholder: "Write a message to your coach…", "aria-label": "Message to your coach" });
+    box.value = msgDraft;
+    box.addEventListener("input", () => { msgDraft = box.value; });
+    const status = el("div", { class: "msg-status" });
+    const sendBtn = el("button", { class: "msg-send" }, "Send");
+    const draw = () => {
+      list.replaceChildren(...(thread === null ? [el("div", { class: "msg-empty" }, "Loading…")]
+        : !thread.length ? [el("div", { class: "msg-empty" }, "No messages yet. Questions about your program, how a session felt, a change in your schedule: your coach gets it right away.")]
+        : thread.map((m) => el("div", { class: `msg-bubble ${m.from === "me" ? "me" : "coach"}` },
+          el("div", { class: "msg-text" }, m.body),
+          el("small", null, [m.from === "me" ? "You" : (m.sender || "Your coach"), fmt(m.at), m.from === "me" && m.read ? "Read" : ""].filter(Boolean).join(" · "))))));
+      requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
+    };
+    sendBtn.addEventListener("click", async () => {
+      const text = box.value.trim();
+      if (!text) { status.textContent = "Write a message first."; return; }
+      sendBtn.disabled = true; status.textContent = "Sending…";
+      const r = await api.sendMessage(text);
+      sendBtn.disabled = false;
+      if (r && r.message) {
+        msgDraft = ""; box.value = "";
+        thread = [...(thread || []), r.message];
+        status.textContent = "Sent. Your coach has it.";
+        draw();
+      } else status.textContent = (r && r.error) || "Couldn't send. Try again.";
+    });
+    draw();
+    api.thread().then((t) => { thread = Array.isArray(t) ? t : (thread || []); if (view === "messages") draw(); });
+    if (messages.length) { messages.forEach((m) => api.messageSeen(m.id).catch(() => false)); messages = []; }
+    return el("main", null,
+      el("h2", { class: "section" }, "Messages", el("small", null, "with your coach")),
+      el("div", { class: "card msg-card" }, list),
+      el("div", { class: "card msg-compose" }, box, el("div", { class: "msg-actions" }, status, sendBtn)));
   }
 
   // ---- personal records --------------------------------------------------------------------------------
@@ -4105,6 +4170,10 @@
     }
     if (view === "plan") {
       app.replaceChildren(el("div", { class: "top" }, el("div", { class: "brand" }, logo(), el("div", { class: "who" }, data.athlete.name || "My Plan"))), planView(), menu());
+      return;
+    }
+    if (view === "messages") {
+      app.replaceChildren(el("div", { class: "top" }, el("div", { class: "brand" }, logo(), el("div", { class: "who" }, data.athlete.name || "My Messages"))), messagesView(), menu());
       return;
     }
     if (view === "progress") {
