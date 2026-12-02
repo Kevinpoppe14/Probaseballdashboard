@@ -158,6 +158,13 @@ async function save(key, ctx) {
 }
 
 // a schedule as a coach sent it, cleaned up
+// a coach's report template (reports_engine.js renderCustomGroup), kept on the schedule as it was when saved
+function cleanTemplate(t) {
+  if (!t || typeof t !== "object" || !Array.isArray(t.metrics)) return null;
+  const str = (v, n) => String(v == null ? "" : v).slice(0, n);
+  const sec = t.sections || {};
+  return { id: str(t.id, 80), name: str(t.name, 80), metrics: t.metrics.map((m) => str(m, 160)).filter(Boolean).slice(0, 14), sections: { averages: sec.averages !== false, trend: sec.trend !== false, table: sec.table !== false, trends: sec.trends !== false, flags: sec.flags !== false }, trendMetric: str(t.trendMetric, 160), sort: str(t.sort || "name", 160) };
+}
 function clean(s, email, old) {
   const kind = s.kind === "individual" ? "individual" : "group";
   const t = s.target || {};
@@ -171,6 +178,7 @@ function clean(s, email, old) {
     dow: Math.max(0, Math.min(6, Number(s.dow) || 1)), dom: Math.max(1, Math.min(28, Number(s.dom) || 1)),
     recipients: { me: !!(s.recipients && s.recipients.me), athletes: !!(s.recipients && s.recipients.athletes), coaches: list(s.recipients && s.recipients.coaches), emails: list(s.recipients && s.recipients.emails) },
     note: String(s.note || "").slice(0, 500), paused: !!s.paused,
+    template: cleanTemplate(s.template),
     createdBy: (old && old.createdBy) || email, createdAt: (old && old.createdAt) || new Date().toISOString(), updatedBy: email,
     lastSent: (old && old.lastSent) || null, unsubscribed: (old && old.unsubscribed) || [],
   };
@@ -216,7 +224,7 @@ module.exports = async (req, res) => {
       const ctx = { today: t.day, links: await meta(key, "reportLinks", {}), log: await meta(key, "reportLog", []) };
       const results = [];
       for (const s of schedules.filter((x) => isDue(x, t))) {
-        try { const n = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks }, recipients: s.recipients, sched: s, note: s.note }); s.lastSent = new Date().toISOString(); results.push({ id: s.id, name: s.name, sent: n }); }
+        try { const n = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, template: s.template || null }, recipients: s.recipients, sched: s, note: s.note }); s.lastSent = new Date().toISOString(); results.push({ id: s.id, name: s.name, sent: n }); }
         catch (e) { results.push({ id: s.id, name: s.name, error: e.message || String(e) }); }
       }
       if (results.length) await setMeta(key, "reportSchedules", schedules);
@@ -274,12 +282,12 @@ module.exports = async (req, res) => {
       if (body.action === "send") {
         const s = schedules.find((x) => x.id === body.id);
         if (!s) { res.status(404).json({ error: "no such schedule" }); return; }
-        sent = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks }, recipients: s.recipients, sched: s, note: s.note });
+        sent = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, template: s.template || null }, recipients: s.recipients, sched: s, note: s.note });
         s.lastSent = new Date().toISOString();
         await setMeta(key, "reportSchedules", schedules);
       } else {
         const s = clean({ ...(body.spec || {}), recipients: body.recipients, note: body.note }, email, null);
-        sent = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks }, recipients: s.recipients, sched: null, setBy: email, note: s.note });
+        sent = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, template: s.template || null }, recipients: s.recipients, sched: null, setBy: email, note: s.note });
       }
       await save(key, ctx);
       res.status(200).json({ sent });

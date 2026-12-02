@@ -356,6 +356,106 @@ ${G.people.map(row).join("")}</table></div>
 </div></body></html>`;
   }
 
+  // ---- custom group reports: a coach's own template (Reports tab) ------------------------------------------------
+  // A template picks the metrics and the sections: { id, name, metrics: [key], sections: { averages, trend, table,
+  // trends, flags }, trendMetric: key, sort: "name" | key }. Metric keys: "cmj:<jumpHeight|mRSI|relativePeakPower|
+  // peakPower|jumpMomentum>", "bw", "fat", "strength", "compliance", "fb" (bullpen fastball max) and
+  // "test:<testing result name>" (any Group Testing / OVR / Cubs sheet result, e.g. "test:Flying 10yd – 20yd lead-in (OVR)").
+  const FIXED_METRICS = [
+    ...CMJ_METRICS.map((m) => ({ key: `cmj:${m.key}`, label: m.label, unit: m.unit, group: "Force plate (CMJ)" })),
+    { key: "bw", label: "Body weight", unit: "lb", group: "Body" }, { key: "fat", label: "Body fat", unit: "%", group: "Body" },
+    { key: "strength", label: "Strength (est. 1RM change)", unit: "%", group: "Training" }, { key: "compliance", label: "Program compliance", unit: "%", group: "Training" },
+    { key: "fb", label: "Bullpen fastball (max)", unit: "mph", group: "Velocity" },
+  ];
+  const STANDARD_TEMPLATE = { id: "standard", name: "Standard", metrics: ["cmj:jumpHeight", "cmj:mRSI", "cmj:relativePeakPower", "bw", "strength", "compliance"], sections: { averages: true, trend: true, table: true, trends: true, flags: true }, trendMetric: "cmj:jumpHeight", sort: "name" };
+  // every metric a template can pick, with the testing results found for these people
+  function catalog(people) {
+    const tests = {};
+    (people || []).forEach((p) => (p.testing || []).forEach((t) => { if (!tests[t.name]) tests[t.name] = t.unit || ""; }));
+    return [...FIXED_METRICS, ...Object.keys(tests).sort().map((n) => ({ key: `test:${n}`, label: n, unit: tests[n], group: "Testing" }))];
+  }
+  const dpFor = (vals) => { const v = vals.filter((x) => x != null).map(Math.abs); const m = v.length ? Math.max(...v) : 0; return m >= 100 ? 0 : m >= 10 ? 1 : 2; };
+  // one athlete's numbers for a metric: { label, unit, dp, better, latest, date, change (over the window), series }
+  function metricOf(p, key) {
+    const i = key.indexOf(":"), src = i < 0 ? key : key.slice(0, i), name = i < 0 ? "" : key.slice(i + 1);
+    if (src === "cmj") {
+      const c = p.cmj.find((x) => x.key === name);
+      return c ? { label: c.label, unit: c.unit, dp: c.dp, better: "higher", latest: c.latest, date: c.latestDate, change: c.sinceStart, series: c.series } : null;
+    }
+    if (src === "bw") return { label: "Body weight", unit: "lb", dp: 1, better: "neutral", latest: p.bodyweight.latest, date: p.bodyweight.latestDate, change: p.bodyweight.change, series: p.bodyweight.series };
+    if (src === "fat") return { label: "Body fat", unit: "%", dp: 1, better: "lower", latest: p.bodyweight.fatPct, date: p.bodyweight.fatDate, change: p.bodyweight.fatChange, series: [] };
+    if (src === "strength") return { label: "Strength", unit: "%", dp: 1, better: "higher", latest: p.strengthChange != null ? p.strengthChange * 100 : null, date: null, change: null, series: [], isChange: true };
+    if (src === "compliance") return { label: "Compliance", unit: "%", dp: 0, better: "higher", latest: p.program && p.program.compliance != null ? p.program.compliance * 100 : null, date: null, change: null, series: [] };
+    if (src === "fb") {
+      const s = p.velocity.bullpens, z = s[s.length - 1];
+      return { label: "Fastball max", unit: "mph", dp: 1, better: "higher", latest: z ? z.max : null, date: z ? z.date : null, change: s.length > 1 ? r1(z.max - s[0].max) : null, series: s.map((x) => ({ date: x.date, v: x.max })) };
+    }
+    if (src === "test") {
+      const t = p.testing.find((x) => x.name === name);
+      if (!t) return { label: name, unit: "", dp: 2, better: "higher", latest: null, date: null, change: null, series: [] };
+      const first = t.series[0];
+      return { label: name, unit: t.unit, dp: dpFor(t.series.map((x) => x.v)), better: t.better || "higher", latest: t.latest, date: t.date, change: t.series.length > 1 ? t.latest - first.v : null, series: t.series };
+    }
+    return null;
+  }
+  // a small line, no labels, for a table cell
+  function mini(points, { w = 86, h = 22, color = RED } = {}) {
+    const pts = (points || []).filter((p) => p.v != null);
+    if (pts.length < 2) return "";
+    const t0 = parse(pts[0].date).getTime(), t1 = Math.max(parse(pts[pts.length - 1].date).getTime(), t0 + DAY);
+    const vs = pts.map((p) => p.v); let lo = Math.min(...vs), hi = Math.max(...vs); if (hi === lo) { hi += 1; lo -= 1; }
+    const X = (d) => 2 + ((parse(d).getTime() - t0) / (t1 - t0)) * (w - 4), Y = (v) => 2 + (1 - (v - lo) / (hi - lo)) * (h - 4);
+    return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" style="display:block;margin-top:2px"><path d="${pts.map((p, i) => `${i ? "L" : "M"}${X(p.date).toFixed(1)},${Y(p.v).toFixed(1)}`).join(" ")}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/>${pts.map((p) => `<circle cx="${X(p.date).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="1.4" fill="${color}"/>`).join("")}</svg>`;
+  }
+  // the group's weekly average of a metric (each athlete's week averaged first)
+  function weeklyTrend(people, key) {
+    const weekly = {};
+    people.forEach((p) => {
+      const m = metricOf(p, key); if (!m) return;
+      const perWeek = {};
+      (m.series || []).forEach((s) => { const wk = mondayOf(s.date); (perWeek[wk] = perWeek[wk] || []).push(s.v); });
+      Object.keys(perWeek).forEach((wk) => { (weekly[wk] = weekly[wk] || []).push(mean(perWeek[wk])); });
+    });
+    return Object.keys(weekly).sort().map((date) => ({ date, v: r2(mean(weekly[date])), n: weekly[date].length }));
+  }
+  function renderCustomGroup(G, T, { printButton = true, generated } = {}) {
+    const tpl = { ...STANDARD_TEMPLATE, ...(T || {}), sections: { ...STANDARD_TEMPLATE.sections, ...((T && T.sections) || {}) } };
+    const keys = (tpl.metrics || []).filter(Boolean).slice(0, 14);
+    const cat = catalog(G.people);
+    const labelOf = (k) => (cat.find((c) => c.key === k) || { label: k.replace(/^test:/, "") }).label;
+    const per = G.people.map((p) => ({ p, m: Object.fromEntries(keys.map((k) => [k, metricOf(p, k)])) }));
+    if (tpl.sort && tpl.sort !== "name") {
+      const lower = per.some((r) => r.m[tpl.sort] && r.m[tpl.sort].better === "lower");
+      per.sort((a, b) => { const x = a.m[tpl.sort] && a.m[tpl.sort].latest, y = b.m[tpl.sort] && b.m[tpl.sort].latest; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return lower ? x - y : y - x; });
+    }
+    const avgTiles = keys.map((k) => {
+      const ms = per.map((r) => r.m[k]).filter(Boolean);
+      const m0 = ms.find((m) => m.latest != null) || ms[0] || { unit: "", dp: 1, better: "higher" };
+      const lat = mean(ms.map((m) => m.latest)), chg = mean(ms.map((m) => m.change));
+      const n = ms.filter((m) => m.latest != null).length;
+      return `<div class="kpi"><div class="l">${esc(labelOf(k))}</div><div class="v">${esc(show(lat, m0.dp))}<span class="u"> ${esc(m0.unit)}</span></div><div class="d">${chg != null && !m0.isChange ? `<span style="color:${m0.better === "neutral" ? DIM : tone(chg, m0.better)}">${esc(signed(chg, m0.dp))} in ${G.weeks} wks</span> · ` : ""}<span class="muted">${n} of ${per.length}</span></div></div>`;
+    }).join("");
+    const tKey = tpl.trendMetric && keys.includes(tpl.trendMetric) ? tpl.trendMetric : keys[0];
+    const trend = tKey ? weeklyTrend(G.people, tKey) : [];
+    const cell = (m) => {
+      if (!m || m.latest == null) return `<td class="n" style="color:${DIM}">–</td>`;
+      const chg = m.change != null && !m.isChange ? `<div style="font-size:9.5px;color:${m.better === "neutral" ? DIM : tone(m.change, m.better)}">${esc(signed(m.change, m.dp))}</div>` : "";
+      return `<td class="n"><b>${esc(show(m.latest, m.dp))}</b>${m.unit === "%" ? "%" : ""}${chg}${tpl.sections.trends ? mini(m.series) : ""}</td>`;
+    };
+    const unitOf = (k) => { const m = per.map((r) => r.m[k]).find((x) => x && x.unit); return m ? m.unit : ""; };
+    const table = `<div class="card full"><h2>Athletes${tpl.sections.trends ? ` <span class="muted" style="font-weight:400;text-transform:none;letter-spacing:0">· each athlete's trend over the window</span>` : ""}</h2><table><tr><th>Athlete</th>${keys.map((k) => `<th class="n">${esc(labelOf(k))}${unitOf(k) && unitOf(k) !== "%" ? ` (${esc(unitOf(k))})` : ""}</th>`).join("")}${tpl.sections.flags ? "<th>Flags</th>" : ""}</tr>
+${per.map(({ p, m }) => `<tr><td><b>${esc(p.athlete.name)}</b><div class="muted" style="font-size:9.5px">${esc([p.athlete.position, p.athlete.team].filter(Boolean).join(" · "))}</div></td>${keys.map((k) => cell(m[k])).join("")}${tpl.sections.flags ? `<td>${p.flags.map((f) => `<span class="flag">${esc(f)}</span>`).join("")}</td>` : ""}</tr>`).join("")}</table></div>`;
+    return `${head(`${G.title} · ${tpl.name || "Group Report"}`, "letter landscape")}${printButton ? `<div class="noprint"><button onclick="window.print()">Print / Save as PDF</button></div>` : ""}<div class="page p-grp">
+<div class="hd"><div><h1>${esc(G.title)}</h1><div class="sub">${esc(tpl.name || "Group report")} · ${G.people.length} athletes · last ${G.weeks} weeks · ${esc(shortDate(G.from))} – ${esc(shortDate(G.to))}</div></div><div class="brand"><b>Dynamic Sports Training</b>Group Report</div></div>
+<div class="grid" style="grid-template-columns:${tpl.sections.averages && tpl.sections.trend ? "1.3fr 1fr" : "1fr"}">
+${tpl.sections.averages && keys.length ? `<div class="card"><h2>Group averages (latest)</h2><div class="kpis" style="grid-template-columns:repeat(${Math.min(4, keys.length)},1fr)">${avgTiles}</div></div>` : ""}
+${tpl.sections.trend && tKey ? `<div class="card"><h2>Group ${esc(labelOf(tKey).toLowerCase())} by week</h2>${spark(trend, { w: 330, h: 70, from: G.from, to: G.to, dp: 1 })}</div>` : ""}
+${tpl.sections.table ? table : ""}
+</div>
+<div class="foot"><span>Latest result per athlete in the window; the change is since their first one in the window.${tpl.sections.trends ? " The small lines are each athlete's own trend." : ""}</span><span>${esc(generated || "")}</span></div>
+</div></body></html>`;
+  }
+
   // ---- the email (no SVG, which most mail apps won't show) --------------------------------------------------------
   function emailSummary({ kind, data, link, setBy, note, unsubscribe }) {
     const cell = "font-family:Arial,sans-serif;font-size:13px;padding:6px 10px;border-bottom:1px solid #eee";
@@ -396,11 +496,11 @@ ${G.people.slice(0, 30).map((p) => `<tr><td style="${cell}">${esc(p.athlete.name
       if (!b) return { kind: "individual", data: null };
       return { kind: "individual", data: individual(b, { weeks, today: day }) };
     }
-    return { kind: "group", data: group(bundles, { weeks, today: day, title: titleOf(spec.target, athletes) }), athletes };
+    return { kind: "group", data: group(bundles, { weeks, today: day, title: titleOf(spec.target, athletes) }), athletes, template: spec.template || null };
   }
-  const render = (built, opts) => (!built.data ? `<!doctype html><html><body style="font-family:Arial;padding:30px">Nothing to report for this selection.</body></html>` : built.kind === "individual" ? renderIndividual(built.data, opts) : renderGroup(built.data, opts));
+  const render = (built, opts) => (!built.data ? `<!doctype html><html><body style="font-family:Arial;padding:30px">Nothing to report for this selection.</body></html>` : built.kind === "individual" ? renderIndividual(built.data, opts) : built.template ? renderCustomGroup(built.data, built.template, opts) : renderGroup(built.data, opts));
 
-  const api = { LOCATIONS, ROSTERS, athletesFor, gather, individual, group, build, render, renderIndividual, renderGroup, emailSummary, spark, titleOf };
+  const api = { LOCATIONS, ROSTERS, athletesFor, gather, individual, group, build, render, renderIndividual, renderGroup, renderCustomGroup, emailSummary, spark, titleOf, catalog, metricOf, FIXED_METRICS, STANDARD_TEMPLATE };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.ReportsEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

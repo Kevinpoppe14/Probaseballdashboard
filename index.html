@@ -4615,19 +4615,101 @@ function ReportsPage() {
   const [me, setMe] = useState("");
   const [editing, setEditing] = useState(null); // the schedule being set up (a draft), or null
   const [msg, setMsg] = useState("");
+  // group report templates (app_meta "reportTemplates", shared), the one picked, and one being made or changed
+  const [templates, setTemplates] = useState([]);
+  const [tplId, setTplId] = useState("standard");
+  const [draft, setDraft] = useState(null);
+  const [cat, setCat] = useState(E.FIXED_METRICS); // the metrics a template can pick
+  const [testFilter, setTestFilter] = useState("");
+  const [picked, setPicked] = useState([]); // hand-picked athletes for a group report
+  const [pickFilter, setPickFilter] = useState("");
+  // saved reports (saved_reports, migration_035): a report kept as it was the day it was made
+  const [saved, setSaved] = useState(null);
+  const [shown, setShown] = useState(null); // { spec, title } of the report in the preview, for Save report
+  const sb = window.supabaseClient;
 
+  const activeTemplate = () => (kind !== "group" ? null : draft || templates.find((t) => t.id === tplId) || E.STANDARD_TEMPLATE); // the standard one shows each athlete's trend too
   const spec = () => {
     if (kind === "individual") return { kind, weeks, target: { type: "athlete", id: athleteId } };
     const [t, v] = where.split(/:(.+)/);
-    return { kind, weeks, target: t === "roster" ? { type: "roster", group: v } : { type: "location", location: v } };
+    const target = t === "roster" ? { type: "roster", group: v } : t === "pick" ? { type: "athletes", ids: picked.map(String), title: "Selected athletes" } : { type: "location", location: v };
+    return { kind, weeks, target, template: activeTemplate() };
   };
   const targetText = (s) => (s.target.type === "athlete" ? ((people.find((a) => String(a.id) === String(s.target.id)) || {}).name || "An athlete") : s.target.type === "roster" ? E.ROSTERS[s.target.group] || s.target.group : s.target.type === "location" ? s.target.location : s.target.title || "Selected athletes");
+  // the metrics on offer: the fixed ones, every testing result Coach Mode knows (kpiDefs), and any found in the report
+  const mergeTests = (list) => setCat((c) => { const have = new Set(c.map((x) => x.key)); return [...c, ...list.filter((x) => !have.has(x.key))]; });
+  React.useEffect(() => {
+    sb.from("app_meta").select("key,value").in("key", ["reportTemplates", "kpiDefs"]).then(({ data }) => {
+      const get = (k) => ((data || []).find((r) => r.key === k) || {}).value;
+      setTemplates(Array.isArray(get("reportTemplates")) ? get("reportTemplates") : []);
+      const defs = Array.isArray(get("kpiDefs")) ? get("kpiDefs") : [];
+      mergeTests(defs.filter((d) => d && d.name).map((d) => ({ key: `test:${d.name}`, label: d.name, unit: d.unit || "", group: "Testing" })));
+    });
+    loadSaved();
+  }, []);
+  const loadSaved = () => sb.from("saved_reports").select("id,data,created_at,created_by").order("created_at", { ascending: false }).limit(300).then(({ data, error: err }) => setSaved(err ? [] : data || []));
   const preview = async () => {
     if (kind === "individual" && !athleteId) { setError("Pick an athlete."); return; }
+    if (kind === "group" && where === "pick:" && !picked.length) { setError("Pick at least one athlete."); return; }
     setBusy(true); setError("");
-    try { const built = await E.build(reportQuery, spec(), {}); setHtml(E.render(built, { printButton: false, generated: `Generated ${new Date().toLocaleDateString()} · Dynamic Sports Training` })); }
+    try {
+      const s = spec();
+      const built = await E.build(reportQuery, s, {});
+      setHtml(E.render(built, { printButton: false, generated: `Generated ${new Date().toLocaleDateString()} · Dynamic Sports Training` }));
+      setShown({ spec: s, title: built.kind === "group" ? (built.data && built.data.title) || targetText(s) : targetText(s) });
+      if (built.kind === "group" && built.data) mergeTests(E.catalog(built.data.people).filter((x) => x.group === "Testing"));
+    }
     catch (e) { setError((e && e.message) || "Couldn't build the report."); }
     setBusy(false);
+  };
+  // ---- templates
+  const blankTemplate = () => ({ id: `new-${Date.now()}`, name: "", metrics: [...E.STANDARD_TEMPLATE.metrics], sections: { ...E.STANDARD_TEMPLATE.sections }, trendMetric: E.STANDARD_TEMPLATE.trendMetric, sort: "name" });
+  const saveTemplates = async (next) => {
+    const { error: err } = await sb.from("app_meta").upsert({ key: "reportTemplates", value: next });
+    if (err) throw err;
+    setTemplates(next);
+  };
+  const saveDraft = async (asNew) => {
+    if (!draft.name.trim()) { setMsg("Give the template a name."); return; }
+    if (!draft.metrics.length) { setMsg("Pick at least one metric."); return; }
+    try {
+      const { data } = await sb.from("app_meta").select("value").eq("key", "reportTemplates").maybeSingle(); // fresh, so another coach's new template isn't lost
+      const list = Array.isArray(data && data.value) ? data.value : [];
+      const isNew = asNew || /^new-/.test(draft.id) || !list.some((t) => t.id === draft.id);
+      const t = { ...draft, name: draft.name.trim(), id: isNew ? `tpl-${Date.now().toString(36)}` : draft.id, updatedBy: window.AthleteStore.currentUserEmail(), updatedAt: new Date().toISOString(), createdBy: isNew ? window.AthleteStore.currentUserEmail() : draft.createdBy };
+      await saveTemplates(isNew ? [...list, t] : list.map((x) => (x.id === t.id ? t : x)));
+      setTplId(t.id); setDraft(null); setMsg(`Template "${t.name}" saved.`);
+    } catch (e) { setMsg("Couldn't save the template. Try again."); }
+  };
+  const deleteTemplate = async (t) => {
+    if (!window.confirm(`Delete the template "${t.name}"? Reports already saved with it stay as they are.`)) return;
+    try { await saveTemplates(templates.filter((x) => x.id !== t.id)); setTplId("standard"); setDraft(null); setMsg("Template deleted."); } catch (e) { setMsg("Couldn't delete it. Try again."); }
+  };
+  const toggleMetric = (key) => setDraft((d) => ({ ...d, metrics: d.metrics.includes(key) ? d.metrics.filter((k) => k !== key) : d.metrics.length >= 14 ? d.metrics : [...d.metrics, key] }));
+  const moveMetric = (i, by) => setDraft((d) => { const m = [...d.metrics]; const j = i + by; if (j < 0 || j >= m.length) return d; [m[i], m[j]] = [m[j], m[i]]; return { ...d, metrics: m }; });
+  const labelOf = (key) => (cat.find((c) => c.key === key) || { label: key.replace(/^test:/, "") }).label;
+  // ---- saved reports
+  const saveReport = async () => {
+    if (!html || !shown) return;
+    const tpl = shown.spec.template;
+    const name = window.prompt("Name this saved report", `${shown.title} · ${shown.spec.kind === "individual" ? "athlete report" : (tpl && tpl.name) || "group report"} · ${new Date().toLocaleDateString()}`);
+    if (!name) return;
+    const id = `sr-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const { error: err } = await sb.from("saved_reports").insert({ id, html, created_by: window.AthleteStore.currentUserEmail(), data: { name: name.trim().slice(0, 120), kind: shown.spec.kind, target: shown.spec.target, weeks: shown.spec.weeks, template: tpl || null, title: shown.title } });
+    if (err) { setMsg(/saved_reports/.test(err.message || "") ? "Saved reports aren't set up yet: run supabase/migration_035_saved_reports.sql." : "Couldn't save the report. Try again."); return; }
+    setMsg(`Saved "${name.trim()}". It's under Saved reports below.`); loadSaved();
+  };
+  const openSaved = async (r) => {
+    const { data, error: err } = await sb.from("saved_reports").select("html").eq("id", r.id).maybeSingle();
+    if (err || !data) { setMsg("Couldn't open it. Try again."); return; }
+    setHtml(data.html); setShown(null); setMsg(`Showing the saved report "${r.data.name}" as it was on ${new Date(r.created_at).toLocaleDateString()}.`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const deleteSaved = async (r) => {
+    if (!window.confirm(`Delete the saved report "${r.data.name}"? This can't be undone.`)) return;
+    const { error: err } = await sb.from("saved_reports").delete().eq("id", r.id);
+    if (err) { setMsg("Couldn't delete it. Try again."); return; }
+    loadSaved();
   };
   const loadSchedules = () => reportsApi({ action: "list" }).then((j) => { setSchedules(j.schedules || []); setLog(j.log || []); setMe(j.me || ""); }, (e) => setError(e.message));
   React.useEffect(() => { loadSchedules(); }, []);
@@ -4654,10 +4736,20 @@ function ReportsPage() {
           <button className={kind === "individual" ? "on" : ""} onClick={() => setKind("individual")}>Athlete report</button>
         </div>
         {kind === "group" ? (
-          <select value={where} onChange={(e) => setWhere(e.target.value)} aria-label="Location or roster">
-            {E.LOCATIONS.map((l) => <option key={l} value={`loc:${l}`}>{l}</option>)}
-            {Object.entries(E.ROSTERS).map(([k, v]) => <option key={k} value={`roster:${k}`}>{v}</option>)}
-          </select>
+          <React.Fragment>
+            <select value={where} onChange={(e) => setWhere(e.target.value)} aria-label="Location or roster">
+              {E.LOCATIONS.map((l) => <option key={l} value={`loc:${l}`}>{l}</option>)}
+              {Object.entries(E.ROSTERS).map(([k, v]) => <option key={k} value={`roster:${k}`}>{v}</option>)}
+              <option value="pick:">Pick athletes…</option>
+            </select>
+            <select value={draft ? "__draft" : tplId} onChange={(e) => { setDraft(null); setTplId(e.target.value); }} aria-label="Template">
+              <option value="standard">Standard report</option>
+              {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              {draft && <option value="__draft">{draft.name || "New template"} (editing)</option>}
+            </select>
+            <button className="btn btn-secondary" onClick={() => setDraft(blankTemplate())}>New template</button>
+            {tplId !== "standard" && !draft && <button className="btn btn-secondary" onClick={() => setDraft(JSON.parse(JSON.stringify(templates.find((t) => t.id === tplId) || blankTemplate())))}>Edit template</button>}
+          </React.Fragment>
         ) : (
           <span className="rp-athlete">
             <input placeholder="Find an athlete" value={athleteFilter} onChange={(e) => setAthleteFilter(e.target.value)} />
@@ -4672,12 +4764,71 @@ function ReportsPage() {
         </select>
         <button className="btn btn-primary" disabled={busy} onClick={preview}>{busy ? "Building…" : "Show report"}</button>
         {html && <button className="btn btn-secondary" onClick={() => frame.current && frame.current.contentWindow.print()}>Print / Save PDF</button>}
+        {html && shown && <button className="btn btn-secondary" onClick={saveReport}>Save report</button>}
         <button className="btn btn-secondary" onClick={newSchedule}>Email this report…</button>
       </div>
       {error && <p className="ideas-error">{error}</p>}
+      {kind === "group" && where === "pick:" && (
+        <div className="rp-pick">
+          <input placeholder="Find athletes" value={pickFilter} onChange={(e) => setPickFilter(e.target.value)} />
+          <span className="muted">{picked.length} picked{picked.length ? <button className="btn-link" onClick={() => setPicked([])}>Clear</button> : null}</span>
+          <div className="rp-pick-list">
+            {people.filter((a) => !pickFilter || (a.name || "").toLowerCase().includes(pickFilter.toLowerCase())).map((a) => (
+              <label key={a.id} className="rp-check"><input type="checkbox" checked={picked.includes(String(a.id))} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, String(a.id)] : p.filter((x) => x !== String(a.id))))} /> {a.name}<span className="muted">{a.dstLocation ? ` · ${a.dstLocation}` : a.rosterGroup === "cubs-40man" ? " · Cubs" : ""}</span></label>
+            ))}
+          </div>
+        </div>
+      )}
+      {kind === "group" && draft && (() => {
+        const groups = ["Force plate (CMJ)", "Body", "Training", "Velocity", "Testing"];
+        const tests = cat.filter((c) => c.group === "Testing" && (!testFilter || c.label.toLowerCase().includes(testFilter.toLowerCase())));
+        const box = (c) => <label key={c.key} className="rp-check"><input type="checkbox" checked={draft.metrics.includes(c.key)} onChange={() => toggleMetric(c.key)} /> {c.label}{c.unit ? <span className="muted"> ({c.unit})</span> : null}</label>;
+        const sec = (k, label) => <label className="rp-check"><input type="checkbox" checked={draft.sections[k] !== false} onChange={(e) => setDraft({ ...draft, sections: { ...draft.sections, [k]: e.target.checked } })} /> {label}</label>;
+        const existing = templates.find((t) => t.id === draft.id);
+        return (
+          <div className="rp-sched rp-tpl">
+            <h3>{existing ? `Edit template: ${existing.name}` : "New group report template"}</h3>
+            <div className="rp-row">
+              <label>Name <input value={draft.name} placeholder="e.g. Speed & power, Pitchers weekly" onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
+              <label>Sort athletes by <select value={draft.sort || "name"} onChange={(e) => setDraft({ ...draft, sort: e.target.value })}><option value="name">Name</option>{draft.metrics.map((k) => <option key={k} value={k}>{labelOf(k)} (best first)</option>)}</select></label>
+            </div>
+            <div className="rp-tpl-cols">
+              <div className="rp-tpl-col">
+                <b>Metrics</b> <span className="muted">(up to 14)</span>
+                {groups.filter((g) => g !== "Testing").map((g) => <div key={g} className="rp-tpl-group"><div className="muted">{g}</div>{cat.filter((c) => c.group === g).map(box)}</div>)}
+                <div className="rp-tpl-group"><div className="muted">Testing results</div>
+                  <input placeholder="Find a test (Flying 10, ISO 30, ForceFrame…)" value={testFilter} onChange={(e) => setTestFilter(e.target.value)} />
+                  <div className="rp-tpl-tests">{tests.length ? tests.map(box) : <span className="muted">None found. Show a report for this group and its tests appear here.</span>}</div>
+                </div>
+              </div>
+              <div className="rp-tpl-col">
+                <b>Columns, in order</b>
+                {!draft.metrics.length && <p className="muted">Pick metrics on the left.</p>}
+                <ol className="rp-tpl-order">{draft.metrics.map((k, i) => (
+                  <li key={k}><span>{labelOf(k)}</span><button className="btn-link" title="Move up" onClick={() => moveMetric(i, -1)}>↑</button><button className="btn-link" title="Move down" onClick={() => moveMetric(i, 1)}>↓</button><button className="btn-link" title="Remove" onClick={() => toggleMetric(k)}>✕</button></li>
+                ))}</ol>
+                <b>Sections</b>
+                {sec("averages", "Group averages")}
+                {sec("trend", "Group trend chart")}
+                {draft.sections.trend !== false && draft.metrics.length > 0 && <label className="rp-sub">Chart <select value={draft.trendMetric && draft.metrics.includes(draft.trendMetric) ? draft.trendMetric : draft.metrics[0]} onChange={(e) => setDraft({ ...draft, trendMetric: e.target.value })}>{draft.metrics.map((k) => <option key={k} value={k}>{labelOf(k)}</option>)}</select></label>}
+                {sec("table", "Athlete table")}
+                {sec("trends", "Each athlete's trend line (in the table)")}
+                {sec("flags", "Flags")}
+              </div>
+            </div>
+            <div className="rp-row">
+              <button className="btn btn-primary" onClick={() => saveDraft(false)}>{existing ? "Save changes" : "Save template"}</button>
+              {existing && <button className="btn btn-secondary" onClick={() => saveDraft(true)}>Save as a new template</button>}
+              <button className="btn btn-secondary" disabled={busy} onClick={preview}>Preview with it</button>
+              {existing && <button className="btn-link" onClick={() => deleteTemplate(existing)}>Delete template</button>}
+              <button className="btn-link" onClick={() => setDraft(null)}>Cancel</button>
+            </div>
+          </div>
+        );
+      })()}
       {editing && (
         <div className="rp-sched">
-          <h3>Email: {targetText(editing)} · {editing.kind === "individual" ? "athlete report" : "group report"} · last {editing.weeks} weeks</h3>
+          <h3>Email: {targetText(editing)} · {editing.kind === "individual" ? "athlete report" : editing.template ? `${editing.template.name} template` : "group report"} · last {editing.weeks} weeks</h3>
           <div className="rp-row">
             <label>Name <input value={editing.name} placeholder="e.g. North weekly" onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></label>
             <label>How often <select value={editing.freq} onChange={(e) => setEditing({ ...editing, freq: e.target.value })}><option value="daily">Every day</option><option value="weekly">Every week</option><option value="biweekly">Every other week</option><option value="monthly">Every month</option></select></label>
@@ -4702,7 +4853,7 @@ function ReportsPage() {
           {outside(String(editing.emailsText || "").split(/[\s,;]+/).filter(Boolean)).length > 0 && <p className="muted rp-warn">Addresses outside DST get only this report, see your name on it and can stop it. Kevin gets a weekly list of reports sent outside DST.</p>}
           <div className="rp-row">
             <button className="btn btn-primary" onClick={saveSchedule}>Save schedule</button>
-            <button className="btn btn-secondary" onClick={() => act({ action: "sendOnce", spec: { kind: editing.kind, target: editing.target, weeks: editing.weeks }, recipients: { ...editing.recipients, emails: String(editing.emailsText || "").split(/[\s,;]+/).filter(Boolean) }, note: editing.note }, (j) => `Sent ${j.sent} email${j.sent === 1 ? "" : "s"}.`)}>Send once now</button>
+            <button className="btn btn-secondary" onClick={() => act({ action: "sendOnce", spec: { kind: editing.kind, target: editing.target, weeks: editing.weeks, template: editing.template || null }, recipients: { ...editing.recipients, emails: String(editing.emailsText || "").split(/[\s,;]+/).filter(Boolean) }, note: editing.note }, (j) => `Sent ${j.sent} email${j.sent === 1 ? "" : "s"}.`)}>Send once now</button>
             <button className="btn-link" onClick={() => setEditing(null)}>Cancel</button>
           </div>
         </div>
@@ -4722,7 +4873,7 @@ function ReportsPage() {
             return (
               <tr key={s.id} className={s.paused ? "rp-paused" : ""}>
                 <td><b>{s.name}</b>{s.paused ? " (paused)" : ""}</td>
-                <td>{targetText(s)} · {s.kind === "individual" ? "athlete" : "group"} · {s.weeks} wks</td>
+                <td>{targetText(s)} · {s.kind === "individual" ? "athlete" : (s.template && s.template.name) || "group"} · {s.weeks} wks</td>
                 <td>{s.when}</td>
                 <td title={to.join(", ")}>{to.slice(0, 3).join(", ")}{to.length > 3 ? ` +${to.length - 3}` : ""}{(s.unsubscribed || []).length ? <div className="muted">{s.unsubscribed.length} stopped it</div> : null}</td>
                 <td>{s.lastSent ? new Date(s.lastSent).toLocaleDateString() : "–"}</td>
@@ -4741,6 +4892,28 @@ function ReportsPage() {
         <details className="rp-log"><summary>Recently sent ({log.length})</summary>
           <table className="rp-table"><tbody>{log.slice(0, 60).map((x, i) => <tr key={i}><td>{new Date(x.at).toLocaleString()}</td><td>{x.name}</td><td>{x.report}</td><td>{x.to}{x.outside ? " (outside DST)" : ""}</td><td>{x.by}</td></tr>)}</tbody></table>
         </details>
+      )}
+      <h3 className="rp-h3">Saved reports</h3>
+      {saved === null ? <p className="muted">Loading…</p> : !saved.length ? <p className="muted">None yet. Show a report and click Save report to keep it as it is today.</p> : (
+        <table className="rp-table">
+          <thead><tr><th>Name</th><th>Report</th><th>Saved</th><th>By</th><th /></tr></thead>
+          <tbody>{saved.map((r) => {
+            const d = r.data || {};
+            const mine = r.created_by === window.AthleteStore.currentUserEmail() || window.AthleteStore.currentUserEmail() === "kevin@dynamicsportstraining.com";
+            return (
+              <tr key={r.id}>
+                <td><b>{d.name}</b></td>
+                <td>{d.title || (d.target ? targetText(d) : "")} · {d.kind === "individual" ? "athlete" : (d.template && d.template.name) || "group"} · {d.weeks} wks</td>
+                <td>{new Date(r.created_at).toLocaleDateString()}</td>
+                <td>{r.created_by}</td>
+                <td className="rp-acts">
+                  <button className="btn-link" onClick={() => openSaved(r)}>Open</button>
+                  {mine && <button className="btn-link" onClick={() => deleteSaved(r)}>Delete</button>}
+                </td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
       )}
     </div>
   );
