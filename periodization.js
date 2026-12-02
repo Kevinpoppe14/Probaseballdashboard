@@ -131,7 +131,10 @@
     plan.lanes.forEach((lane) => {
       const bs = plan.blocks.filter((b) => b.lane === lane.id).sort((a, b) => a.start - b.start);
       if (!bs.length) return;
-      paras.push(`${lane.name}: ${bs.map((b) => `${b.label || "Untitled"} (${wk(b)})`).join(" → ")}.`);
+      // phases in order (→); one that overlaps the phase before it runs alongside it (+)
+      let end = -1;
+      const seq = bs.map((b, i) => { const sep = i === 0 ? "" : b.start < end ? " + " : " → "; end = Math.max(end, b.start + b.len); return `${sep}${b.label || "Untitled"} (${wk(b)})`; }).join("");
+      paras.push(`${lane.name}: ${seq}.`);
     });
     return paras.join("\n\n");
   }
