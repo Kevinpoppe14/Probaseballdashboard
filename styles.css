@@ -4048,7 +4048,7 @@ input[placeholder^="Search"]:focus { outline: none; border-color: var(--dst-red)
 .pt-table th.pt-sh { width: 72px; }
 .pt-scroll { overflow-x: auto; }
 .pt-table .pt-lab { width: 34px; text-align: center; }
-.pt-table .pt-del { width: 22px; text-align: center; border-left: none; }
+.pt-table .pt-del { width: 4px; padding: 0; border-left: none; }
 .pt-table tbody.pt-block > tr:first-child > td { border-top: 2px solid var(--border); }
 .pt-table tr.pt-subline > td { border-top: 1px dashed var(--border); }
 .pt-table th.pt-setsh { width: 72px; }
@@ -4150,6 +4150,7 @@ button.pt-label.on { color: var(--dst-red); }
 .program-editor .program-day .program-session-head .program-progress-btn:hover, .pt-day-head .pt-day-progress:hover { background: #15803d; }
 .pt-progress { color: #22c55e !important; opacity: 0.7; }
 .pt-table tbody:hover .pt-progress { opacity: 1; }
+.pt-progress.pt-remove { color: var(--dst-red) !important; font-size: 11px; }
 /* "with sets 1-2": a superset partner that goes with only some of the first exercise's sets */
 .pt-edt.pt-with { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.5); }
 .pe-tag.pe-with { border-color: rgba(56, 189, 248, 0.5); }

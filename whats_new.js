@@ -7,6 +7,7 @@
   const AREAS = ["Phone app", "Program builder", "Coach Mode", "Dashboard"]; // the order they appear in the email
 
   const WHATS_NEW = [
+    { date: "2026-12-01", area: "Program builder", title: "Delete rows in the Table view", detail: "Each row in the program builder’s Table view now has a ✕ under its label (A1, B2…), beside ↗ and +, so it’s always in reach; before, it sat at the far right and could scroll out of sight. To take off several rows at once, drag across cells in those rows and press Shift+Delete. Ctrl+Z undoes either." },
     { date: "2026-11-30", area: "Dashboard", title: "CMJ percentiles for every VALD jump", detail: "Some VALD jumps were on file but missing from the Positional CMJ Profile (the MLB percentiles on the Player Plan and Performance Metrics). Every hands-on-hips VALD jump now counts." },
     { date: "2026-11-30", area: "Dashboard and phone app", title: "Speed and throwing program PDFs show everything", detail: "A speed or throwing program’s Print / PDF now shows its sections and series, and every drill’s sets, reps and distance (4 x 10 yd), with rest and notes. Before, distances were left off." },
     { date: "2026-11-30", area: "Dashboard", title: "Cleaner timeline text on player plan PDFs", detail: "Block names on the printed timeline are no longer cut off along the bottom, and one-week blocks use short names (Accel, Decel, Accum…) so they fit." },

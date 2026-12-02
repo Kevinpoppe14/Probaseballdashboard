@@ -293,6 +293,14 @@
       pending.current = `${si}:${ei + 1}.0:name`;
       edit((d) => { const s = d.weeks[wi].sessions[si]; s.exercises.splice(ei + 1, 0, { ...freshRow(s), linked: true }); });
     };
+    // takes exercises (rows) off a day: the ✕ by a row's label, or Shift+Delete on cells picked across rows
+    const removeRows = (si, eis) => {
+      const del = [...new Set(eis)].sort((a, b) => b - a);
+      if (!del.length) return;
+      edit((d) => { const xs = d.weeks[wi].sessions[si].exercises; del.forEach((i) => xs.splice(i, 1)); if (xs[0]) xs[0].linked = false; });
+      setSel(null);
+      setNote(`Removed ${del.length} row${del.length === 1 ? "" : "s"}. Ctrl+Z undoes it.`);
+    };
     // the day's columns in order, as pasted rows fill them
     const colsOf = (session) => { const sh = shownOf(session); return ["name", "sets", "reps", "int", ...(sh.tempo ? ["tempo"] : []), ...(sh.rest ? ["rest"] : []), ...extraColsOf(session).map((l) => `x:${l}`), ...(sh.notes ? ["notes"] : [])]; };
     const colKey = (session, col) => { const m = /^x(\d+)$/.exec(col); return m ? `x:${extraColsOf(session)[Number(m[1])]}` : col; };
@@ -479,6 +487,7 @@
         const k = (e.key || "").toLowerCase();
         if ((e.ctrlKey || e.metaKey) && (k === "c" || k === "v" || k === "x")) e.stopPropagation();
         else if (k === "escape") setSel(null);
+        else if ((k === "delete" || k === "backspace") && e.shiftKey) { e.preventDefault(); const s = week.sessions[sel.si], rk = rowKeysOf(s), R = box(sel); removeRows(sel.si, rk.slice(R.r0, R.r1 + 1).map((x) => Number(x.split(".")[0]))); }
         else if (k === "delete" || k === "backspace") { e.preventDefault(); clearSel(); }
       };
       const copy = (e) => { if (!free()) return; e.clipboardData.setData("text/plain", selText()); e.preventDefault(); const R = box(sel); setNote(`Copied ${R.r1 - R.r0 + 1} row${R.r1 > R.r0 ? "s" : ""} × ${R.c1 - R.c0 + 1} column${R.c1 > R.c0 ? "s" : ""}. Paste it into a sheet, or click a cell here and press Ctrl+V.`); };
@@ -598,6 +607,7 @@
                                 ) : <span className="pt-label">{lab}</span>}
                                 {!linked && onProgress && <button className="pt-progress" tabIndex={-1} title={`Progress the ${letter} series across the weeks`} onClick={() => onProgress(si, letter)}>↗</button>}
                                 <button className="pt-progress pt-insert" tabIndex={-1} title={`Add ${letter}${Number(lab.slice(letter.length)) + 1} here: a new row under ${lab} in the ${letter} block (the rows below move down). Click its label to make it a block of its own.`} aria-label={`Add a row under ${lab}`} onClick={() => insertRow(si, ei)}>+</button>
+                                <button className="pt-progress pt-remove" tabIndex={-1} title={`Remove ${lab} (${ex.name || "this row"}). To take off several, pick cells across those rows and press Shift+Delete. Ctrl+Z undoes it.`} aria-label={`Remove row ${lab}`} onClick={() => removeRows(si, [ei])}>✕</button>
                               </td>
                               <td rowSpan={n}>
                                 <WrapCell value={ex.name} cell={`${si}:${ei}.0:name`} cls={`pt-name${sc(`${ei}.0`, "name")}`} list="exercise-library-names" placeholder="Exercise" onChange={(v) => setEx(ei, "name", v)} onFocus={() => onNameFocus && onNameFocus(wi, si, ei, ex.name)} onBlur={() => onNameBlur && onNameBlur(wi, si, ei)} />
@@ -660,7 +670,7 @@
                                 );
                               })}
                               {sh.notes && <td rowSpan={n}><WrapCell value={ex.notes} cell={`${si}:${ei}.0:notes`} cls={sc(`${ei}.0`, "notes")} placeholder="" onChange={(v) => setEx(ei, "notes", v)} /></td>}
-                              <td className="pt-del" rowSpan={n}><button className="btn-link" title="Remove this exercise" tabIndex={-1} onClick={() => edit((d) => { d.weeks[wi].sessions[si].exercises.splice(ei, 1); })}>✕</button></td>
+                              <td className="pt-del" rowSpan={n} />
                             </React.Fragment>
                           )}
                         </tr>
