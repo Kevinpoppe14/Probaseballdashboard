@@ -11,6 +11,7 @@
 
   const CACHE_KEY = "dst-news-v1";
   const TOPICS_KEY = "dst-news-topics-v1";
+  const CUBS_KEY = "dst-news-cubs-v1"; // "with" | "without" Cubs content, remembered on this computer
   const STALE_MS = 3 * 60 * 60 * 1000; // "Refresh news" skips searches run in the last 3 hours
   const MAX_PER_SEARCH = 25;
   const PAGE_SIZE = 50;
@@ -82,6 +83,38 @@
       || /\((video|watch)\)|\[video\]/i.test(item.title || "");
   }
 
+  // Fantasy and betting content (rankings, waiver wire, DFS, picks and props) is left out of the feed entirely, by
+  // headline, snippet, source or link. Checked when the feed is built, so stories already saved drop out too.
+  const FANTASY_TEXT = /\bfantasy\b|waiver[- ]wire|\bwaiver (pickups?|adds?|targets?)\b|\bDFS\b|draftkings|fanduel|prizepicks|underdog (fantasy|picks)|sleeper (picks|app)|\bdynasty (rankings?|leagues?|baseball|targets?)\b|\bkeeper (leagues?|values?)\b|\bstart(\/| or | ?'?em ?\/? ?)sit\b|\bADP\b|\broto(wire|world|baller|grinders?)\b|fantasypros|razzball|pitcher ?list|picks? (and|&) predictions?|\bplayer props?\b|\bbest bets?\b|\bprop bets?\b|\bbetting (odds|picks|preview)\b/i;
+  const FANTASY_URL = /fantasy|rotowire|rotoworld|rotoballer|fantasypros|razzball|pitcherlist|draftkings|fanduel|prizepicks|actionnetwork|covers\.com|oddsshark|sportsline|\/betting\//i;
+  const isFantasy = (item) => FANTASY_TEXT.test(`${item.title} ${item.snippet || ""} ${item.source || ""}`) || FANTASY_URL.test(item.url || "");
+
+  // Cubs content: a story that mentions the Cubs, or one that's only here because of a Cubs player (the 40-man tab, or
+  // anyone whose team is the Cubs). The toggle on the page hides these.
+  const CUBS_TEXT = /\bcubs\b|wrigley/i;
+  const isCubsAthlete = (a) => !!a && (a.rosterGroup === "cubs-40man" || /\bcubs\b/i.test(a.team || ""));
+
+  // DST mentions: the company or any of our coaches named in the headline or snippet. Flagged on the card and pinned
+  // at the top. "DST" on its own only counts in capitals, and not when it's daylight saving time or a tax.
+  const STAFF_NAMES = ["Kevin Poppe", "Lee Fiocchi", "Hayden Letts", "Garrett Kelly", "Rick Gannon", "Sam Knox", "Ryan Henry", "Kyle Kleeman"];
+  function staffNames() {
+    let coaches = [];
+    try { coaches = (typeof getCoaches === "function" ? getCoaches() : []).map((c) => (c.name || "").trim()).filter((n) => n.split(/\s+/).length >= 2); } catch (e) { /* none */ }
+    const seen = new Set();
+    return [...STAFF_NAMES, ...coaches].filter((n) => { const k = n.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  }
+  function dstMatcher() {
+    const names = staffNames().map((n) => ({ n, re: new RegExp(`(^|[^a-z])${escapeRe(n).replace(/\s+/g, "\\s+")}($|[^a-z])`, "i") }));
+    return (item) => {
+      const text = textOf(item);
+      const hits = [];
+      if (/dynamic\s+sports\s+training/i.test(text)) hits.push("Dynamic Sports Training");
+      else if (/\bDST\b/.test(text) && !/daylight|digital services tax|DST ends|DST begins/i.test(text)) hits.push("DST");
+      names.forEach(({ n, re }) => { if (re.test(text)) hits.push(n); });
+      return hits;
+    };
+  }
+
   async function runSearch(query, keep) {
     const res = await fetch(`/api/news?q=${encodeURIComponent(query)}`);
     if (res.status === 404) throw new Error("NO_ENDPOINT");
@@ -89,7 +122,7 @@
     const data = await res.json();
     if (data.error) throw new Error(data.error);
     return (data.items || [])
-      .filter((i) => i.title && i.url && keep(i))
+      .filter((i) => i.title && i.url && keep(i) && !isFantasy(i))
       .slice(0, MAX_PER_SEARCH)
       .map((i) => ({
         title: i.title,
@@ -120,7 +153,7 @@
   function NewsCard({ item, rosterById, onFilter }) {
     const [imgOk, setImgOk] = useState(true);
     return (
-      <article className="news-card">
+      <article className={`news-card ${item.dst && item.dst.length ? "dst-flag" : ""}`}>
         {item.image && imgOk && (
           <a className="news-thumb-link" href={item.url} target="_blank" rel="noopener noreferrer" tabIndex={-1}>
             <img className="news-thumb" src={item.image} alt="" loading="lazy" onError={() => setImgOk(false)} />
@@ -128,6 +161,7 @@
         )}
         <div className="news-body">
           <div className="news-meta">
+            {item.dst && item.dst.length > 0 && <span className="news-kind dst" title="Mentions DST or one of our coaches">🚩 {item.dst.join(", ")}</span>}
             <span className={`news-kind ${item.video ? "video" : ""}`}>{item.video ? "Video" : "Article"}</span>
             {item.source && <span>{item.source}</span>}
             {item.date && <span title={new Date(item.date).toLocaleString()}>{timeAgo(item.date)}</span>}
@@ -168,6 +202,9 @@
     const [win, setWin] = useState("7d");
     const [query, setQuery] = useState("");
     const [limit, setLimit] = useState(PAGE_SIZE);
+    const [withCubs, setWithCubsState] = useState(() => { try { return localStorage.getItem(CUBS_KEY) !== "without"; } catch (e) { return true; } });
+    const setWithCubs = (v) => { setWithCubsState(v); setLimit(PAGE_SIZE); try { localStorage.setItem(CUBS_KEY, v ? "with" : "without"); } catch (e) { /* ignore */ } };
+    const [dstOnly, setDstOnly] = useState(false);
     const stopRef = useRef(false);
     const cacheRef = useRef(cache);
     cacheRef.current = cache;
@@ -257,13 +294,25 @@
       const q = query.trim().toLowerCase();
       const [fk, ...fr] = filter.split(":");
       const fid = fr.join(":");
+      const dstHits = dstMatcher();
+      // Cubs content: mentions the Cubs, or every athlete it's tagged with is a Cubs player. A DST mention always stays.
+      const isCubs = (it) => {
+        if (CUBS_TEXT.test(`${it.title} ${it.snippet || ""}`)) return true;
+        const ath = it.tags.filter((t) => t.k === "a");
+        return ath.length > 0 && ath.every((t) => isCubsAthlete(rosterById[t.id]));
+      };
       return [...byKey.values()]
+        .filter((it) => !isFantasy(it))
+        .map((it) => ({ ...it, dst: dstHits(it) }))
+        .filter((it) => withCubs || it.dst.length > 0 || !isCubs(it))
+        .filter((it) => !dstOnly || it.dst.length > 0)
         .filter((it) => type === "all" || (type === "video") === !!it.video)
         .filter((it) => !filter || it.tags.some((t) => t.k === fk && String(t.id) === fid))
         .filter((it) => !cutoff || (it.date && new Date(it.date).getTime() >= cutoff))
         .filter((it) => !q || `${it.title} ${it.source} ${it.snippet}`.toLowerCase().includes(q))
         .sort((a, b) => (b.date ? new Date(b.date).getTime() : 0) - (a.date ? new Date(a.date).getTime() : 0));
-    }, [cache, roster, topics, type, win, filter, query]);
+    }, [cache, roster, topics, type, win, filter, query, withCubs, dstOnly]);
+    const dstCount = feed.filter((it) => it.dst.length > 0).length;
 
     const fetchedTimes = [
       ...roster.map((a) => cache.athletes[a.id] && cache.athletes[a.id].fetchedAt),
@@ -319,7 +368,20 @@
             {WINDOWS.map((w) => (
               <button key={w.key} className={`pill-tab ${win === w.key ? "active" : ""}`} onClick={() => { setWin(w.key); setLimit(PAGE_SIZE); }}>{w.label}</button>
             ))}
+            <span className="news-sep" />
+            <button className={`pill-tab ${withCubs ? "active" : ""}`} onClick={() => setWithCubs(true)} title="Include stories about the Cubs and Cubs players">With Cubs</button>
+            <button className={`pill-tab ${!withCubs ? "active" : ""}`} onClick={() => setWithCubs(false)} title="Hide stories that mention the Cubs or are only about Cubs players (a DST mention always shows)">Without Cubs</button>
+            <span className="news-sep" />
+            <button className={`pill-tab ${dstOnly ? "active" : ""}`} onClick={() => { setDstOnly(!dstOnly); setLimit(PAGE_SIZE); }} title="Only stories that mention DST, Dynamic Sports Training or one of our coaches">🚩 DST mentions</button>
           </div>
+
+          {dstCount > 0 && !dstOnly && (
+            <div className="news-dst-banner">
+              🚩 <b>{dstCount} {dstCount === 1 ? "story mentions" : "stories mention"} DST or one of our coaches</b>
+              {" "}({[...new Set(feed.flatMap((it) => it.dst))].join(", ")})
+              <button className="btn-link" onClick={() => { setDstOnly(true); setLimit(PAGE_SIZE); }}>Show only these</button>
+            </div>
+          )}
 
           {progress && (
             <div className="news-progress">
@@ -334,7 +396,7 @@
             {feed.length > 0
               ? ` · ${feed.length} stor${feed.length === 1 ? "y" : "ies"} about ${athletesCovered} athlete${athletesCovered === 1 ? "" : "s"}${topicsCovered ? ` and ${topicsCovered} topic${topicsCovered === 1 ? "" : "s"}` : ""}`
               : ""}
-            . Sources: Bing News and Google News; results can include stories that only mention a name in passing.
+            . Sources: Bing News and Google News; results can include stories that only mention a name in passing. Fantasy and betting stories are left out.
           </p>
         </div>
 

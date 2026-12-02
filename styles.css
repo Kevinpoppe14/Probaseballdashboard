@@ -4802,3 +4802,9 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
 .po-title { font-weight: 700; margin-bottom: 4px; }
 .po-top { font-weight: 700; margin-top: 6px; }
 .po-sub { padding-left: 16px; text-indent: -10px; }
+
+/* News: DST mentions (the company or one of our coaches named in a story) */
+.news-card.dst-flag { border-color: var(--dst-red); box-shadow: inset 4px 0 0 var(--dst-red); }
+.news-kind.dst { background: var(--dst-red); color: #fff; text-transform: none; letter-spacing: 0; font-size: 11px; }
+.news-dst-banner { margin: 8px 0 4px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--dst-red); background: rgba(165, 42, 52, 0.15); font-size: 13px; }
+.news-dst-banner .btn-link { margin-left: 8px; }
