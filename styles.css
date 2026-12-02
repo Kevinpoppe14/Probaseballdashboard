@@ -1410,8 +1410,7 @@ tbody tr:hover {
   .period-wrap > .period-overview { order: 3; }
   :is(.period-wrap, .report-sheet) .period-overview { border: 2px solid #a52a34 !important; }
   .cubs-theme .period-overview { border-color: var(--cubs-blue) !important; }
-  .period-overview .po-program, .period-overview .po-day { break-inside: avoid; }
-  .period-overview .po-lane { color: #fff !important; }
+  .period-overview { break-inside: avoid; }
   .period-wrap .notes-log { max-height: none !important; overflow: visible !important; }
   body.print-plan-only, body.print-plan-only .app, body.print-plan-only .main { background: #fff !important; min-height: 0 !important; }
 
@@ -2979,6 +2978,8 @@ tbody tr:hover {
 /* Insert existing program: a black search box (white in light mode) with a magnifying glass */
 .program-search { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; height: 32px; min-width: 240px; background: #000; color: var(--text-dim); border: 1px solid var(--input-border, var(--border)); border-radius: 6px; }
 .program-search input { flex: 1; min-width: 0; height: 100%; border: none; outline: none; background: transparent; color: #fff; font: inherit; font-size: 13px; padding: 0; }
+.program-search-others { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 11px; white-space: nowrap; color: var(--text-dim); cursor: pointer; }
+.program-search .program-search-others input { flex: none; width: auto; height: auto; margin: 0; }
 :root[data-theme="light"] .program-search { background: #fff; }
 :root[data-theme="light"] .program-search input { color: #111; }
 .period-lane-name { cursor: pointer; }
@@ -4780,13 +4781,7 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
 
 /* ---- Current program: the short overview under the notes on a Cubs player's Player Plan (periodization.js) ---- */
 .period-overview h2 small { font-weight: 400; }
-.po-program { margin-top: 8px; }
-.po-program:first-of-type { margin-top: 2px; }
-.po-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
-.po-head small { color: var(--text-dim); }
-.po-lane { display: inline-block; padding: 1px 8px; border-radius: 10px; color: #fff; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
-.po-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 14px; }
-.po-day { font-size: 12px; line-height: 1.35; border-top: 1px solid var(--border); padding-top: 4px; }
-.po-day-name { font-weight: 700; margin-bottom: 2px; }
-.po-lift em, .po-line em { font-style: normal; color: var(--text-dim); }
-.po-line { display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: 12px; line-height: 1.4; }
+.po-note { font-size: 13px; line-height: 1.5; }
+.po-title { font-weight: 700; margin-bottom: 4px; }
+.po-top { font-weight: 700; margin-top: 6px; }
+.po-sub { padding-left: 16px; text-indent: -10px; }

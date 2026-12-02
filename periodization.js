@@ -112,28 +112,30 @@
 
   // Automatic overview of the plan: dates, goals in priority order, then each timeline row's blocks.
   // Shown in the Action Plan until a coach edits it, which saves their own text instead.
+  // Written the way a coach jots it down: the dates, the priorities numbered, and each row as its phases in order.
+  const GOAL_TITLES = { physical: "Physical priorities", skill: "Skill priorities", habits: "Habits we're building" };
   function planOverview(plan) {
     const paras = [];
-    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-    const joinList = (xs) => xs.length <= 2 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")}, and ${xs[xs.length - 1]}`;
     if (plan.blocks.length) {
-      paras.push(`This offseason plan runs from ${fmtMD(plan.startDate)} to ${fmtMD(addDaysISO(plan.startDate, plan.weeks * 7 - 1))}, ${plural(plan.weeks, "week")} in total.`);
+      paras.push(`Off-season plan: ${fmtMD(plan.startDate)} – ${fmtMD(addDaysISO(plan.startDate, plan.weeks * 7 - 1))} (${plan.weeks} week${plan.weeks === 1 ? "" : "s"}).`);
     }
     const g = goalsOf(plan);
-    const goalCols = [["physical goals", g.physical], ...OPTIONAL_GOAL_COLUMNS.filter((c) => g[c.key]).map((c) => [c.label.toLowerCase(), g[c.key]])];
-    goalCols.forEach(([title, items]) => {
+    const goalCols = [["physical", g.physical], ...OPTIONAL_GOAL_COLUMNS.filter((c) => g[c.key]).map((c) => [c.key, g[c.key]])];
+    goalCols.forEach(([key, items]) => {
       if (!items.length) return;
-      const texts = items.map((x) => `${x.text}${x.done ? " (achieved)" : ""}`);
-      paras.push(`The ${title}, in priority order, ${items.length === 1 ? "is" : "are"} ${joinList(texts)}.`);
+      const title = GOAL_TITLES[key] || key;
+      const texts = items.map((x) => `${String(x.text || "").trim().replace(/\.$/, "")}${x.done ? " (achieved)" : ""}`);
+      paras.push(texts.length === 1 ? `${title}: ${texts[0]}.` : `${title}, in order: ${texts.map((t, i) => `${i + 1}) ${t}`).join("; ")}.`);
     });
-    const wk = (b) => `${b.len > 1 ? "weeks" : "week"} ${b.start + 1}${b.len > 1 ? `–${b.start + b.len}` : ""}`;
+    const wk = (b) => `wk${b.len > 1 ? "s" : ""} ${b.start + 1}${b.len > 1 ? `–${b.start + b.len}` : ""}`;
     plan.lanes.forEach((lane) => {
       const bs = plan.blocks.filter((b) => b.lane === lane.id).sort((a, b) => a.start - b.start);
       if (!bs.length) return;
-      paras.push(`Under ${lane.name.toLowerCase()}, the plan moves through ${joinList(bs.map((b) => `${b.label || "Untitled"} (${wk(b)})`))}.`);
+      paras.push(`${lane.name}: ${bs.map((b) => `${b.label || "Untitled"} (${wk(b)})`).join(" → ")}.`);
     });
     return paras.join("\n\n");
   }
+  window.planOverviewText = planOverview;
   const actionPlanText = (plan) => actionPlanOf(plan).trim() ? actionPlanOf(plan) : planOverview(plan);
 
   // Opening sentence of the Action Plan, built from the athlete's off-season facility / contact.
@@ -522,10 +524,18 @@
 
   // A search box for picking a saved program: type to narrow the list of program names, pick one, and `onPick` gets
   // the program. Black (white in light mode) with a magnifying glass, like the builder's other boxes.
-  function ProgramSearch({ onPick, placeholder = "Insert existing program" }) {
+  // The list is the templates (programs that aren't an athlete's own) and this athlete's own programs; "Other
+  // athletes" adds everyone else's, which are otherwise left out to keep it short.
+  const isAthleteProgram = (p) => p.athleteId != null || /^Athletes\//.test(p.folder || "");
+  function ProgramSearch({ onPick, athleteId = null, placeholder = "Insert existing program" }) {
     const [text, setText] = useState("");
+    const [others, setOthers] = useState(false);
     const listId = useMemo(() => `program-search-${Math.random().toString(36).slice(2, 8)}`, []);
-    const programs = allPrograms().filter((p) => !window.isSentProgram(p.id) && !window.isSeriesProgram(p)); // not the sessions sent to single athletes, nor saved series
+    const mine = (p) => athleteId != null && String(p.athleteId) === String(athleteId);
+    const programs = allPrograms()
+      .filter((p) => !window.isSentProgram(p.id) && !window.isSeriesProgram(p)) // not the sessions sent to single athletes, nor saved series
+      .filter((p) => others || !isAthleteProgram(p) || mine(p))
+      .sort((a, b) => (mine(b) - mine(a)) || (isAthleteProgram(a) - isAthleteProgram(b)) || (a.name || "").localeCompare(b.name || ""));
     const pick = (value) => {
       const p = programs.find((x) => (x.name || "").trim().toLowerCase() === value.trim().toLowerCase());
       if (!p) return false;
@@ -542,6 +552,7 @@
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (!pick(text)) { const first = programs.find((x) => (x.name || "").toLowerCase().includes(text.trim().toLowerCase())); if (first && text.trim()) { setText(""); onPick(first); } } } }}
         />
         <datalist id={listId}>{programs.map((p) => <option key={p.id} value={p.name} />)}</datalist>
+        <label className="program-search-others" title="Also list other athletes' own programs"><input type="checkbox" checked={others} onChange={(e) => setOthers(e.target.checked)} /> Other athletes</label>
       </span>
     );
   }
@@ -753,7 +764,7 @@
               <React.Fragment>
                 <span>No program for <strong>{block.label || "this block"}</strong> yet. Build it below ({block.len} week{block.len === 1 ? "" : "s"}, to match the block), or</span>
                 {prevProgram && <button className="btn btn-secondary" title={`Start from a copy of ${prevProgram.name}, then edit it`} onClick={copyPrevious}>Copy previous phase</button>}
-                <ProgramSearch onPick={insertProgram} />
+                <ProgramSearch onPick={insertProgram} athleteId={athlete.id} />
                 {/* a suggestion only: what the program on the block before this one lists as its next phase */}
                 {(() => {
                   const prev = blocks[blocks.indexOf(block) - 1];
@@ -770,7 +781,7 @@
               </React.Fragment>
             )}
             {program && !own && <span>Shared program. Saving here makes {athlete.name}'s own copy, “{withLast(program.name)}”, and leaves the shared one unchanged.</span>}
-            {program && <ProgramSearch onPick={insertProgram} />}
+            {program && <ProgramSearch onPick={insertProgram} athleteId={athlete.id} />}
             {/* Scrap and start over: the athlete's own program on this phase is deleted and the phase is empty again,
                 ready to build afresh or fill from a saved program. A shared program, or one this athlete also has on
                 another phase, is only taken off this phase (the program itself stays). */}
@@ -2356,49 +2367,41 @@
     const items = programWeeksAt(plan, wk).filter((it) => ((it.week && it.week.sessions) || []).some((s) => (s.exercises || []).some((e) => (e.name || "").trim())));
     if (!items.length) return null;
     const weekStart = addDaysISO(plan.startDate, wk * 7);
+    // "2x5E  2x4E (75%)" -> "2x5E/2x4E (75%)"
     const rx = (e) => {
-      const r = ProgramRx && ProgramRx.text ? ProgramRx.text(e) : "";
+      const r = (ProgramRx && ProgramRx.text ? ProgramRx.text(e) : "").replace(/\s{2,}/g, "/");
       const dist = `${e.distance || ""}`.trim();
       return [r, dist && !/^\d+:\d\d$/.test(dist) ? `@ ${dist}` : ""].filter(Boolean).join(" ");
     };
+    // short day names: "Day 1 · LB 1 (Step Up)" -> "LB 1 (Step Up)"
+    const dayName = (s, si) => String(s.name || `Day ${si + 1}`).replace(/^Day \d+\s*[·-]\s*/, "");
+    // written like the notes above it: a line per program, then a line per day with its A and B lifts (a speed,
+    // re-ed or throwing day lists its sections instead)
+    const lines = [];
+    items.forEach((it) => {
+      const days = (it.week.sessions || []).filter((s) => (s.exercises || []).some((e) => (e.name || "").trim()));
+      const who = it.program.createdBy && !/@/.test(it.program.createdBy) ? `, ${it.program.createdBy}` : "";
+      lines.push({ top: true, text: `${it.lane.name}: ${it.block.label || it.program.name} (week ${it.weekNo} of ${it.program.weeks.length}, ${it.program.daily ? "every day" : `${days.length} day${days.length === 1 ? "" : "s"}/wk`}${who})` });
+      days.forEach((s, si) => {
+        let what;
+        if (it.program.layout) {
+          what = (window.speedSections ? window.speedSections(s).map((x) => x.name) : []).filter((n) => n && !/recovery/i.test(n)).join(", ");
+        } else {
+          const labels = exerciseLabels ? exerciseLabels(s.exercises) : [];
+          what = s.exercises.map((e, i) => ({ e, lab: (labels[i] || "").replace(/\.$/, "") }))
+            .filter(({ e, lab }) => /^[AB]\d*$/.test(lab) && (e.name || "").trim() && !overviewSkip(e))
+            .map(({ e }) => `${e.name.trim()}${rx(e) ? ` ${rx(e)}` : ""}`).join(", ");
+        }
+        if (what) lines.push({ text: `${dayName(s, si)}: ${what}` });
+      });
+    });
     return (
       <div className="panel period-overview">
-        <h2>Current program <small>week of {fmtMD(weekStart)} · updates itself from the plan</small></h2>
-        {items.map((it) => {
-          const days = (it.week.sessions || []).filter((s) => (s.exercises || []).some((e) => (e.name || "").trim()));
-          const head = (
-            <div className="po-head"><span className="po-lane" style={{ background: it.lane.color || "#888" }}>{it.lane.name}</span><strong>{it.block.label || it.program.name}</strong><small>Week {it.weekNo} of {it.program.weeks.length} · {it.program.daily ? "every day" : `${days.length} day${days.length === 1 ? "" : "s"}/wk`}{it.program.createdBy && !/@/.test(it.program.createdBy) ? ` · ${it.program.createdBy}` : ""}</small></div>
-          );
-          // short day names: "Day 1 · LB 1 (Step Up)" -> "LB 1 (Step Up)"
-          const dayName = (s, si) => String(s.name || `Day ${si + 1}`).replace(/^Day \d+\s*[·-]\s*/, "");
-          if (it.program.layout) {
-            // speed, re-ed or throwing: one line, each day's sections as its focus
-            const parts = days.map((s, si) => {
-              const secs = window.speedSections ? window.speedSections(s).map((x) => x.name).filter((n) => n && !/recovery/i.test(n)) : [];
-              return secs.length ? <span key={si}><b>{dayName(s, si)}:</b> {secs.join(", ")}</span> : null;
-            }).filter(Boolean);
-            return <div className="po-program" key={it.block.id}>{head}{parts.length > 0 && <div className="po-line">{parts}</div>}</div>;
-          }
-          // strength: a column per day with its A and B lifts
-          return (
-            <div className="po-program" key={it.block.id}>
-              {head}
-              <div className="po-days">
-                {days.map((s, si) => {
-                  const labels = exerciseLabels ? exerciseLabels(s.exercises) : [];
-                  const rows = s.exercises.map((e, i) => ({ e, lab: (labels[i] || "").replace(/\.$/, "") })).filter(({ e, lab }) => /^[AB]\d*$/.test(lab) && (e.name || "").trim() && !overviewSkip(e));
-                  if (!rows.length) return null;
-                  return (
-                    <div className="po-day" key={si}>
-                      <div className="po-day-name">{dayName(s, si)}</div>
-                      {rows.map(({ e }, i) => <div key={i} className="po-lift">{e.name}{rx(e) ? <em> {rx(e)}</em> : null}</div>)}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
+        <h2>Current Program</h2>
+        <div className="po-note">
+          <div className="po-title">🏋️ Week of {fmtMD(weekStart)}</div>
+          {lines.map((l, i) => <div key={i} className={l.top ? "po-top" : "po-sub"}>{l.top ? "• " : "– "}{l.text}</div>)}
+        </div>
       </div>
     );
   }
