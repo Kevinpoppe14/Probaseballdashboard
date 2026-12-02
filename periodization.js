@@ -2383,8 +2383,7 @@
     const lines = [];
     items.forEach((it) => {
       const days = (it.week.sessions || []).filter((s) => (s.exercises || []).some((e) => (e.name || "").trim()));
-      const who = it.program.createdBy && !/@/.test(it.program.createdBy) ? `, ${it.program.createdBy}` : "";
-      lines.push({ top: true, text: `${it.lane.name}: ${it.block.label || it.program.name} (week ${it.weekNo} of ${it.program.weeks.length}, ${it.program.daily ? "every day" : `${days.length} day${days.length === 1 ? "" : "s"}/wk`}${who})` });
+      lines.push({ top: true, text: `${it.lane.name}: ${it.block.label || it.program.name} (week ${it.weekNo} of ${it.program.weeks.length}, ${it.program.daily ? "every day" : `${days.length} day${days.length === 1 ? "" : "s"}/wk`})` });
       days.forEach((s, si) => {
         let what;
         if (it.program.layout) {
