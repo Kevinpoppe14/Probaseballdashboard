@@ -4780,14 +4780,13 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
 
 /* ---- Current program: the short overview under the notes on a Cubs player's Player Plan (periodization.js) ---- */
 .period-overview h2 small { font-weight: 400; }
-.po-program { margin-top: 12px; }
-.po-program:first-of-type { margin-top: 4px; }
-.po-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-bottom: 6px; }
+.po-program { margin-top: 8px; }
+.po-program:first-of-type { margin-top: 2px; }
+.po-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
 .po-head small { color: var(--text-dim); }
 .po-lane { display: inline-block; padding: 1px 8px; border-radius: 10px; color: #fff; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
-.po-day { display: grid; grid-template-columns: 170px 1fr; gap: 10px; padding: 5px 0; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.45; }
-.po-day-name { font-weight: 700; }
-.po-ex { display: flex; flex-wrap: wrap; gap: 2px 14px; }
-.po-ex b { color: var(--dst-red); margin-right: 2px; }
-.po-ex em { font-style: normal; color: var(--text-dim); }
-@media (max-width: 700px) { .po-day { grid-template-columns: 1fr; gap: 2px; } }
+.po-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 14px; }
+.po-day { font-size: 12px; line-height: 1.35; border-top: 1px solid var(--border); padding-top: 4px; }
+.po-day-name { font-weight: 700; margin-bottom: 2px; }
+.po-lift em, .po-line em { font-style: normal; color: var(--text-dim); }
+.po-line { display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: 12px; line-height: 1.4; }
