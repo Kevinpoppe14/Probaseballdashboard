@@ -2337,6 +2337,52 @@
 
         {/* the athlete's notes (off-season updates and the like) end the Player Plan, so they print and email with it */}
         {mode === "plan" && window.NotesPanel && <div className="panel period-notes-panel"><window.NotesPanel athleteId={athlete.id} embedded /></div>}
+
+        {/* Cubs players: a short overview of the programs they're on this week, under the notes (it prints with the plan) */}
+        {mode === "plan" && athlete && athlete.rosterGroup === "cubs-40man" && <CurrentProgramOverview plan={plan} progress={progress} />}
+      </div>
+    );
+  }
+
+  // ---- Current program: a short, automatic overview of what's on the plan this week (Cubs players' Player Plan) ----
+  // Every program on a block that covers this week, with the week of it they're on and each day's exercises as
+  // label, name and prescription (sets x reps, intensity). Warm-up, mobility and recovery work is left out to keep it
+  // brief. Nothing shows when there's no program with exercises this week.
+  const OVERVIEW_SKIP = /stretch|bretzel|pigeon|trigger point|foam roll|^roll |neck flex|cat \/ cow|^rower$|^bike$|breathing/i;
+  const overviewSkip = (e) => OVERVIEW_SKIP.test(e.name || "") || /recovery|mobility/i.test(`${e.notes || ""} ${e.section || ""}`);
+  function CurrentProgramOverview({ plan, progress }) {
+    if (!progress || progress.state !== "active") return null;
+    const wk = progress.week - 1;
+    const items = programWeeksAt(plan, wk).filter((it) => ((it.week && it.week.sessions) || []).some((s) => (s.exercises || []).some((e) => (e.name || "").trim())));
+    if (!items.length) return null;
+    const weekStart = addDaysISO(plan.startDate, wk * 7);
+    const rx = (e) => {
+      const r = ProgramRx && ProgramRx.text ? ProgramRx.text(e) : "";
+      const dist = `${e.distance || ""}`.trim();
+      return [r, dist && !/^\d+:\d\d$/.test(dist) ? `@ ${dist}` : ""].filter(Boolean).join(" ");
+    };
+    return (
+      <div className="panel period-overview">
+        <h2>Current program <small>week of {fmtMD(weekStart)} · updates itself from the plan</small></h2>
+        {items.map((it) => {
+          const days = (it.week.sessions || []).filter((s) => (s.exercises || []).some((e) => (e.name || "").trim()));
+          return (
+            <div className="po-program" key={it.block.id}>
+              <div className="po-head"><span className="po-lane" style={{ background: it.lane.color || "#888" }}>{it.lane.name}</span><strong>{it.program.name}</strong><small>Week {it.weekNo} of {it.program.weeks.length}{it.program.daily ? " · every day" : ""}{it.program.createdBy && !/@/.test(it.program.createdBy) ? ` · ${it.program.createdBy}` : ""}</small></div>
+              {days.map((s, si) => {
+                const labels = exerciseLabels ? exerciseLabels(s.exercises) : [];
+                const rows = s.exercises.map((e, i) => ({ e, lab: it.program.layout ? "" : (labels[i] || "").replace(/\.$/, "") })).filter(({ e }) => (e.name || "").trim() && !overviewSkip(e));
+                if (!rows.length) return null;
+                return (
+                  <div className="po-day" key={si}>
+                    <div className="po-day-name">{s.name || `Day ${si + 1}`}</div>
+                    <div className="po-ex">{rows.map(({ e, lab }, i) => <span key={i}>{lab && <b>{lab}</b>} {e.name}{rx(e) ? <em> {rx(e)}</em> : null}</span>)}</div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
       </div>
     );
   }

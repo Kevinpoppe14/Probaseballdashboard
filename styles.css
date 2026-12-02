@@ -1407,6 +1407,11 @@ tbody tr:hover {
   .period-wrap > .period-goals-slot { order: 1; }
   /* the notes come last on paper, all of them */
   .period-wrap > .period-notes-panel { order: 2; }
+  .period-wrap > .period-overview { order: 3; }
+  :is(.period-wrap, .report-sheet) .period-overview { border: 2px solid #a52a34 !important; }
+  .cubs-theme .period-overview { border-color: var(--cubs-blue) !important; }
+  .period-overview .po-program, .period-overview .po-day { break-inside: avoid; }
+  .period-overview .po-lane { color: #fff !important; }
   .period-wrap .notes-log { max-height: none !important; overflow: visible !important; }
   body.print-plan-only, body.print-plan-only .app, body.print-plan-only .main { background: #fff !important; min-height: 0 !important; }
 
@@ -4772,3 +4777,17 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
   .report-sheet .period-ro-block, .report-sheet .period-ro-block * { color: #fff !important; }
   .report-sheet .period-ro-block { white-space: normal !important; font-size: 8.5px !important; line-height: 1.1 !important; height: 25px !important; margin-top: -2px; padding: 0 3px 2px !important; display: flex; align-items: center; text-decoration: none !important; }
 }
+
+/* ---- Current program: the short overview under the notes on a Cubs player's Player Plan (periodization.js) ---- */
+.period-overview h2 small { font-weight: 400; }
+.po-program { margin-top: 12px; }
+.po-program:first-of-type { margin-top: 4px; }
+.po-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-bottom: 6px; }
+.po-head small { color: var(--text-dim); }
+.po-lane { display: inline-block; padding: 1px 8px; border-radius: 10px; color: #fff; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+.po-day { display: grid; grid-template-columns: 170px 1fr; gap: 10px; padding: 5px 0; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.45; }
+.po-day-name { font-weight: 700; }
+.po-ex { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.po-ex b { color: var(--dst-red); margin-right: 2px; }
+.po-ex em { font-style: normal; color: var(--text-dim); }
+@media (max-width: 700px) { .po-day { grid-template-columns: 1fr; gap: 2px; } }
