@@ -7,6 +7,7 @@
   const AREAS = ["Phone app", "Program builder", "Coach Mode", "Dashboard"]; // the order they appear in the email
 
   const WHATS_NEW = [
+    { date: "2026-12-02", area: "Dashboard", title: "Peak power worked out from power per kg", detail: "A jump with relative peak power (W/kg) but no peak power in watts, like the CMJs from the Cubs testing sheet, now gets its peak power worked out from the athlete’s body weight (on the test, or a weigh-in within 3 days), so it shows on the Peak Power graph." },
     { date: "2026-12-02", area: "Dashboard", title: "Cubs branding for Cubs players who train with DST", detail: "Cubs players who are also DST athletes (McDermott, Rogers, Happ, Leigh, and Horton as before) now get the Cubs look and branding on their Player Plan, reports and plan PDFs. Their DST location still counts everywhere else." },
     { date: "2026-12-02", area: "Dashboard", title: "Insert existing program: templates first", detail: "The Insert existing program search on a phase lists the program templates and that athlete’s own programs, not every other athlete’s program. Tick Other athletes beside it to search theirs too." },
     { date: "2026-12-02", area: "Dashboard", title: "Action Plan in a coach’s words", detail: "The automatic Action Plan now reads like a coach’s notes: Off-season plan with its dates, the priorities numbered in order, and each row as its phases in order (Strength: Accumulation (wks 1–4) → Transmutation (wks 5–8)…)." },
