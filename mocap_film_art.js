@@ -23,7 +23,7 @@
   const top = (x, y, deg, cls = "") => `<g transform="translate(${x},${y}) rotate(${deg})"><ellipse cx="0" cy="0" rx="7" ry="17" class="body ${cls}"/><circle cx="2" cy="0" r="6.5" class="head ${cls}"/><path d="M10,0 L20,0" class="chest"/><path d="M16,-4 L20,0 L16,4" class="chest"/></g>`;
   // a measured distance between two points, with its label
   function dim(x1, y1, x2, y2, label, dx = 0, dy = 0, anchor = "middle") {
-    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="dim" marker-start="url(#mcA)" marker-end="url(#mcA)"/>${T((x1 + x2) / 2 + dx, (y1 + y2) / 2 + dy, label, "acc", anchor)}`;
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="meas" marker-start="url(#mcA)" marker-end="url(#mcA)"/>${T((x1 + x2) / 2 + dx, (y1 + y2) / 2 + dy, label, "acc", anchor)}`;
   }
   const square = (x, y, deg) => `<g transform="translate(${x},${y}) rotate(${deg})"><path d="M0,-9 L9,-9 L9,0" class="sq"/></g>`;
   const plate = (x, y, pointDeg) => `<g transform="translate(${x},${y}) rotate(${pointDeg})"><path d="M-10,-9 L4,-9 L11,0 L4,9 L-10,9 Z" class="plate"/></g>`;
@@ -64,7 +64,7 @@
     s += T(fx + fw / 2, 22, "What the picture holds", "b");
     if (steps) {
       [0, 1, 2].forEach((i) => { s += fig(fx + 70 + i * 95, fy + fh - 22, "run", 0.85 - 0 * i); });
-      s += `<line x1="${fx + 50}" y1="${fy + fh - 20}" x2="${fx + fw - 40}" y2="${fy + fh - 20}" class="dim" marker-end="url(#mcA)"/>`;
+      s += `<line x1="${fx + 50}" y1="${fy + fh - 20}" x2="${fx + fw - 40}" y2="${fy + fh - 20}" class="meas" marker-end="url(#mcA)"/>`;
     } else {
       s += fig(fx + fw / 2, fy + fh - 18 - (frameRoom ? 0 : 0), frameFig || figure, frameRoom ? 0.62 : 0.85);
     }
@@ -78,9 +78,9 @@
     T(120, 52, "1B side", "dim"), T(120, 318, "3B side", "dim"),
     `<circle cx="215" cy="175" r="62" class="mound"/><rect x="200" y="171" width="22" height="7" class="rubber"/>`,
     `<line x1="40" y1="175" x2="420" y2="175" class="axis"/><line x1="470" y1="175" x2="640" y2="175" class="axis"/>`,
-    `<path d="M428,165 L440,185 M448,165 L460,185" class="dim"/>`, T(444, 160, "≈ 60 ft", "dim"),
+    `<path d="M428,165 L440,185 M448,165 L460,185" class="meas"/>`, T(444, 160, "≈ 60 ft", "dim"),
     plate(660, 175, 0), T(660, 205, "Home plate", "dim"),
-    top(212, 175, 90), T(212, 146, "Set: chest faces the", "dim"), T(212, 133, "open side camera", "dim"),
+    top(212, 175, 90), T(212, 92, "Set: his chest faces", "dim"), T(212, 106, "the open side camera", "dim"),
     `<path d="M282,168 L294,182 M294,168 L282,182" class="land"/>`, T(300, 158, "front foot lands", "dim", "start"),
     cam(270, 300, -90, 108, 30, "1"), square(270, 175, 0), dim(304, 293, 304, 182, "20–30 ft", 8, 4, "start"),
     cam(48, 175, 0, 120, 20, "2"), dim(58, 205, 200, 205, "20–30 ft back", 0, 16),

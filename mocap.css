@@ -118,7 +118,7 @@
 .mc-art .head { fill: var(--mc-text); }
 .mc-art .body.tested { fill: var(--mc-accent); fill-opacity: 0.35; }
 .mc-art .chest { stroke: var(--mc-accent); stroke-width: 2; fill: none; }
-.mc-art .dim { stroke: var(--mc-accent); stroke-width: 1.5; fill: none; }
+.mc-art .meas { stroke: var(--mc-accent); stroke-width: 1.5; fill: none; }
 .mc-art .arrowhead { fill: var(--mc-accent); }
 .mc-art .axis { stroke: var(--mc-dim); stroke-width: 1.5; stroke-dasharray: 6 5; fill: none; }
 .mc-art .sq { stroke: var(--mc-text); stroke-width: 1.5; fill: none; }
