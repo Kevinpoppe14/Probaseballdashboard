@@ -6,7 +6,7 @@
 //     Messages. Replying, or Mark read, marks it read for good; Later just puts it away until the page is opened again.
 //   - Read on one screen, it's read on all of them: every open page checks every 30 seconds and closes a pop-up whose
 //     messages were read somewhere else (unless a reply is being typed in it).
-//   - The ✉ button (bottom left) lists the last 30 days of conversations, to read and reply any time.
+//   - The ✉ button (bottom right) lists the last 30 days of conversations, to read and reply any time.
 (function () {
   const POLL_MS = 30000;
   const DAYS = 30;
@@ -26,7 +26,7 @@
     const s = document.createElement("style");
     s.id = "ainbox-css";
     s.textContent = `
-      .ainbox-btn{position:fixed;left:16px;bottom:16px;z-index:9990;width:46px;height:46px;border-radius:50%;border:none;background:#a52a34;color:#fff;font-size:20px;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
+      .ainbox-btn{position:fixed;right:16px;bottom:84px;z-index:9990;width:46px;height:46px;border-radius:50%;border:none;background:#a52a34;color:#fff;font-size:20px;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
       body.ainbox-phone .ainbox-btn{bottom:calc(76px + env(safe-area-inset-bottom))}
       .ainbox-badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:#3b82f6;color:#fff;font:700 12px/20px Arial,sans-serif}
       .ainbox-ov{position:fixed;inset:0;z-index:9995;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}
