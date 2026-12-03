@@ -45,6 +45,9 @@
   const slugify = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   const publicUrl = (ev) => `${location.origin}/scoutday${ev.data.slug ? `/${ev.data.slug}` : ""}`;
   const ALL = "all";
+  const CHARGE_DAYS = 2; // api/scout-day.js CHARGE_AFTER_DAYS: an accepted player's card is charged this long after the email
+  const chargeDay = (iso) => new Date(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  const DST_LOCATIONS = ["DST North", "DST West", "DST South", "DST Arizona", "DST Remote Training"];
   const firstDate = (ev) => ((ev.data.dates || [])[0] || {}).date || "9999";
   const placeOf = (ev) => (ev.data.location || ev.data.name || "").split("(")[0].trim();
   // the applicants as a spreadsheet: one row per player per date, sorted by location, then date, then time slot
@@ -190,20 +193,33 @@
       await db().from("scout_applications").update({ status, updated_at: new Date().toISOString() }).eq("id", a.id);
       reload();
     };
-    const accept = async (a) => {
-      const fee = a.data.dst ? 0 : (Number(ev.data.feePerDate) || 0) * (a.data.dates || []).length;
-      if (fee && !window.confirm(`Accept ${a.data.fullName} and charge ${money(fee)} to the card saved with the application?`)) return;
+    const me = ((window.AthleteStore && window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "").toLowerCase();
+    const isKevin = me === "kevin@dynamicsportstraining.com";
+    // accept / charge-now / waive-decide, through api/scout-day.js (it emails the player)
+    const act = async (a, action, extra) => {
       setBusy(a.id);
       setNote(null);
+      const first = (a.data.fullName || "").split(" ")[0];
       try {
-        const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeader()) }, body: JSON.stringify({ action: "accept", id: a.id }) });
+        const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeader()) }, body: JSON.stringify({ action, id: a.id, ...(extra || {}) }) });
         const j = await r.json();
-        if (!r.ok) throw new Error(j.error || "Accept failed");
-        if (j.status === "accepted") setNote({ id: a.id, text: j.charged ? `Accepted, and ${money(j.charged)} charged.` : "Accepted (no charge)." });
-        else setNote({ id: a.id, text: `The saved card couldn't be charged${j.reason ? ` (${j.reason})` : ""}. Send ${a.data.fullName.split(" ")[0]} this payment link for ${j.amount}; they're accepted once it's paid.`, url: j.url });
+        if (!r.ok) throw new Error(j.error || "That didn't work");
+        const mail = j.emailed === false ? " The email to them didn't send, so let them know yourself." : "";
+        if (j.scheduled) setNote({ id: a.id, text: `Accepted. ${first} has been emailed, and their card is charged ${money(j.fee)} on ${chargeDay(j.scheduled)} unless they ask not to be.${mail}` });
+        else if (j.waived) setNote({ id: a.id, text: `Approved: their card won't be charged. ${first} has been emailed.${mail}` });
+        else if (j.status === "accepted") setNote({ id: a.id, text: `${j.charged ? `${money(j.charged)} charged to the saved card.` : "Accepted (no charge)."} ${first} has been emailed.${mail}` });
+        else setNote({ id: a.id, text: `The saved card couldn't be charged${j.reason ? ` (${j.reason})` : ""}. ${j.emailed ? `${first} has been emailed this payment link` : `Send ${first} this payment link`} for ${j.amount}; they're paid once it's done.`, url: j.url });
       } catch (e) { setNote({ id: a.id, text: e.message }); }
       setBusy("");
       reload();
+    };
+    const accept = (a) => {
+      const fee = a.data.dst ? 0 : (Number(ev.data.feePerDate) || 0) * (a.data.dates || []).length;
+      const card = a.data.stripe && a.data.stripe.paymentMethod;
+      const msg = !fee ? `Accept ${a.data.fullName}? They'll get an email saying they're in.`
+        : card ? `Accept ${a.data.fullName}? They'll get an email saying they're in and that the card they saved will be charged ${money(fee)} in ${CHARGE_DAYS} days, unless they ask not to be (you approve or deny that).`
+          : `Accept ${a.data.fullName}? No card was saved, so they'll be emailed a ${money(fee)} payment link.`;
+      if (window.confirm(msg)) act(a, "accept");
     };
     const counts = {};
     apps.forEach((a) => { counts[a.status] = (counts[a.status] || 0) + 1; });
@@ -243,9 +259,21 @@
                     <td>{d.height}{d.weight ? ` / ${d.weight}` : ""}</td>
                     <td>{d.pitchType}</td>
                     <td>{d.dst ? "Free" : money((Number(ev.data.feePerDate) || 0) * (d.dates || []).length)}{d.paid ? " ✓" : ""}</td>
-                    <td><span className="sd-status" style={{ background: st[1] }}>{st[0]}</span></td>
+                    <td>
+                      <span className="sd-status" style={{ background: st[1] }}>{st[0]}</span>
+                      {a.status === "accepted" && d.charge && d.charge.state === "scheduled" && <div className="sd-dim">Card charged {chargeDay(d.charge.chargeAt)}</div>}
+                      {a.status === "accepted" && d.charge && d.charge.state === "waived" && <div className="sd-dim">Paying another way (approved)</div>}
+                      {a.status === "accepted" && d.charge && d.charge.state === "requested" && <div className="sd-ask">Asked not to be charged: “{d.charge.reason}”</div>}
+                    </td>
                     <td className="sd-actions">
-                      {["pending", "card_pending"].includes(a.status) && <button className="btn" disabled={busy === a.id} onClick={() => accept(a)}>{busy === a.id ? "…" : d.dst ? "Accept" : "Accept & charge"}</button>}
+                      {["pending", "card_pending"].includes(a.status) && <button className="btn" disabled={busy === a.id} onClick={() => accept(a)}>{busy === a.id ? "…" : "Accept"}</button>}
+                      {a.status === "accepted" && d.charge && d.charge.state === "requested" && (isKevin
+                        ? <React.Fragment>
+                            <button className="btn" disabled={busy === a.id} title="Their card isn't charged; they pay another way" onClick={() => window.confirm(`Approve: don't charge ${d.fullName}'s card? They'll be emailed.`) && act(a, "waive-decide", { approve: true })}>Approve</button>
+                            <button className="btn-link" disabled={busy === a.id} onClick={() => window.confirm(`Deny: charge ${d.fullName}'s card ${money(d.charge.fee || d.fee || 0)} now? They'll be emailed.`) && act(a, "waive-decide", { approve: false })}>Deny &amp; charge</button>
+                          </React.Fragment>
+                        : <span className="sd-dim">Kevin decides</span>)}
+                      {a.status === "accepted" && d.charge && d.charge.state === "scheduled" && <button className="btn-link" disabled={busy === a.id} onClick={() => window.confirm(`Charge ${d.fullName}'s card ${money(d.charge.fee || d.fee || 0)} now, instead of on ${chargeDay(d.charge.chargeAt)}?`) && act(a, "charge-now")}>Charge now</button>}
                       {a.status === "payment_due" && d.stripe && d.stripe.payUrl && <button className="btn-link" onClick={() => navigator.clipboard.writeText(d.stripe.payUrl)}>Copy pay link</button>}
                       {["pending", "card_pending", "payment_due"].includes(a.status) && <button className="btn-link" onClick={() => setStatus(a, "declined")}>Decline</button>}
                       {a.status === "accepted" && <button className="btn-link" title="Takes them off the list (refunds are done in Stripe)" onClick={() => { if (window.confirm(`Mark ${d.fullName} as withdrawn? Any refund is done in Stripe.`)) setStatus(a, "withdrawn"); }}>Withdraw</button>}
@@ -421,6 +449,14 @@
           <small className="sd-dim">{slugTaken ? "Another scout day already uses this link name." : `${location.origin.replace(/^https?:\/\//, "")}/scoutday${d.slug ? `/${d.slug}` : ""}`}</small></label>
         <label className="facility-field"><span>Address</span><input value={d.address || ""} onChange={(e) => set("address", e.target.value)} /></label>
         <label className="facility-field"><span>Fee per date for non-DST athletes ($)</span><input type="number" min="0" value={d.feePerDate || 0} onChange={(e) => set("feePerDate", Number(e.target.value) || 0)} /></label>
+        <div className="facility-field"><span>Email new applications to Kevin and the coaches at</span>
+          <div className="sd-checks">
+            {DST_LOCATIONS.map((l) => (
+              <label key={l}><input type="checkbox" checked={(d.notifyLocations || []).includes(l)} onChange={(e) => set("notifyLocations", e.target.checked ? [...(d.notifyLocations || []), l] : (d.notifyLocations || []).filter((x) => x !== l))} /> {l}</label>
+            ))}
+          </div>
+          <small className="sd-dim">{(d.notifyLocations || []).length ? "Coaches with one of these locations on their coach record." : "None ticked: every coach with a location on their coach record."}</small>
+        </div>
         <label className="facility-field"><span>Applications</span>
           <select value={d.open ? "1" : ""} onChange={(e) => set("open", !!e.target.value)}><option value="">Closed</option><option value="1">Open (the public link takes applications)</option></select></label>
         <div className="facility-field wide"><span>Dates</span>
@@ -466,6 +502,9 @@
 .scout-day .sd-pill { padding: 3px 10px; border-radius: 12px; background: rgba(127,127,127,0.15); font-size: 13px; border: 0; color: inherit; cursor: pointer; }
 .scout-day .sd-pill.on { outline: 2px solid var(--accent, #b3181f); }
 .scout-day .sd-group { margin-top: 18px; }
+.scout-day .sd-ask { color: #c8102e; font-size: 12px; font-weight: 600; max-width: 260px; margin-top: 3px; }
+.scout-day .sd-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.scout-day .sd-checks label { display: inline-flex; gap: 5px; align-items: center; }
 .scout-day .sd-group h3 { margin: 0 0 8px; font-size: 16px; }
 .scout-day .sd-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .scout-day .sd-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-dim); padding: 6px; border-bottom: 1px solid var(--border); }

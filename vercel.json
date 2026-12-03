@@ -11,7 +11,8 @@
     { "path": "/api/weekly-features-email", "schedule": "0 14 * * 1" },
     { "path": "/api/weekly-features-email", "schedule": "0 15 * * 1" },
     { "path": "/api/program-complete-email", "schedule": "0 14 * * *" },
-    { "path": "/api/reports", "schedule": "0 13 * * *" }
+    { "path": "/api/reports", "schedule": "0 13 * * *" },
+    { "path": "/api/scout-day?action=cron", "schedule": "0 15 * * *" }
   ],
   "functions": {
     "api/sync-hawkin.js": { "maxDuration": 60 },

@@ -23,6 +23,7 @@
   .card h2 { margin: 0 0 10px; font-size: 17px; border-left: 4px solid var(--red); padding-left: 8px; }
   .intro p { margin: 6px 0; line-height: 1.45; }
   .where { color: var(--dim); font-size: 14px; }
+  .note { color: #c8102e; font-size: 14px; font-weight: 600; margin: 8px 0 0; }
   a.pick { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; margin-top: 10px; border: 1px solid #ddd; border-radius: 8px; color: inherit; text-decoration: none; }
   a.pick:hover { border-color: var(--red); }
   a.pick span { color: var(--dim); font-size: 14px; }
@@ -96,6 +97,26 @@
       try { const j = await api({ action: "card-link", id: q.get("nocard") }); location.href = j.url; }
       catch (e) { document.getElementById("err").textContent = e.message; ev.target.disabled = false; }
     };
+    return;
+  }
+
+  // ---- from the acceptance email: a reason not to charge the card (paying cash, say), for Kevin to approve ----------
+  if (q.get("waive") && q.get("t")) {
+    main.innerHTML = `<form class="card" id="w"><h2>Don't charge my card</h2>
+      <p>If there's a reason you don't want the card you saved charged (for example, you'd rather pay cash at the scout day), tell us here. Your card won't be charged while we look at it, and we'll email you once it's approved or not.</p>
+      <label class="f">Reason <span class="req">*</span><textarea name="reason" required maxlength="1000"></textarea></label>
+      <button class="go" type="submit">Send</button><div class="err" id="err"></div></form>`;
+    const w = document.getElementById("w");
+    w.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const reason = w.reason.value.trim();
+      if (!reason) { document.getElementById("err").textContent = "Please give a reason."; return; }
+      w.querySelector("button").disabled = true;
+      try {
+        await api({ action: "waive-request", id: q.get("waive"), token: q.get("t"), reason });
+        message("Sent", "Thanks. Your card won't be charged while we review this, and we'll email you with the answer.");
+      } catch (x) { document.getElementById("err").textContent = x.message; w.querySelector("button").disabled = false; }
+    });
     return;
   }
 
@@ -174,11 +195,13 @@
         <div class="opts">${ev.dates.map((d) => `<label class="${d.full ? "full" : ""}"><input type="checkbox" name="dates" value="${d.date}" ${d.full ? "disabled" : ""}/> ${longDate(d.date)}${d.start ? `, ${clock(d.start)}–${clock(d.end)}` : ""}${d.full ? " (full)" : ""}</label>`).join("")}</div>
         <label class="f">Pitchers: live at-bats or a bullpen?</label>
         <div class="opts">${["Live ABs", "Bullpen only", "Half and half", "Not a pitcher"].map((x) => `<label><input type="radio" name="pitchType" value="${x}" /> ${x}</label>`).join("")}</div>
+        <p class="note" id="liveNote" hidden>Live at-bats depend on hitters being available that day, so they can't be guaranteed. If there aren't enough hitters, you'll throw a bullpen instead.</p>
         <label class="f">Pitch arsenal</label>
         <div class="opts">${ARSENAL.map((x) => `<label><input type="checkbox" name="arsenal" value="${x}" /> ${x}</label>`).join("")}</div>
         <label class="f">Other pitches <small>(optional)</small><input type="text" name="arsenalOther" /></label>
         <label class="f">Preferred time slots <small>pick up to 4</small></label>
         <div class="opts" id="slots">${slots.map((s) => `<label><input type="checkbox" name="preferredSlots" value="${s}" /> ${clock(s)}</label>`).join("")}</div>
+        <p class="note" id="slotNote" hidden>Time slots aren't guaranteed. We'll take your preferences into account when we build the schedule, and send your time before the scout day.</p>
         <label class="f">A video of you throwing <small>(optional link)</small><input type="url" name="videoLink" placeholder="https://" /></label>
         <label class="f">Anything else we should know?<textarea name="notes"></textarea></label>
         <label class="f">Questions?<textarea name="questions"></textarea></label>
@@ -195,11 +218,13 @@
       feeBox.className = `fee${dst || !ev.feePerDate ? " free" : ""}`;
       if (dst || !ev.feePerDate) { feeBox.innerHTML = "<b>Free for DST athletes.</b> You'll be added to the list as soon as you submit."; go.textContent = "Submit application"; return; }
       const total = ev.feePerDate * Math.max(n, 1);
-      feeBox.innerHTML = `<b>${money(ev.feePerDate)} per date${n > 1 ? ` × ${n} = ${money(total)}` : ""}</b>, charged only if your application is accepted. Next you'll add a card on Stripe's secure page; it's saved, not charged.`;
+      feeBox.innerHTML = `<b>${money(ev.feePerDate)} per date${n > 1 ? ` × ${n} = ${money(total)}` : ""}</b>, charged only if your application is accepted (we'll email you first). Next you'll add a card on Stripe's secure page; it's saved, not charged.`;
       go.textContent = "Continue to add a card";
     };
     f.addEventListener("change", (e) => {
       if (e.target.name === "preferredSlots" && vals("preferredSlots").length > 4) e.target.checked = false;
+      document.getElementById("liveNote").hidden = !/Live|Half/.test(vals("pitchType")[0] || "");
+      document.getElementById("slotNote").hidden = !vals("preferredSlots").length;
       updateFee();
     });
     updateFee();

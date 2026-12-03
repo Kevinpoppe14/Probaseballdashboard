@@ -10,9 +10,13 @@
 //   POST { action: "card-link", id }               another go at saving a card (they left Stripe's page without one)
 //   POST { action: "paid", id, sessionId }         back from a payment link: paid, status accepted
 // A coach (a signed-in dynamicsportstraining.com account, its Supabase session as the bearer token):
-//   POST { action: "accept", id }   charges the saved card ($ per date x dates) and accepts. If the bank wants the
-//        player to approve it, or there is no card, it makes a Stripe payment link instead: status payment_due,
-//        { url } to send them. DST athletes are accepted without a charge.
+//   POST { action: "accept", id }      accepts and emails the player. With a fee: their saved card is charged
+//        CHARGE_AFTER_DAYS later (the daily job, GET ?action=cron with CRON_SECRET), unless they ask not to be from the
+//        email's link (waive-request); no card saved, a payment link emailed instead (status payment_due).
+//   POST { action: "charge-now", id }  charges a waiting card now
+//   POST { action: "waive-decide", id, approve }  Kevin only: approve (no card charge) or deny (charged now)
+// The public page also sends { action: "waive-request", id, token, reason } (the acceptance email's link), emailed to
+// Kevin. New applications are emailed to Kevin and every coach with a location (or the scout day's notifyLocations).
 //
 // Card numbers never come here: Stripe's page takes them and keeps them; this keeps Stripe's ids for the customer and
 // the saved card. Needs STRIPE_SECRET_KEY (a restricted key: Customers, Checkout Sessions, SetupIntents,
@@ -97,12 +101,126 @@ const payLink = async (req, app, amount, desc) => {
     customer: app.data.stripe && app.data.stripe.customer ? app.data.stripe.customer : undefined,
     customer_email: app.data.stripe && app.data.stripe.customer ? undefined : app.data.email || undefined,
     line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: Math.round(amount * 100), product_data: { name: desc } } }],
-    success_url: `${originOf(req)}/scoutday.html?paid=${app.id}&session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${originOf(req)}/scoutday.html`,
+    success_url: `${req ? originOf(req) : APP_URL}/scoutday.html?paid=${app.id}&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${req ? originOf(req) : APP_URL}/scoutday.html`,
     metadata: { application_id: app.id },
     payment_intent_data: { metadata: { application_id: app.id }, description: desc },
   });
   return s.url;
+};
+
+// ---- email (Gmail as Kevin, by domain-wide delegation: the same setup as api/weekly-roster-email.js) --------------
+const KEVIN = "kevin@dynamicsportstraining.com";
+const APP_URL = "https://probaseballdashboard.vercel.app";
+const CHARGE_AFTER_DAYS = 2; // an accepted player's card is charged this long after the acceptance email
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const sendMail = async ({ to, subject, html }) => {
+  const { google } = require("googleapis");
+  const creds = JSON.parse(process.env.GMAIL_SERVICE_ACCOUNT_JSON || "{}");
+  const auth = new google.auth.JWT({ email: creds.client_email, key: creds.private_key, scopes: ["https://www.googleapis.com/auth/gmail.send"], subject: KEVIN });
+  const head = (s) => `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
+  const mime = [`From: Dynamic Sports Training <${KEVIN}>`, `To: ${[].concat(to).join(", ")}`, `Reply-To: ${KEVIN}`, `Subject: ${head(subject)}`, "MIME-Version: 1.0", 'Content-Type: text/html; charset="UTF-8"', "",
+    `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#222;max-width:600px">${html}<p style="color:#888;font-size:12px;margin-top:24px">Dynamic Sports Training</p></div>`].join("\r\n");
+  const raw = Buffer.from(mime, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  await google.gmail({ version: "v1", auth }).users.messages.send({ userId: "me", requestBody: { raw } });
+};
+// an email that mustn't stop what it's about (an application saved, a card charged) if it fails
+const notify = async (mail) => { try { await sendMail(mail); return true; } catch (e) { console.error("scout-day email failed:", mail.subject, e.message); return false; } };
+
+const place = (ev) => (ev && (ev.data.location || ev.data.name)) || "Pro Scout Day";
+const longDay = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+const dayList = (dates) => (dates || []).map(longDay).join(" and ");
+const chargeDay = (iso) => new Date(iso).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "America/Chicago" });
+
+// Kevin, plus every coach with a location on their coach record (the athletes table, rosterGroup "coaches"): all of
+// them, or only those at the scout day's "notify" locations when it has some set
+const staffFor = async (ev) => {
+  const out = new Set([KEVIN]);
+  try {
+    const want = (ev && ev.data.notifyLocations) || [];
+    const recs = (await sb("athletes?select=data&data->>rosterGroup=eq.coaches")).map((r) => r.data || {})
+      .filter((c) => Array.isArray(c.coachLocations) && c.coachLocations.filter(Boolean).length && (!want.length || c.coachLocations.some((l) => want.includes(l))));
+    let users = null;
+    for (const c of recs) {
+      let email = c.coachEmail;
+      if (!email && c.coachUserId) {
+        if (!users) {
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+          const r = await fetch(`${SUPABASE_URL}/auth/v1/admin/users?per_page=1000`, { headers: { apikey: key, Authorization: `Bearer ${key}` } });
+          users = r.ok ? (await r.json()).users || [] : [];
+        }
+        const u = users.find((x) => x.id === c.coachUserId);
+        email = u && u.email;
+      }
+      if (email && /@/.test(email) && !/^test@test\.com$/i.test(email)) out.add(email.toLowerCase());
+    }
+  } catch (e) { console.error("scout-day: coach list failed", e.message); }
+  return [...out];
+};
+
+const row = (k, v) => (v ? `<tr><td style="padding:3px 12px 3px 0;color:#666;vertical-align:top">${esc(k)}</td><td style="padding:3px 0">${esc(v)}</td></tr>` : "");
+// to Kevin and the coaches: a new application, all its answers
+const tellStaff = async (ev, app, headline) => {
+  const d = app.data;
+  return notify({
+    to: await staffFor(ev),
+    subject: `Scout Day application: ${d.fullName} (${place(ev)}, ${(d.dates || []).join(", ")})`,
+    html: `<p><b>${esc(d.fullName)}</b> applied for ${esc(place(ev))}: ${esc(dayList(d.dates))}.</p><p>${esc(headline)}</p>
+      <table style="font-size:14px;border-collapse:collapse">${row("DST athlete", d.dst ? d.dstLocation : "No")}${row("Position", `${d.position || ""}${d.throws ? ` (${d.bats || "?"}/${d.throws})` : ""}`)}${row("Age", d.age)}${row("Height / weight", `${d.height || ""} / ${d.weight || ""}`)}
+      ${row("Highest level", d.highestLevel)}${row("Most recent", d.recentLevel)}${row("Type", d.pitchType)}${row("Arsenal", (d.arsenal || []).join(", "))}${row("Preferred times", (d.preferredSlots || []).join(", "))}
+      ${row("Agent", [d.agent, d.agentPhone].filter(Boolean).join(" "))}${row("Email", d.email)}${row("Phone", d.phone)}${row("Video", d.videoLink)}${row("Notes", d.notes)}${row("Questions", d.questions)}</table>
+      <p><a href="${APP_URL}">Open the dashboard</a> (Scout Day tab) to accept or decline.</p>`,
+  });
+};
+// to the player: they're in
+const tellAccepted = (ev, app, fee, chargeAt, token) => {
+  const d = app.data, first = (d.fullName || "").split(" ")[0];
+  const where = `${esc(place(ev))}${ev && ev.data.address ? `, ${esc(ev.data.address)}` : ""}`;
+  const pay = !fee ? "" : `<p>The card you saved with your application will be charged <b>${money(fee)}</b> on <b>${chargeDay(chargeAt)}</b>.</p>
+    <p>If there's a reason you don't want your card charged (for example, you'd rather pay cash), <a href="${APP_URL}/scoutday.html?waive=${app.id}&t=${token}">tell us here</a> before then. Your card won't be charged while we look at it.</p>`;
+  return notify({
+    to: d.email,
+    subject: `You're accepted: ${(ev && ev.data.name) || "Pro Scout Day"}`,
+    html: `<p>Hi ${esc(first)},</p><p>You're accepted for the ${esc((ev && ev.data.name) || "Pro Scout Day")} at ${where} on <b>${esc(dayList(d.dates))}</b>.</p>${pay}
+      <p>We'll send your time before the scout day. Time slots aren't guaranteed, but we take your preferences into account${/Live|Half/.test(d.pitchType || "") ? ", and live at-bats depend on hitters being available that day" : ""}.</p>
+      <p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>`,
+  });
+};
+const tellPayLink = (ev, app, fee, url) => notify({
+  to: app.data.email,
+  subject: `Payment for the ${(ev && ev.data.name) || "Pro Scout Day"}`,
+  html: `<p>Hi ${esc((app.data.fullName || "").split(" ")[0])},</p><p>We couldn't charge the card saved with your application. To hold your spot at ${esc(place(ev))} (${esc(dayList(app.data.dates))}), please pay the <b>${money(fee)}</b> registration here:</p>
+    <p><a href="${url}">Pay ${money(fee)}</a></p><p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>`,
+});
+
+// charge an accepted player's saved card; if it can't be (declined, needs the player's approval, no card), a payment
+// link instead, emailed to them, status payment_due
+const chargeApp = async (app, ev, by) => {
+  const d = app.data || {};
+  const fee = Number(d.fee) || (Number(ev && ev.data.feePerDate) || 0) * (d.dates || []).length;
+  const desc = `${(ev && ev.data.name) || "Pro Scout Day"}: ${d.fullName} (${(d.dates || []).join(", ")})`;
+  const st = { ...(d.stripe || {}) };
+  if (st.customer && st.paymentMethod) {
+    try {
+      const pi = await stripe("payment_intents", {
+        amount: Math.round(fee * 100), currency: "usd", customer: st.customer, payment_method: st.paymentMethod,
+        off_session: true, confirm: true, description: desc, receipt_email: d.email || undefined, metadata: { application_id: app.id },
+      }, { idempotencyKey: `scout-charge-${app.id}-${fee}` });
+      if (pi.status === "succeeded") {
+        st.paymentIntent = pi.id;
+        await saveApp(app.id, "accepted", { ...d, fee, stripe: st, paid: { amount: fee, at: new Date().toISOString(), via: "saved card" }, charge: { ...(d.charge || {}), state: "charged", by } });
+        return { status: "accepted", charged: fee };
+      }
+    } catch (e) {
+      st.lastError = e.message;
+      if (e.stripe && e.stripe.payment_intent) st.paymentIntent = e.stripe.payment_intent.id;
+    }
+  }
+  const url = await payLink(null, app, fee, desc);
+  st.payUrl = url;
+  await saveApp(app.id, "payment_due", { ...d, fee, stripe: st, charge: { ...(d.charge || {}), state: "link", by } });
+  const emailed = await tellPayLink(ev, app, fee, url);
+  return { status: "payment_due", url, emailed, reason: st.lastError || (st.paymentMethod ? "" : "No card was saved with the application."), amount: money(fee) };
 };
 
 module.exports = async (req, res) => {
@@ -125,6 +243,19 @@ module.exports = async (req, res) => {
         };
       }));
       res.status(200).json({ events });
+      return;
+    }
+    // ---- the daily job (Vercel Cron, CRON_SECRET): charge the accepted players whose card is due ----------------
+    if (req.method === "GET" && action === "cron") {
+      if ((req.headers.authorization || "") !== `Bearer ${process.env.CRON_SECRET}`) { res.status(401).json({ error: "unauthorized" }); return; }
+      if (!process.env.STRIPE_SECRET_KEY) { res.status(200).json({ skipped: "no STRIPE_SECRET_KEY" }); return; }
+      const due = (await sb("scout_applications?status=eq.accepted&select=*"))
+        .filter((a) => a.data && a.data.charge && a.data.charge.state === "scheduled" && new Date(a.data.charge.chargeAt) <= new Date());
+      const done = [];
+      for (const a of due) {
+        try { done.push({ id: a.id, ...(await chargeApp(a, await getEvent(a.event_id), "daily job")) }); } catch (e) { done.push({ id: a.id, error: e.message }); }
+      }
+      res.status(200).json({ due: due.length, done: done.map((x) => ({ id: x.id, status: x.status, error: x.error })) });
       return;
     }
     if (req.method !== "POST") { res.status(405).json({ error: "POST only" }); return; }
@@ -151,7 +282,9 @@ module.exports = async (req, res) => {
       const id = rid();
       const data = { ...answers, dates, dst, fee, stripe: {}, submittedAt: new Date().toISOString() };
       if (dst || !fee) {
-        await sb("scout_applications", { method: "POST", body: { id, event_id: ev.id, status: "accepted", data: { ...data, autoAccepted: true } } });
+        const app = { id, event_id: ev.id, status: "accepted", data: { ...data, autoAccepted: true } };
+        await sb("scout_applications", { method: "POST", body: app });
+        await Promise.all([tellAccepted(ev, app, 0), tellStaff(ev, app, dst ? `A DST athlete (${data.dstLocation}), so accepted automatically, free. They've been emailed that they're in.` : "No fee, so accepted automatically. They've been emailed that they're in.")]);
         res.status(200).json({ ok: true, accepted: true });
         return;
       }
@@ -200,6 +333,8 @@ module.exports = async (req, res) => {
         st.paymentMethod = typeof s.setup_intent.payment_method === "string" ? s.setup_intent.payment_method : s.setup_intent.payment_method && s.setup_intent.payment_method.id;
         st.customer = st.customer || s.customer;
         await saveApp(app.id, app.status === "card_pending" ? "pending" : app.status, { ...app.data, stripe: st });
+        // the application is complete now: Kevin and the coaches hear about it (once, not on a reload of this page)
+        if (app.status === "card_pending") await tellStaff(await getEvent(app.event_id), app, `Not a DST athlete: ${money(app.data.fee || 0)}, card saved with Stripe (not charged). Accepting emails them, and the card is charged ${CHARGE_AFTER_DAYS} days later.`);
         res.status(200).json({ ok: true, name: app.data.fullName, dates: app.data.dates });
       } else {
         if (s.payment_status !== "paid") { res.status(400).json({ error: "The payment didn't go through." }); return; }
@@ -210,7 +345,9 @@ module.exports = async (req, res) => {
       return;
     }
 
-    // ---- a coach accepts: charge, or a payment link --------------------------------------------------------------
+    // ---- a coach accepts: an email saying they're in, and (if there's a fee) that the saved card is charged in
+    // CHARGE_AFTER_DAYS days unless they ask not to be (paying cash, say: waive-request, for Kevin to decide). With no
+    // card saved, a payment link instead, emailed to them.
     if (action === "accept") {
       const coach = await coachEmail(req);
       if (!coach) { res.status(401).json({ error: "Sign in with a DST account." }); return; }
@@ -222,33 +359,78 @@ module.exports = async (req, res) => {
       const stamp = { acceptedBy: coach, acceptedAt: new Date().toISOString() };
       if (!fee || (d.paid && d.paid.amount >= fee)) {
         await saveApp(app.id, "accepted", { ...d, fee, ...stamp });
-        res.status(200).json({ status: "accepted", charged: 0 });
+        const emailed = await tellAccepted(ev, app, 0);
+        res.status(200).json({ status: "accepted", charged: 0, emailed });
         return;
       }
       if (!process.env.STRIPE_SECRET_KEY) { res.status(500).json({ error: "Stripe isn't connected yet (STRIPE_SECRET_KEY)." }); return; }
-      const desc = `${(ev && ev.data.name) || "Pro Scout Day"}: ${d.fullName} (${(d.dates || []).join(", ")})`;
-      const st = { ...(d.stripe || {}) };
-      if (st.customer && st.paymentMethod) {
-        try {
-          const pi = await stripe("payment_intents", {
-            amount: Math.round(fee * 100), currency: "usd", customer: st.customer, payment_method: st.paymentMethod,
-            off_session: true, confirm: true, description: desc, receipt_email: d.email || undefined, metadata: { application_id: app.id },
-          }, { idempotencyKey: `scout-accept-${app.id}-${fee}` });
-          if (pi.status === "succeeded") {
-            st.paymentIntent = pi.id;
-            await saveApp(app.id, "accepted", { ...d, fee, stripe: st, paid: { amount: fee, at: new Date().toISOString(), via: "saved card" }, ...stamp });
-            res.status(200).json({ status: "accepted", charged: fee });
-            return;
-          }
-        } catch (e) {
-          st.lastError = e.message;
-          if (e.stripe && e.stripe.payment_intent) st.paymentIntent = e.stripe.payment_intent.id;
-        }
+      if (!(d.stripe && d.stripe.paymentMethod)) {
+        await saveApp(app.id, app.status, { ...d, fee, ...stamp });
+        const emailedIn = await tellAccepted(ev, app, 0);
+        const r = await chargeApp({ ...app, data: { ...d, fee, ...stamp } }, ev, coach);
+        res.status(200).json({ ...r, emailed: emailedIn && r.emailed });
+        return;
       }
-      const url = await payLink(req, app, fee, desc);
-      st.payUrl = url;
-      await saveApp(app.id, "payment_due", { ...d, fee, stripe: st, ...stamp });
-      res.status(200).json({ status: "payment_due", url, reason: st.lastError || (st.paymentMethod ? "" : "No card was saved with the application."), amount: money(fee) });
+      const chargeAt = new Date(Date.now() + CHARGE_AFTER_DAYS * 86400000).toISOString();
+      const token = require("crypto").randomBytes(16).toString("hex");
+      const data = { ...d, fee, ...stamp, waiverToken: token, charge: { state: "scheduled", chargeAt, fee } };
+      await saveApp(app.id, "accepted", data);
+      const emailed = await tellAccepted(ev, { ...app, data }, fee, chargeAt, token);
+      res.status(200).json({ status: "accepted", scheduled: chargeAt, fee, emailed });
+      return;
+    }
+
+    // ---- a coach charges an accepted player's card now, without waiting for the daily job --------------------------
+    if (action === "charge-now") {
+      const coach = await coachEmail(req);
+      if (!coach) { res.status(401).json({ error: "Sign in with a DST account." }); return; }
+      const app = await getApp(clean(body.id, 60));
+      if (!app || app.status !== "accepted" || !app.data.charge || !["scheduled", "requested"].includes(app.data.charge.state)) { res.status(400).json({ error: "There's no charge waiting for this player." }); return; }
+      if (app.data.charge.state === "requested" && coach.toLowerCase() !== KEVIN) { res.status(403).json({ error: "This player asked not to be charged; Kevin decides." }); return; }
+      res.status(200).json(await chargeApp(app, await getEvent(app.event_id), coach));
+      return;
+    }
+
+    // ---- from the acceptance email: the player asks not to have their card charged, with a reason; Kevin decides ----
+    if (action === "waive-request") {
+      const app = await getApp(clean(body.id, 60));
+      const reason = clean(body.reason, 1000);
+      if (!app || !app.data.waiverToken || clean(body.token, 64) !== app.data.waiverToken) { res.status(400).json({ error: "This link isn't valid. Reply to the email instead and we'll sort it out." }); return; }
+      if (!reason) { res.status(400).json({ error: "Please give a reason." }); return; }
+      const c = app.data.charge || {};
+      if (c.state === "requested") { res.status(200).json({ ok: true }); return; }
+      if (c.state !== "scheduled") { res.status(400).json({ error: c.state === "charged" ? "Your card has already been charged. Reply to the email and we'll sort it out." : "There's no card charge waiting for this application." }); return; }
+      const ev = await getEvent(app.event_id);
+      await saveApp(app.id, app.status, { ...app.data, charge: { ...c, state: "requested", reason, requestedAt: new Date().toISOString() } });
+      await notify({
+        to: KEVIN,
+        subject: `Scout Day: ${app.data.fullName} asks not to be charged`,
+        html: `<p><b>${esc(app.data.fullName)}</b> (${esc(place(ev))}, ${esc(dayList(app.data.dates))}) asks not to have their card charged the <b>${money(c.fee || app.data.fee || 0)}</b>.</p>
+          <p><b>Reason:</b> ${esc(reason)}</p><p>Their card won't be charged until you decide. <a href="${APP_URL}">Open the dashboard</a> (Scout Day tab, Applications) to approve or deny.</p>`,
+      });
+      res.status(200).json({ ok: true });
+      return;
+    }
+
+    // ---- Kevin approves (no card charge; they pay another way) or denies (the card is charged now) -----------------
+    if (action === "waive-decide") {
+      const coach = await coachEmail(req);
+      if (!coach || coach.toLowerCase() !== KEVIN) { res.status(403).json({ error: "Only Kevin can approve or deny this." }); return; }
+      const app = await getApp(clean(body.id, 60));
+      if (!app || !app.data.charge || app.data.charge.state !== "requested") { res.status(400).json({ error: "There's no request waiting for this player." }); return; }
+      const ev = await getEvent(app.event_id);
+      const fee = app.data.charge.fee || app.data.fee || 0, first = esc((app.data.fullName || "").split(" ")[0]);
+      if (body.approve) {
+        await saveApp(app.id, "accepted", { ...app.data, charge: { ...app.data.charge, state: "waived", decidedBy: coach, decidedAt: new Date().toISOString() } });
+        const emailed = await notify({ to: app.data.email, subject: `Your card won't be charged: ${(ev && ev.data.name) || "Pro Scout Day"}`,
+          html: `<p>Hi ${first},</p><p>That's fine: we won't charge your card. The ${money(fee)} registration is still due, so please pay it the way you mentioned before or at the scout day.</p><p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
+        res.status(200).json({ status: "accepted", waived: true, emailed });
+        return;
+      }
+      const r = await chargeApp({ ...app, data: { ...app.data, charge: { ...app.data.charge, decidedBy: coach, decidedAt: new Date().toISOString(), denied: true } } }, ev, coach);
+      const emailed = r.status !== "accepted" ? r.emailed : await notify({ to: app.data.email, subject: `Your registration: ${(ev && ev.data.name) || "Pro Scout Day"}`,
+        html: `<p>Hi ${first},</p><p>We weren't able to set up another way to pay, so the card you saved has been charged the ${money(fee)} registration. You'll get a receipt from Stripe.</p><p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
+      res.status(200).json({ ...r, emailed });
       return;
     }
 
