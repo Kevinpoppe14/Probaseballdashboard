@@ -26,6 +26,11 @@
     "api/form-check.js": { "maxDuration": 30 },
     "api/athlete-message.js": { "maxDuration": 20 },
     "api/weekly-features-email.js": { "maxDuration": 30 },
-    "api/program-complete-email.js": { "maxDuration": 60 }
-  }
+    "api/program-complete-email.js": { "maxDuration": 60 },
+    "api/scout-day.js": { "maxDuration": 30 }
+  },
+  "rewrites": [
+    { "source": "/scoutday", "destination": "/scoutday.html" },
+    { "source": "/scout-day", "destination": "/scoutday.html" }
+  ]
 }

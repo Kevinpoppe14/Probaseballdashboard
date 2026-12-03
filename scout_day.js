@@ -1,0 +1,417 @@
+// Pro Scout Day: the coaches' section (DST staff only: the tab shows for a dynamicsportstraining.com account, and the
+// tables only answer to one, see supabase/migration_036_scout_day.sql).
+//
+//   Applications   every player who applied (scoutday.html, the public form): DST athletes are accepted on their own
+//                  and free; anyone else's card is saved with Stripe, and Accept charges it ($ per date) through
+//                  api/scout-day.js. If the bank wants the player to approve it, a payment link comes back to send.
+//   Schedule       each date's time slots, filled from the accepted players (their preferred times first), with the
+//                  type (bullpen / live) and catcher, and the schedule email to copy, as the scouts get it
+//   Scouts         the scout list the emails go to
+//   Setup          the scout days themselves: dates, times, slot length, spots, fee, where, the application's intro,
+//                  and whether applications are open (the public link)
+(function () {
+  const { useState, useEffect } = React;
+  const db = () => window.supabaseClient;
+  const STATUS = {
+    card_pending: ["No card yet", "#9a6b00"], pending: ["New", "#2563eb"], accepted: ["Accepted", "#15803d"],
+    payment_due: ["Payment due", "#b45309"], declined: ["Declined", "#6b7280"], withdrawn: ["Withdrawn", "#6b7280"],
+  };
+  const money = (n) => `$${Number(n || 0).toLocaleString("en-US")}`;
+  const shortDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  const longDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  const clock = (hm, short) => { const [h, m] = hm.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")}${short ? (h < 12 ? "a" : "p") : h < 12 ? " AM" : " PM"}`; };
+  const slotsOf = (d) => {
+    const out = [], step = Number(d.slotMinutes) || 15;
+    const [sh, sm] = (d.start || "10:00").split(":").map(Number), [eh, em] = (d.end || "13:00").split(":").map(Number);
+    for (let t = sh * 60 + sm; t + step <= eh * 60 + em; t += step) out.push(`${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`);
+    return out;
+  };
+  const newId = (p) => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  const DEFAULT_INTRO = "We will have two Free Agent Pro Scout Days. Current DST athletes are registered free of charge but still need to fill out this application. All other athletes have a registration fee of $500 per date, charged only if your application is accepted. We send a pitch repertoire report and video to all pro teams, and you get a copy to share as you wish.\n\nPitchers get 30 pitches to showcase their stuff in a bullpen. Live at-bats are (6) 5-pitch at-bats. Half and half is 15 pitches followed by 3 at-bats.\n\nQuestions? Email kevin@dynamicsportstraining.com.";
+  const NEW_EVENT = () => ({
+    id: newId("sd"),
+    data: {
+      name: "Free Agent Pro Scout Day 2027", location: "Premier Baseball of Texas (Premier Training Facility building)", address: "20230 Cypress Rosehill Rd., Tomball, TX 77377",
+      feePerDate: 500, open: false, intro: DEFAULT_INTRO,
+      dates: [{ date: "2027-01-13", start: "10:00", end: "13:00", slotMinutes: 15, capacity: 12 }, { date: "2027-01-20", start: "10:00", end: "13:00", slotMinutes: 15, capacity: 12 }],
+    },
+  });
+  const authHeader = async () => {
+    const { data } = await db().auth.getSession();
+    return data && data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {};
+  };
+  // a player on the roster with this name (a DST athlete applying)
+  const rosterMatch = (name) => {
+    const S = window.AthleteStore;
+    if (!S || !S.findAthleteByName) return null;
+    try { return S.findAthleteByName(name); } catch (e) { return null; }
+  };
+
+  function ScoutDayPage() {
+    const [events, setEvents] = useState(null);
+    const [apps, setApps] = useState([]);
+    const [scouts, setScouts] = useState([]);
+    const [evId, setEvId] = useState("");
+    const [tab, setTab] = useState("apps");
+    const [err, setErr] = useState("");
+    const load = async () => {
+      setErr("");
+      const [e, a, s] = await Promise.all([
+        db().from("scout_events").select("*").order("created_at", { ascending: false }),
+        db().from("scout_applications").select("*").order("created_at", { ascending: true }),
+        db().from("scouts").select("*").order("created_at", { ascending: true }),
+      ]);
+      if (e.error) { setErr(/relation|does not exist/i.test(e.error.message) ? "The Scout Day tables aren't set up yet (supabase/migration_036_scout_day.sql)." : e.error.message); setEvents([]); return; }
+      setEvents(e.data || []);
+      setApps(a.data || []);
+      setScouts(s.data || []);
+      setEvId((cur) => cur || (e.data && e.data[0] ? e.data[0].id : ""));
+    };
+    useEffect(() => { load(); }, []);
+    if (!events) return <div className="panel"><div className="empty-state">Loading Pro Scout Day…</div></div>;
+    const ev = events.find((x) => x.id === evId) || null;
+    const evApps = apps.filter((a) => ev && a.event_id === ev.id);
+    const saveEvent = async (rec) => {
+      const { error } = await db().from("scout_events").upsert({ id: rec.id, data: rec.data });
+      if (error) { setErr(error.message); return false; }
+      setEvId(rec.id);
+      await load();
+      return true;
+    };
+    const tabs = [["apps", `Applications${evApps.length ? ` (${evApps.length})` : ""}`], ["schedule", "Schedule"], ["scouts", `Scouts${scouts.length ? ` (${scouts.length})` : ""}`], ["setup", "Setup"]];
+    return (
+      <div className="panel scout-day">
+        <div className="sd-top">
+          <h2>Pro Scout Day</h2>
+          {events.length > 0 && (
+            <select value={evId} onChange={(e) => setEvId(e.target.value)}>
+              {events.map((x) => <option key={x.id} value={x.id}>{x.data.name || "Scout day"}</option>)}
+            </select>
+          )}
+          {ev && <PublicLink ev={ev} />}
+        </div>
+        {err && <div className="facility-note">{err}</div>}
+        {!events.length && !err && (
+          <div className="empty-state">
+            No scout day set up yet.{" "}
+            <button className="btn" onClick={() => saveEvent(NEW_EVENT()).then(() => setTab("setup"))}>Set up the 2027 Scout Days (Jan 13 &amp; 20)</button>
+          </div>
+        )}
+        {ev && (
+          <React.Fragment>
+            <div className="sd-tabs">{tabs.map(([k, l]) => <button key={k} className={`btn btn-small-grey ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>)}</div>
+            {tab === "apps" && <Applications ev={ev} apps={evApps} reload={load} />}
+            {tab === "schedule" && <Schedule ev={ev} apps={evApps} reload={load} />}
+            {tab === "scouts" && <Scouts scouts={scouts} reload={load} />}
+            {tab === "setup" && <Setup key={ev.id} ev={ev} onSave={saveEvent} onNew={() => saveEvent(NEW_EVENT())} />}
+          </React.Fragment>
+        )}
+      </div>
+    );
+  }
+
+  function PublicLink({ ev }) {
+    const url = `${location.origin}/scoutday`;
+    const [copied, setCopied] = useState(false);
+    return (
+      <span className="sd-link">
+        <span className={`sd-open ${ev.data.open ? "on" : ""}`}>{ev.data.open ? "Applications open" : "Applications closed"}</span>
+        <a href={url} target="_blank" rel="noreferrer">{url.replace(/^https?:\/\//, "")}</a>
+        <button className="btn-link" onClick={() => { navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy link"}</button>
+      </span>
+    );
+  }
+
+  // ---- Applications ---------------------------------------------------------------------------------------------
+  function Applications({ ev, apps, reload }) {
+    const [open, setOpen] = useState(null);
+    const [busy, setBusy] = useState("");
+    const [note, setNote] = useState(null); // { id, text, url }
+    const [filter, setFilter] = useState("all");
+    const dates = ev.data.dates || [];
+    const setStatus = async (a, status) => {
+      await db().from("scout_applications").update({ status, updated_at: new Date().toISOString() }).eq("id", a.id);
+      reload();
+    };
+    const accept = async (a) => {
+      const fee = a.data.dst ? 0 : (Number(ev.data.feePerDate) || 0) * (a.data.dates || []).length;
+      if (fee && !window.confirm(`Accept ${a.data.fullName} and charge ${money(fee)} to the card saved with the application?`)) return;
+      setBusy(a.id);
+      setNote(null);
+      try {
+        const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeader()) }, body: JSON.stringify({ action: "accept", id: a.id }) });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || "Accept failed");
+        if (j.status === "accepted") setNote({ id: a.id, text: j.charged ? `Accepted, and ${money(j.charged)} charged.` : "Accepted (no charge)." });
+        else setNote({ id: a.id, text: `The saved card couldn't be charged${j.reason ? ` (${j.reason})` : ""}. Send ${a.data.fullName.split(" ")[0]} this payment link for ${j.amount}; they're accepted once it's paid.`, url: j.url });
+      } catch (e) { setNote({ id: a.id, text: e.message }); }
+      setBusy("");
+      reload();
+    };
+    const counts = {};
+    apps.forEach((a) => { counts[a.status] = (counts[a.status] || 0) + 1; });
+    const perDate = dates.map((d) => ({ d, n: apps.filter((a) => ["accepted", "payment_due"].includes(a.status) && (a.data.dates || []).includes(d.date)).length }));
+    const shown = apps.filter((a) => filter === "all" || a.status === filter);
+    return (
+      <div>
+        <div className="sd-summary">
+          {perDate.map(({ d, n }) => <span key={d.date} className="sd-pill">{shortDate(d.date)}: <b>{n}</b>{d.capacity ? ` / ${d.capacity}` : ""} in</span>)}
+          <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <option value="all">All ({apps.length})</option>
+            {Object.keys(STATUS).filter((k) => counts[k]).map((k) => <option key={k} value={k}>{STATUS[k][0]} ({counts[k]})</option>)}
+          </select>
+        </div>
+        {!apps.length && <div className="empty-state">No applications yet. Once applications are open (Setup), the public link takes them.</div>}
+        <table className="sd-table">
+          {shown.length > 0 && <thead><tr><th>Player</th><th>Dates</th><th>Pos</th><th>Level</th><th>Ht / Wt</th><th>Type</th><th>Fee</th><th>Status</th><th></th></tr></thead>}
+          <tbody>
+            {shown.map((a) => {
+              const d = a.data, st = STATUS[a.status] || [a.status, "#666"];
+              const match = d.dst ? rosterMatch(d.fullName) : null;
+              return (
+                <React.Fragment key={a.id}>
+                  <tr className={open === a.id ? "open" : ""}>
+                    <td>
+                      <button className="program-name-link" onClick={() => setOpen(open === a.id ? null : a.id)}>{d.fullName}</button>
+                      {d.dst && <span className="sd-dst" title={match ? "On the roster" : "Says DST athlete, but no one on the roster has this name: check"}>{d.dstLocation || "DST"}{match ? "" : " ?"}</span>}
+                    </td>
+                    <td>{(d.dates || []).map(shortDate).join(", ")}</td>
+                    <td>{d.position}{d.throws ? ` (${d.bats || "?"}/${d.throws})` : ""}</td>
+                    <td>{d.highestLevel}</td>
+                    <td>{d.height}{d.weight ? ` / ${d.weight}` : ""}</td>
+                    <td>{d.pitchType}</td>
+                    <td>{d.dst ? "Free" : money((Number(ev.data.feePerDate) || 0) * (d.dates || []).length)}{d.paid ? " ✓" : ""}</td>
+                    <td><span className="sd-status" style={{ background: st[1] }}>{st[0]}</span></td>
+                    <td className="sd-actions">
+                      {["pending", "card_pending"].includes(a.status) && <button className="btn" disabled={busy === a.id} onClick={() => accept(a)}>{busy === a.id ? "…" : d.dst ? "Accept" : "Accept & charge"}</button>}
+                      {a.status === "payment_due" && d.stripe && d.stripe.payUrl && <button className="btn-link" onClick={() => navigator.clipboard.writeText(d.stripe.payUrl)}>Copy pay link</button>}
+                      {["pending", "card_pending", "payment_due"].includes(a.status) && <button className="btn-link" onClick={() => setStatus(a, "declined")}>Decline</button>}
+                      {a.status === "accepted" && <button className="btn-link" title="Takes them off the list (refunds are done in Stripe)" onClick={() => { if (window.confirm(`Mark ${d.fullName} as withdrawn? Any refund is done in Stripe.`)) setStatus(a, "withdrawn"); }}>Withdraw</button>}
+                      {["declined", "withdrawn"].includes(a.status) && <button className="btn-link" onClick={() => setStatus(a, d.stripe && d.stripe.paymentMethod ? "pending" : d.dst ? "accepted" : "card_pending")}>Undo</button>}
+                    </td>
+                  </tr>
+                  {note && note.id === a.id && <tr><td colSpan={9} className="sd-note">{note.text}{note.url && <> <a href={note.url} target="_blank" rel="noreferrer">Payment link</a> <button className="btn-link" onClick={() => navigator.clipboard.writeText(note.url)}>Copy</button></>}</td></tr>}
+                  {open === a.id && (
+                    <tr><td colSpan={9} className="sd-detail">
+                      <div><b>Email</b> {d.email} · <b>Phone</b> {d.phone} · <b>Age</b> {d.age}</div>
+                      <div><b>Most recent</b> {d.recentLevel}{d.agent ? <> · <b>Agent</b> {d.agent} {d.agentPhone}</> : ""}</div>
+                      {d.arsenal && d.arsenal.length > 0 && <div><b>Arsenal</b> {d.arsenal.join(", ")}</div>}
+                      {d.preferredSlots && d.preferredSlots.length > 0 && <div><b>Preferred times</b> {d.preferredSlots.map((s) => clock(s)).join(", ")}</div>}
+                      {d.videoLink && <div><b>Video</b> <a href={d.videoLink} target="_blank" rel="noreferrer">{d.videoLink}</a></div>}
+                      {d.notes && <div><b>Notes</b> {d.notes}</div>}
+                      {d.questions && <div><b>Questions</b> {d.questions}</div>}
+                      <div className="sd-dim">Applied {new Date(a.created_at).toLocaleString()}{d.acceptedBy ? ` · accepted by ${d.acceptedBy}` : ""}{d.paid ? ` · paid ${money(d.paid.amount)} (${d.paid.via})` : ""}{a.status === "card_pending" ? " · no card saved yet: Accept sends a payment link instead" : ""}</div>
+                    </td></tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  // ---- Schedule -------------------------------------------------------------------------------------------------
+  function Schedule({ ev, apps, reload }) {
+    const dates = ev.data.dates || [];
+    const [date, setDate] = useState(dates[0] ? dates[0].date : "");
+    const [copied, setCopied] = useState(false);
+    const day = dates.find((d) => d.date === date);
+    if (!day) return <div className="empty-state">Add the dates in Setup first.</div>;
+    const slots = slotsOf(day);
+    const going = apps.filter((a) => ["accepted", "payment_due"].includes(a.status) && (a.data.dates || []).includes(date));
+    const slotOf = (a) => (a.data.slots || {})[date] || "";
+    const bySlot = {};
+    going.forEach((a) => { if (slotOf(a)) bySlot[slotOf(a)] = a; });
+    const unplaced = going.filter((a) => !slotOf(a) || !slots.includes(slotOf(a)));
+    const put = async (a, slot, extra) => {
+      const data = { ...a.data, slots: { ...(a.data.slots || {}), [date]: slot }, ...(extra || {}) };
+      await db().from("scout_applications").update({ data, updated_at: new Date().toISOString() }).eq("id", a.id);
+    };
+    const assign = async (slot, appId) => {
+      const cur = bySlot[slot];
+      if (cur && cur.id !== appId) await put(cur, "");
+      const a = going.find((x) => x.id === appId);
+      if (a) await put(a, slot);
+      reload();
+    };
+    const setCatcher = async (a, v) => { await put(a, slotOf(a), { catcher: { ...(a.data.catcher || {}), [date]: v } }); reload(); };
+    // the unplaced players into open slots: each one's preferred times first (in the order they applied), then the
+    // first open slot
+    const autoFill = async () => {
+      const used = new Set(Object.keys(bySlot));
+      for (const a of unplaced) {
+        const pick = (a.data.preferredSlots || []).find((s) => slots.includes(s) && !used.has(s)) || slots.find((s) => !used.has(s));
+        if (!pick) break;
+        used.add(pick);
+        await put(a, pick);
+      }
+      reload();
+    };
+    const emailText = () => {
+      const lines = slots.filter((s) => bySlot[s]).map((s) => `${clock(s, true)}- ${bySlot[s].data.fullName}`);
+      return `Hello All-\n\nPlease find our schedule below for our scout day this ${longDate(date)} at ${ev.data.location || ""}:\n\n${ev.data.address || ""}\n\nIf you have any questions at all, please let me know!\n\n${lines.join("\n")}\n`;
+    };
+    return (
+      <div>
+        <div className="sd-summary">
+          {dates.map((d) => <button key={d.date} className={`btn btn-small-grey ${d.date === date ? "on" : ""}`} onClick={() => setDate(d.date)}>{shortDate(d.date)}</button>)}
+          <span className="sd-dim">{going.length} going · {slots.length} slots of {day.slotMinutes || 15} min</span>
+          {unplaced.length > 0 && <button className="btn" onClick={autoFill}>Fill {unplaced.length} into open slots</button>}
+          <button className="btn btn-secondary" onClick={() => { navigator.clipboard.writeText(emailText()); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy schedule email"}</button>
+        </div>
+        <table className="sd-table">
+          <thead><tr><th>Time</th><th>Player</th><th>Pos</th><th>Level</th><th>Type</th><th>Catcher</th><th>Phone</th></tr></thead>
+          <tbody>
+            {slots.map((s) => {
+              const a = bySlot[s];
+              return (
+                <tr key={s}>
+                  <td>{clock(s)}</td>
+                  <td>
+                    <select value={a ? a.id : ""} onChange={(e) => assign(s, e.target.value)}>
+                      <option value="">—</option>
+                      {going.map((x) => <option key={x.id} value={x.id}>{x.data.fullName}{slotOf(x) && slotOf(x) !== s ? ` (${clock(slotOf(x))})` : ""}{(x.data.preferredSlots || []).includes(s) ? " ★" : ""}</option>)}
+                    </select>
+                  </td>
+                  <td>{a ? a.data.position : ""}</td>
+                  <td>{a ? a.data.highestLevel : ""}</td>
+                  <td>{a ? a.data.pitchType : ""}</td>
+                  <td>{a && <input className="sd-catcher" defaultValue={(a.data.catcher || {})[date] || ""} placeholder="Catcher" onBlur={(e) => e.target.value !== ((a.data.catcher || {})[date] || "") && setCatcher(a, e.target.value)} />}</td>
+                  <td>{a ? a.data.phone : ""}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {unplaced.length > 0 && <div className="sd-dim" style={{ marginTop: 8 }}>Not in a slot yet: {unplaced.map((a) => a.data.fullName).join(", ")}</div>}
+        <div className="sd-dim" style={{ marginTop: 6 }}>★ a time the player asked for</div>
+      </div>
+    );
+  }
+
+  // ---- Scouts ---------------------------------------------------------------------------------------------------
+  function Scouts({ scouts, reload }) {
+    const [paste, setPaste] = useState("");
+    const [msg, setMsg] = useState("");
+    const [q, setQ] = useState("");
+    // pasted rows: a CSV with Name, Organization, Email, Status, Note (the scout list's own columns), or just emails
+    const addPasted = async () => {
+      const have = new Set(scouts.map((s) => (s.data.email || "").toLowerCase()));
+      const rows = paste.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).filter((l) => !/^name\s*,/i.test(l));
+      const recs = [];
+      rows.forEach((l) => {
+        const cells = l.split(",").map((c) => c.trim());
+        const email = (cells.find((c) => /\S+@\S+\.\S+/.test(c)) || "").replace(/^.*<|>.*$/g, "").toLowerCase();
+        if (!email || have.has(email)) return;
+        have.add(email);
+        const [name, organization, , status, note] = cells.length >= 3 ? cells : ["", "", email];
+        recs.push({ id: newId("sc"), data: { name: name || "", organization: organization || "", email, status: status || "Scout", note: note || "" } });
+      });
+      if (!recs.length) { setMsg("Nothing new to add (no new email addresses)."); return; }
+      const { error } = await db().from("scouts").insert(recs);
+      setMsg(error ? error.message : `Added ${recs.length}.`);
+      setPaste("");
+      reload();
+    };
+    const remove = async (s) => { if (window.confirm(`Take ${s.data.email} off the scout list?`)) { await db().from("scouts").delete().eq("id", s.id); reload(); } };
+    const shown = scouts.filter((s) => !q || [s.data.name, s.data.organization, s.data.email].join(" ").toLowerCase().includes(q.toLowerCase()));
+    const active = scouts.filter((s) => !/outdated/i.test(s.data.status || ""));
+    return (
+      <div>
+        <div className="sd-summary">
+          <input className="facility-search" value={q} placeholder="Search scouts" onChange={(e) => setQ(e.target.value)} />
+          <button className="btn btn-secondary" onClick={() => navigator.clipboard.writeText(active.map((s) => s.data.email).join(", "))}>Copy {active.length} emails</button>
+        </div>
+        <table className="sd-table">
+          <thead><tr><th>Name</th><th>Organization</th><th>Email</th><th>Status</th><th>Note</th><th></th></tr></thead>
+          <tbody>
+            {shown.map((s) => (
+              <tr key={s.id} className={/outdated/i.test(s.data.status || "") ? "sd-faded" : ""}>
+                <td>{s.data.name}</td><td>{s.data.organization}</td><td>{s.data.email}</td><td>{s.data.status}</td><td className="sd-dim">{s.data.note}</td>
+                <td><button className="btn-link" onClick={() => remove(s)}>Remove</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="facility-field wide" style={{ marginTop: 14 }}><span>Add scouts: paste rows (Name, Organization, Email, Status, Note) or just email addresses, one per line</span>
+          <textarea rows={4} value={paste} onChange={(e) => setPaste(e.target.value)} />
+          <div><button className="btn" disabled={!paste.trim()} onClick={addPasted}>Add</button> <span className="sd-dim">{msg}</span></div>
+        </div>
+      </div>
+    );
+  }
+
+  // ---- Setup ----------------------------------------------------------------------------------------------------
+  function Setup({ ev, onSave, onNew }) {
+    const [d, setD] = useState(() => JSON.parse(JSON.stringify(ev.data)));
+    const [saved, setSaved] = useState(true);
+    const set = (k, v) => { setD((x) => ({ ...x, [k]: v })); setSaved(false); };
+    const setDate = (i, k, v) => set("dates", d.dates.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+    return (
+      <div className="facility-form-grid">
+        <label className="facility-field wide"><span>Name</span><input value={d.name || ""} onChange={(e) => set("name", e.target.value)} /></label>
+        <label className="facility-field"><span>Where</span><input value={d.location || ""} onChange={(e) => set("location", e.target.value)} /></label>
+        <label className="facility-field"><span>Address</span><input value={d.address || ""} onChange={(e) => set("address", e.target.value)} /></label>
+        <label className="facility-field"><span>Fee per date for non-DST athletes ($)</span><input type="number" min="0" value={d.feePerDate || 0} onChange={(e) => set("feePerDate", Number(e.target.value) || 0)} /></label>
+        <label className="facility-field"><span>Applications</span>
+          <select value={d.open ? "1" : ""} onChange={(e) => set("open", !!e.target.value)}><option value="">Closed</option><option value="1">Open (the public link takes applications)</option></select></label>
+        <div className="facility-field wide"><span>Dates</span>
+          <table className="sd-table">
+            <thead><tr><th>Date</th><th>Start</th><th>End</th><th>Slot (min)</th><th>Spots</th><th></th></tr></thead>
+            <tbody>
+              {(d.dates || []).map((x, i) => (
+                <tr key={i}>
+                  <td><input type="date" value={x.date} onChange={(e) => setDate(i, "date", e.target.value)} /></td>
+                  <td><input type="time" value={x.start} onChange={(e) => setDate(i, "start", e.target.value)} /></td>
+                  <td><input type="time" value={x.end} onChange={(e) => setDate(i, "end", e.target.value)} /></td>
+                  <td><input type="number" min="5" step="5" value={x.slotMinutes} onChange={(e) => setDate(i, "slotMinutes", Number(e.target.value) || 15)} style={{ width: 70 }} /></td>
+                  <td><input type="number" min="0" value={x.capacity || ""} placeholder="no limit" onChange={(e) => setDate(i, "capacity", Number(e.target.value) || 0)} style={{ width: 80 }} /></td>
+                  <td><button className="btn-link" onClick={() => set("dates", d.dates.filter((_, j) => j !== i))}>Remove</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button className="btn-link" onClick={() => set("dates", [...(d.dates || []), { date: "", start: "10:00", end: "13:00", slotMinutes: 15, capacity: 12 }])}>+ Date</button>
+        </div>
+        <label className="facility-field wide"><span>What the application says at the top</span><textarea rows={7} value={d.intro || ""} onChange={(e) => set("intro", e.target.value)} /></label>
+        <div className="facility-form-actions">
+          <button className="btn" disabled={saved} onClick={async () => { if (await onSave({ id: ev.id, data: { ...d, dates: (d.dates || []).filter((x) => x.date).sort((a, b) => a.date.localeCompare(b.date)) } })) setSaved(true); }}>{saved ? "Saved" : "Save"}</button>
+          <button className="btn-link" style={{ marginLeft: "auto" }} onClick={onNew}>+ New scout day</button>
+        </div>
+      </div>
+    );
+  }
+
+  window.ScoutDayPage = ScoutDayPage;
+
+  if (!document.getElementById("sd-style")) {
+    const css = document.createElement("style");
+    css.id = "sd-style";
+    css.textContent = `
+.scout-day .sd-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.scout-day .sd-top h2 { margin: 0; }
+.scout-day .sd-link { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; margin-left: auto; }
+.scout-day .sd-open { padding: 2px 8px; border-radius: 10px; background: rgba(107,114,128,0.2); font-weight: 600; font-size: 12px; }
+.scout-day .sd-open.on { background: rgba(21,128,61,0.2); color: #15803d; }
+.scout-day .sd-tabs { display: flex; gap: 6px; margin: 14px 0 10px; }
+.scout-day .sd-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.scout-day .sd-pill { padding: 3px 10px; border-radius: 12px; background: rgba(127,127,127,0.15); font-size: 13px; }
+.scout-day .sd-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.scout-day .sd-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-dim); padding: 6px; border-bottom: 1px solid var(--border); }
+.scout-day .sd-table td { padding: 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.scout-day .sd-table tr.open td { background: rgba(127,127,127,0.08); }
+.scout-day .sd-status { color: #fff; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.scout-day .sd-dst { margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: rgba(179,24,31,0.15); color: #b3181f; font-size: 11px; font-weight: 700; }
+.scout-day .sd-actions { white-space: nowrap; display: flex; gap: 6px; align-items: center; }
+.scout-day .sd-detail div { margin: 2px 0; }
+.scout-day .sd-note { background: rgba(37,99,235,0.08); }
+.scout-day .sd-dim { color: var(--text-dim); font-size: 12px; }
+.scout-day .sd-faded td { opacity: 0.5; }
+.scout-day .sd-catcher { width: 120px; }
+.scout-day .btn-small-grey.on { outline: 2px solid var(--accent, #b3181f); }
+`;
+    document.head.appendChild(css);
+  }
+})();

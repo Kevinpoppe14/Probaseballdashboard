@@ -91,6 +91,7 @@
 <script src="bullpen_stats.js"></script>
 <script src="bullpen_cut.js"></script>
 <script type="text/babel" data-presets="react" src="bullpen_video.js"></script>
+<script type="text/babel" data-presets="react" src="scout_day.js"></script>
 <script src="pitch_grips.js"></script>
 <script src="bullpen_pdf.js"></script>
 <script src="bullpen_app.js"></script>
@@ -4976,7 +4977,7 @@ function dstLogoForTheme() {
   return document.documentElement.getAttribute("data-theme") === "light" ? "assets/dst-logo.png" : "assets/dst-logo-light.png";
 }
 
-function TopBar({ view, onHome, onGoTeamReport, onGoReports, onGoLeaderboard, onGoPlayers, onGoNews, onGoFacilities, showFacilities, onGoPrograms, onGoHelp, onGoWhatsNew, whatsNewUnseen, onGoIdeas, onTour, userEmail, onLogout, cubsTheme, theme, onToggleTheme }) {
+function TopBar({ view, onHome, onGoTeamReport, onGoReports, onGoLeaderboard, onGoPlayers, onGoNews, onGoFacilities, showFacilities, onGoScoutDay, onGoPrograms, onGoHelp, onGoWhatsNew, whatsNewUnseen, onGoIdeas, onTour, userEmail, onLogout, cubsTheme, theme, onToggleTheme }) {
   return (
     <div className={`topbar${cubsTheme ? " cubs-theme" : ""}`}>
       <div className="brand" style={{ cursor: "pointer" }} onClick={onHome}>
@@ -5027,6 +5028,11 @@ function TopBar({ view, onHome, onGoTeamReport, onGoReports, onGoLeaderboard, on
         {(showFacilities || view === "facilities") && (
           <button className={`nav-tab ${view === "facilities" ? "active" : ""}`} onClick={onGoFacilities}>
             Facilities
+          </button>
+        )}
+        {/@dynamicsportstraining\.com$/i.test(userEmail || "") && window.ScoutDayPage && (
+          <button className={`nav-tab ${view === "scoutday" ? "active" : ""}`} onClick={onGoScoutDay}>
+            Scout Day
           </button>
         )}
         <button className={`nav-tab ${view === "news" ? "active" : ""}`} onClick={onGoNews}>
@@ -11421,6 +11427,7 @@ function App({ userEmail, onLogout }) {
         onGoTeamReport={goTeamReport}
         onGoPlayers={goPlayers}
         onGoNews={goNews}
+        onGoScoutDay={() => setView("scoutday")}
         onGoLeaderboard={goLeaderboard}
         onGoFacilities={goFacilities}
         showFacilities={locationFilter === CUBS_LOCATION_LABEL}
@@ -11493,6 +11500,7 @@ function App({ userEmail, onLogout }) {
           ? <window.NewsPage dataVersion={dataVersion} />
           : <div className="panel"><div className="empty-state">The In the News page didn't load — make sure news.js is next to index.html and that you're opening the dashboard through start-dashboard.bat (localhost).</div></div>)}
         {view === "facilities" && <OffseasonFacilitiesPage />}
+        {view === "scoutday" && window.ScoutDayPage && /@dynamicsportstraining\.com$/i.test(userEmail || "") && <window.ScoutDayPage />}
         {view === "programs" && <ProgramsPage nav={programsNav} setNav={updateProgramsNav} onSelectAthlete={selectAthlete} />}
         {view === "help" && <HelpPage />}
         {view === "whatsnew" && <WhatsNewPage />}
