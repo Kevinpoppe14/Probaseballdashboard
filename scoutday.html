@@ -40,6 +40,7 @@
   .req { color: var(--red); }
   .fee { margin-top: 14px; padding: 12px; border-radius: 8px; background: #fff6f6; border: 1px solid #f1caca; font-size: 14px; line-height: 1.45; }
   .fee.free { background: #f2fbf4; border-color: #bfe5c8; }
+  .fee p { margin: 6px 0 0; }
   button.go { margin-top: 16px; width: 100%; padding: 13px; font-size: 16px; font-weight: 700; color: #fff; background: var(--red); border: 0; border-radius: 8px; cursor: pointer; }
   button.go:disabled { opacity: 0.6; cursor: default; }
   .err { margin-top: 10px; color: var(--red); font-weight: 600; }
@@ -79,7 +80,7 @@
   // ---- coming back from Stripe ----------------------------------------------------------------------------------
   if (q.get("applied") && q.get("session_id")) {
     api({ action: "card-saved", id: q.get("applied"), sessionId: q.get("session_id") })
-      .then((j) => message("Application received", `Thanks${j.name ? `, ${esc(j.name.split(" ")[0])}` : ""}. Your card is saved with Stripe and won't be charged unless you're accepted. We'll email you once we've reviewed your application.`))
+      .then((j) => message("Application received", `Thanks${j.name ? `, ${esc(j.name.split(" ")[0])}` : ""}. Your card is saved with Stripe and won't be charged unless you're accepted. We'll email you once we've reviewed your application, and if you're accepted, before the card is charged. If you'd rather pay a different way (cash, for example), that email has a link to tell us.`))
       .catch((e) => message("Almost there", esc(e.message)));
     return;
   }
@@ -218,7 +219,9 @@
       feeBox.className = `fee${dst || !ev.feePerDate ? " free" : ""}`;
       if (dst || !ev.feePerDate) { feeBox.innerHTML = "<b>Free for DST athletes.</b> You'll be added to the list as soon as you submit."; go.textContent = "Submit application"; return; }
       const total = ev.feePerDate * Math.max(n, 1);
-      feeBox.innerHTML = `<b>${money(ev.feePerDate)} per date${n > 1 ? ` × ${n} = ${money(total)}` : ""}</b>, charged only if your application is accepted (we'll email you first). Next you'll add a card on Stripe's secure page; it's saved, not charged.`;
+      feeBox.innerHTML = `<b>${money(ev.feePerDate)} per date${n > 1 ? ` × ${n} = ${money(total)}` : ""}</b>
+        <p><b>A card is required to apply, but it won't be charged unless your application is accepted.</b> Next you'll add it on Stripe's secure page, where it's saved, not charged; DST never sees the card number.</p>
+        <p>If you're accepted, we'll email you before the card is charged. If you'd rather pay a different way (cash, for example), that email has a link to tell us, and we won't charge the card while we look at it.</p>`;
       go.textContent = "Continue to add a card";
     };
     f.addEventListener("change", (e) => {
