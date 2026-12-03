@@ -505,6 +505,43 @@ module.exports = async (req, res) => {
       return;
     }
 
+    // ---- from the Send tab: a scout day's link to a list, one email per person (a few people a call; the page sends
+    // the rest in turn). Scouts get the RSVP link, players the application. Who got it is kept on the scout day. ----
+    if (action === "invite") {
+      const coach = await coachEmail(req);
+      if (!coach) { res.status(401).json({ error: "Sign in with a DST account." }); return; }
+      const list = ["scouts", "athletes", "past"].includes(body.list) ? body.list : "";
+      const ev = await getEvent(clean(body.eventId, 60));
+      if (!list || !ev) { res.status(400).json({ error: "Pick a scout day and a list." }); return; }
+      const subject = clean(body.subject, 200), message = String(body.message || "").slice(0, 5000);
+      if (!subject || !message.trim()) { res.status(400).json({ error: "Add a subject and a message." }); return; }
+      const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      const people = (Array.isArray(body.recipients) ? body.recipients : []).slice(0, 10)
+        .map((p) => ({ email: clean(p && p.email, 200).toLowerCase(), name: clean(p && p.name, 120) })).filter((p) => emailRe.test(p.email));
+      const link = list === "scouts" ? `${APP_URL}/scoutrsvp` : `${APP_URL}/scoutday${ev.data.slug ? `/${encodeURIComponent(ev.data.slug)}` : ""}`;
+      const button = list === "scouts" ? "RSVP" : "Apply now";
+      const sent = [], failed = [];
+      for (const p of people) {
+        const first = (p.name || "").trim().split(/\s+/)[0] || "there";
+        const body1 = esc(message.replace(/\{first\}/g, first)).split(/\n\s*\n/).map((x) => `<p>${x.replace(/\n/g, "<br>")}</p>`).join("");
+        try {
+          await sendMail({ to: p.email, subject: subject.replace(/\{first\}/g, first),
+            html: `${body1}<p style="margin:22px 0"><a href="${link}" style="background:#c8102e;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px;display:inline-block">${button}</a></p>
+              <p style="font-size:13px;color:#666">Or open ${esc(link)}</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
+          sent.push(p.email);
+        } catch (e) { failed.push({ email: p.email, error: e.message }); }
+      }
+      if (sent.length) {
+        // re-read the scout day so this doesn't undo a change saved in the dashboard meanwhile
+        const fresh = (await getEvent(ev.id)) || ev;
+        const at = new Date().toISOString(), log = { ...((fresh.data.sent || {})[list] || {}) };
+        sent.forEach((e) => { log[e] = at; });
+        await sb(`scout_events?id=eq.${encodeURIComponent(ev.id)}`, { method: "PATCH", body: { data: { ...fresh.data, sent: { ...(fresh.data.sent || {}), [list]: log }, inviteText: { ...(fresh.data.inviteText || {}), [list]: { subject, message } } } } });
+      }
+      res.status(200).json({ sent, failed });
+      return;
+    }
+
     res.status(400).json({ error: "Unknown action." });
   } catch (e) {
     console.error(e);

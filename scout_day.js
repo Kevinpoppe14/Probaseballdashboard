@@ -47,6 +47,7 @@
   const slugify = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   const publicUrl = (ev) => `${location.origin}/scoutday${ev.data.slug ? `/${ev.data.slug}` : ""}`;
   const ALL = "all";
+  const LISTS_ID = "sd_lists"; // the scout_events row that holds the Send tab's lists, not a scout day
   const CHARGE_DAYS = 2; // api/scout-day.js CHARGE_AFTER_DAYS: an accepted player's card is charged this long after the email
   const chargeDay = (iso) => new Date(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
   const DST_LOCATIONS = ["DST North", "DST West", "DST South", "DST Arizona", "DST Remote Training"];
@@ -90,6 +91,7 @@
     const [apps, setApps] = useState([]);
     const [scouts, setScouts] = useState([]);
     const [evId, setEvId] = useState("");
+    const [lists, setLists] = useState({});
     const [tab, setTab] = useState("apps");
     const [err, setErr] = useState("");
     const load = async () => {
@@ -100,10 +102,13 @@
         db().from("scouts").select("*").order("created_at", { ascending: true }),
       ]);
       if (e.error) { setErr(/relation|does not exist/i.test(e.error.message) ? "The Scout Day tables aren't set up yet (supabase/migration_036_scout_day.sql)." : e.error.message); setEvents([]); return; }
-      setEvents(e.data || []);
+      // the Send tab's lists (who's ticked, who was added) are kept in one row of their own, not a scout day
+      const rows = e.data || [];
+      setLists((rows.find((r) => r.id === LISTS_ID) || {}).data || {});
+      setEvents(rows.filter((r) => r.id !== LISTS_ID));
       setApps(a.data || []);
       setScouts(s.data || []);
-      setEvId((cur) => cur || (e.data && e.data[0] ? e.data[0].id : ""));
+      setEvId((cur) => cur || (rows.find((r) => r.id !== LISTS_ID) || {}).id || "");
     };
     useEffect(() => { load(); }, []);
     if (!events) return <div className="panel"><div className="empty-state">Loading Pro Scout Day…</div></div>;
@@ -119,7 +124,7 @@
       await load();
       return true;
     };
-    const tabs = [["apps", `Applications${evApps.length ? ` (${evApps.length})` : ""}`], ["schedule", "Schedule"], ["scouts", `Scouts${scouts.length ? ` (${scouts.length})` : ""}`], ["setup", "Setup"]];
+    const tabs = [["apps", `Applications${evApps.length ? ` (${evApps.length})` : ""}`], ["schedule", "Schedule"], ["scouts", `Scouts${scouts.length ? ` (${scouts.length})` : ""}`], ["send", "Send links"], ["setup", "Setup"]];
     return (
       <div className="panel scout-day">
         <div className="sd-top">
@@ -130,8 +135,8 @@
               {events.map((x) => <option key={x.id} value={x.id}>{x.data.name || "Scout day"}{x.data.location ? ` · ${x.data.location.split("(")[0].trim()}` : ""}{(x.data.dates || [])[0] ? ` · ${shortDate(x.data.dates[0].date)}` : ""}</option>)}
             </select>
           )}
-          {ev && <PublicLink ev={ev} othersOpen={events.filter((x) => x.id !== ev.id && x.data.open).length} />}
         </div>
+        {ev && <PublicLink ev={ev} othersOpen={events.filter((x) => x.id !== ev.id && x.data.open).length} />}
         {err && <div className="facility-note">{err}</div>}
         {!events.length && !err && (
           <div className="empty-state">
@@ -161,6 +166,7 @@
             {tab === "apps" && <Applications key={ev.id} ev={ev} apps={evApps} reload={load} />}
             {tab === "schedule" && <Schedule key={ev.id} ev={ev} apps={evApps} scouts={scouts} reload={load} saveEvent={saveEvent} />}
             {tab === "scouts" && <Scouts scouts={scouts} events={events} reload={load} />}
+            {tab === "send" && <Send key={ev.id} ev={ev} apps={apps} events={events} scouts={scouts} lists={lists} reload={load} />}
             {tab === "setup" && <Setup key={ev.id} ev={ev} events={events} onSave={saveEvent} onNew={() => saveEvent(BLANK_EVENT(ev.data))} />}
           </React.Fragment>
         )}
@@ -171,17 +177,24 @@
   // this scout day's own application link (/scoutday/arizona). The plain /scoutday shows the only open one, or a
   // choice when more than one location is taking applications.
   function PublicLink({ ev, othersOpen }) {
-    const url = publicUrl(ev);
-    const [copied, setCopied] = useState(false);
+    const [copied, setCopied] = useState("");
+    const copy = (k, url) => { navigator.clipboard.writeText(url); setCopied(k); setTimeout(() => setCopied(""), 1500); };
+    const links = [
+      ["players", "For players", "Application", publicUrl(ev), ev.data.open ? "Open" : "Closed", ev.data.open, ev.data.open && othersOpen > 0 ? `+${othersOpen} other location open` : ""],
+      ["scouts", "For scouts", "RSVP", `${location.origin}/scoutrsvp`, ev.data.rsvpOpen === false ? "Off" : "On", ev.data.rsvpOpen !== false, ""],
+    ];
     return (
-      <span className="sd-link">
-        <span className={`sd-open ${ev.data.open ? "on" : ""}`}>{ev.data.open ? "Applications open" : "Applications closed"}</span>
-        {ev.data.open && othersOpen > 0 && <span className="sd-dim" title={`${location.origin}/scoutday lets players pick between the open scout days`}>+{othersOpen} other open</span>}
-        <a href={url} target="_blank" rel="noreferrer">{url.replace(/^https?:\/\//, "")}</a>
-        <button className="btn-link" onClick={() => { navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy link"}</button>
-        <span className="sd-dim">·</span>
-        <a href="/scoutrsvp" target="_blank" rel="noreferrer" title={ev.data.rsvpOpen === false ? "RSVPs are off for this scout day (Setup)" : "The scouts' RSVP form"}>Scout RSVP{ev.data.rsvpOpen === false ? " (off)" : ""}</a>
-      </span>
+      <div className="sd-links">
+        {links.map(([k, who, what, url, state, on, extra]) => (
+          <div key={k} className={`sd-linkcard ${k}`}>
+            <div className="sd-linkhead"><b>{who}</b> · {what} link <span className={`sd-open ${on ? "on" : ""}`}>{state}</span>{extra && <span className="sd-dim"> {extra}</span>}</div>
+            <div className="sd-linkrow">
+              <a href={url} target="_blank" rel="noreferrer">{url.replace(/^https?:\/\//, "")}</a>
+              <button className="btn btn-small-grey" onClick={() => copy(k, url)}>{copied === k ? "Copied" : "Copy"}</button>
+            </div>
+          </div>
+        ))}
+      </div>
     );
   }
 
@@ -503,6 +516,160 @@
     );
   }
 
+  // ---- Send links -----------------------------------------------------------------------------------------------
+  // Three lists, kept apart: current DST athletes (the roster, with an email) and past participants (players accepted
+  // at another scout day) get the player application; scouts (the Scouts tab, not Bounced or Outdated) get the RSVP
+  // link. Untick someone to leave them off (it's remembered), add people by hand, and send: one email per person, from
+  // Kevin, through api/scout-day.js. Who got it for this scout day is kept, so a second send skips them.
+  const SEND_LISTS = [["athletes", "Current DST athletes", "application"], ["past", "Past participants", "application"], ["scouts", "Scouts", "RSVP"]];
+  const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e || "");
+  const defaultText = (ev, list) => {
+    const name = ev.data.name || "Free Agent Pro Scout Day", where = placeOf(ev) || "DST", when = (ev.data.dates || []).map((d) => longDate(d.date)).join(" and ") || "coming up";
+    if (list === "scouts") return { subject: `${name}: RSVP`, message: `Hi {first},\n\nWe're holding our ${name} on ${when} at ${where}${ev.data.address ? `, ${ev.data.address}` : ""}. Free agent pitchers throw bullpens and live at-bats, with every pitch on TrackMan.\n\nIf you or anyone from your club plans to come, please RSVP at the link below and we'll send you the player schedule before the day.` };
+    if (list === "athletes") return { subject: `${name}: apply now`, message: `Hi {first},\n\nOur ${name} is ${when} at ${where}. As a current DST athlete you're registered free, but you still need to fill out the application to get a spot.\n\nEvery pitch is on TrackMan and filmed, and your pitch repertoire video goes to all 30 MLB teams.` };
+    return { subject: `${name}: apply now`, message: `Hi {first},\n\nOur next ${name} is ${when} at ${where}, and we wanted to make sure you saw it.\n\nEvery pitch is on TrackMan and filmed, and your pitch repertoire video goes to all 30 MLB teams. The fee is ${money(ev.data.feePerDate || 0)} per date, charged only if your application is accepted.` };
+  };
+  function Send({ ev, apps, events, scouts, lists, reload }) {
+    const [list, setList] = useState("athletes");
+    const [store, setStore] = useState(lists);
+    const [athletes, setAthletes] = useState(null);
+    const [text, setText] = useState({});
+    const [q, setQ] = useState("");
+    const [scoutList, setScoutList] = useState("");
+    const [resend, setResend] = useState(false);
+    const [add, setAdd] = useState("");
+    const [addTo, setAddTo] = useState("MLB scouts");
+    const [busy, setBusy] = useState("");
+    const [msg, setMsg] = useState("");
+    useEffect(() => {
+      db().from("athletes").select("id,name:data->>name,email:data->>email,loc:data->>dstLocation,grp:data->>rosterGroup,status:data->>status")
+        .then(({ data }) => setAthletes((data || []).filter((a) => a.grp !== "coaches" && a.grp !== "hs-youth" && (a.status || "active").toLowerCase() === "active" && a.loc && emailOk((a.email || "").trim()))));
+    }, []);
+    const mine = store[list] || {};
+    const off = new Set(mine.off || []);
+    const saveStore = async (patch) => {
+      const next = { ...store, [list]: { ...mine, ...patch } };
+      setStore(next);
+      const { error } = await db().from("scout_events").upsert({ id: LISTS_ID, data: next });
+      if (error) setMsg(error.message);
+    };
+    // everyone on this list: { email, name, info, extra }
+    const evName = (id) => { const e = events.find((x) => x.id === id); return e ? placeOf(e) : "Scout day"; };
+    const base = list === "athletes" ? (athletes || []).map((a) => ({ email: a.email.trim().toLowerCase(), name: a.name || "", info: a.loc }))
+      : list === "past" ? apps.filter((a) => a.event_id !== ev.id && ["accepted", "payment_due"].includes(a.status) && emailOk(a.data.email)).map((a) => ({ email: a.data.email.trim().toLowerCase(), name: a.data.fullName || "", info: `${evName(a.event_id)} ${(a.data.dates || []).map(shortDate).join(", ")}` }))
+        : scouts.filter((s) => !inactive(s) && emailOk(s.data.email) && (!scoutList || listOf(s) === scoutList)).map((s) => ({ email: s.data.email.trim().toLowerCase(), name: s.data.name || "", info: [s.data.organization, listOf(s)].filter(Boolean).join(" · ") }));
+    const seen = new Set();
+    const people = [...base, ...(list === "scouts" ? [] : (mine.extra || []).map((p) => ({ ...p, info: "Added", extra: true })))].filter((p) => !seen.has(p.email) && seen.add(p.email));
+    // already sent this scout day's link (by either player list, for the application)
+    const sentLog = (ev.data.sent || {})[list] || {};
+    const otherLog = list === "scouts" ? {} : (ev.data.sent || {})[list === "athletes" ? "past" : "athletes"] || {};
+    const sentOn = (e) => sentLog[e] || otherLog[e] || "";
+    const shown = people.filter((p) => !q || `${p.name} ${p.email} ${p.info}`.toLowerCase().includes(q.toLowerCase()));
+    const going = people.filter((p) => !off.has(p.email) && (resend || !sentOn(p.email)));
+    const t = text[list] || (ev.data.inviteText || {})[list] || defaultText(ev, list);
+    const setT = (k, v) => setText({ ...text, [list]: { ...t, [k]: v } });
+    const toggle = (e) => { const s = new Set(off); s.has(e) ? s.delete(e) : s.add(e); saveStore({ off: [...s] }); };
+    const setAll = (on) => { const s = new Set(off); shown.forEach((p) => (on ? s.delete(p.email) : s.add(p.email))); saveStore({ off: [...s] }); };
+    // pasted lines: "Name, email" or just an email; scouts go onto the Scouts tab's list, players onto this list
+    const addPeople = async () => {
+      const have = new Set(list === "scouts" ? scouts.map((s) => (s.data.email || "").toLowerCase()) : people.map((p) => p.email));
+      const rows = [];
+      add.split(/\r?\n/).forEach((l) => {
+        const email = ((l.match(/[^\s,;<>]+@[^\s,;<>]+\.[^\s,;<>]+/) || [])[0] || "").toLowerCase();
+        if (!email || have.has(email)) return;
+        have.add(email);
+        const rest = l.replace(/<?[^\s,;<>]+@[^\s,;<>]+\.[^\s,;<>]+>?/, "").split(/,|\t/).map((c) => c.trim()).filter(Boolean);
+        rows.push({ email, name: rest[0] || "", organization: rest[1] || "" });
+      });
+      if (!rows.length) { setMsg("No new email addresses in that."); return; }
+      if (list === "scouts") {
+        const { error } = await db().from("scouts").insert(rows.map((r) => ({ id: newId("sc"), data: { name: r.name, organization: r.organization, email: r.email, status: "Scout", note: "", list: addTo } })));
+        if (error) { setMsg(error.message); return; }
+        reload();
+      } else await saveStore({ extra: [...(mine.extra || []), ...rows.map((r) => ({ email: r.email, name: r.name }))] });
+      setMsg(`Added ${rows.length}.`);
+      setAdd("");
+    };
+    const removeExtra = (e) => saveStore({ extra: (mine.extra || []).filter((p) => p.email !== e) });
+    const label = SEND_LISTS.find((l) => l[0] === list);
+    const link = list === "scouts" ? `${location.origin}/scoutrsvp` : publicUrl(ev);
+    const send = async () => {
+      if (!going.length || !t.subject.trim() || !t.message.trim()) return;
+      if (list !== "scouts" && !ev.data.open && !window.confirm("Applications are closed for this scout day (Setup), so the link won't take applications yet. Send anyway?")) return;
+      if (list === "scouts" && ev.data.rsvpOpen === false && !window.confirm("Scout RSVPs are off for this scout day (Setup). Send anyway?")) return;
+      if (!window.confirm(`Email the ${label[2]} link to ${going.length} ${label[1].toLowerCase()}? Each gets their own email from Kevin.`)) return;
+      setMsg("");
+      let sent = 0;
+      const failed = [];
+      for (let i = 0; i < going.length; i += 8) {
+        setBusy(`Sending… ${sent} of ${going.length}`);
+        try {
+          const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeader()) }, body: JSON.stringify({ action: "invite", eventId: ev.id, list, subject: t.subject, message: t.message, recipients: going.slice(i, i + 8).map((p) => ({ email: p.email, name: p.name })) }) });
+          const j = await r.json();
+          if (!r.ok) throw new Error(j.error || "That didn't work");
+          sent += j.sent.length;
+          failed.push(...j.failed.map((f) => f.email));
+        } catch (e) { failed.push(...going.slice(i, i + 8).map((p) => p.email)); setMsg(e.message); break; }
+      }
+      setBusy("");
+      setMsg(`Sent to ${sent}.${failed.length ? ` Didn't send to ${failed.length}: ${failed.join(", ")}` : ""}`);
+      reload();
+    };
+    return (
+      <div>
+        <div className="sd-summary">
+          {SEND_LISTS.map(([k, l, what]) => <button key={k} className={`sd-pill ${list === k ? "on" : ""}`} onClick={() => { setList(k); setQ(""); setMsg(""); }}>{l} <span className="sd-dim">→ {what}</span></button>)}
+        </div>
+        {list === "scouts" && (
+          <div className="sd-summary">
+            <button className={`sd-pill ${!scoutList ? "on" : ""}`} onClick={() => setScoutList("")}>All lists</button>
+            {LISTS.filter((l) => scouts.some((s) => listOf(s) === l)).map((l) => <button key={l} className={`sd-pill ${scoutList === l ? "on" : ""}`} onClick={() => setScoutList(l)}>{l}</button>)}
+          </div>
+        )}
+        <div className="sd-send">
+          <div>
+            <div className="sd-summary">
+              <input className="facility-search" value={q} placeholder="Search" onChange={(e) => setQ(e.target.value)} />
+              <button className="btn-link" onClick={() => setAll(true)}>Tick all</button>
+              <button className="btn-link" onClick={() => setAll(false)}>Untick all</button>
+              <label className="sd-dim"><input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} /> Include people already sent</label>
+            </div>
+            {list === "athletes" && !athletes ? <div className="empty-state">Loading the roster…</div> : (
+              <table className="sd-table">
+                <thead><tr><th></th><th>Name</th><th>Email</th><th>{list === "athletes" ? "Location" : list === "past" ? "Scout day" : "Organization"}</th><th>Sent</th><th></th></tr></thead>
+                <tbody>
+                  {shown.map((p) => (
+                    <tr key={p.email} className={off.has(p.email) ? "sd-faded" : ""}>
+                      <td><input type="checkbox" checked={!off.has(p.email)} onChange={() => toggle(p.email)} /></td>
+                      <td>{p.name}</td><td>{p.email}</td><td className="sd-dim">{p.info}</td>
+                      <td className="sd-dim">{sentOn(p.email) ? shortDate(sentOn(p.email).slice(0, 10)) : ""}</td>
+                      <td>{p.extra && <button className="btn-link" onClick={() => removeExtra(p.email)}>Remove</button>}</td>
+                    </tr>
+                  ))}
+                  {!shown.length && <tr><td colSpan={6} className="sd-dim">{list === "past" ? "No past participants yet. Players accepted at an earlier scout day show up here, or add them below." : "No one on this list yet."}</td></tr>}
+                </tbody>
+              </table>
+            )}
+            <div className="facility-field wide" style={{ marginTop: 12 }}>
+              <span>Add to {label[1]}: one per line, "Name, email"{list === "scouts" ? ', or "Name, email, Organization". They also go on the Scouts tab, in this list:' : ""}</span>
+              {list === "scouts" && <select value={addTo} onChange={(e) => setAddTo(e.target.value)} style={{ maxWidth: 260 }}>{LISTS.map((l) => <option key={l}>{l}</option>)}</select>}
+              <textarea rows={3} value={add} onChange={(e) => setAdd(e.target.value)} placeholder="Jake Smith, jake@email.com" />
+              <div><button className="btn btn-secondary" disabled={!add.trim()} onClick={addPeople}>Add</button></div>
+            </div>
+          </div>
+          <div className="sd-compose">
+            <label className="facility-field wide"><span>Subject</span><input value={t.subject} onChange={(e) => setT("subject", e.target.value)} /></label>
+            <label className="facility-field wide"><span>Message <small className="sd-dim">({"{first}"} becomes their first name)</small></span><textarea rows={10} value={t.message} onChange={(e) => setT("message", e.target.value)} /></label>
+            <div className="sd-dim">Under the message: a <b>{list === "scouts" ? "RSVP" : "Apply now"}</b> button to <a href={link} target="_blank" rel="noreferrer">{link.replace(/^https?:\/\//, "")}</a>, then "Kevin Poppe, Dynamic Sports Training".</div>
+            <button className="btn btn-secondary" style={{ marginTop: 6 }} onClick={() => setText({ ...text, [list]: defaultText(ev, list) })}>Reset the message</button>
+            <button className="btn sd-sendbtn" disabled={!!busy || !going.length} onClick={send}>{busy || `Send to ${going.length}`}</button>
+            {msg && <div className="sd-dim" style={{ marginTop: 6 }}>{msg}</div>}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // ---- Setup ----------------------------------------------------------------------------------------------------
   function Setup({ ev, events, onSave, onNew }) {
     const [d, setD] = useState(() => JSON.parse(JSON.stringify(ev.data)));
@@ -578,6 +745,20 @@
 .scout-day .sd-group { margin-top: 18px; }
 .scout-day .sd-rsvp { font-size: 12px; white-space: nowrap; }
 .scout-day .sd-del { color: #b91c1c; }
+.scout-day .sd-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; margin-top: 12px; }
+.scout-day .sd-linkcard { padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(128,128,128,0.3); border-left: 4px solid #c8102e; }
+.scout-day .sd-linkcard.scouts { border-left-color: #1d4ed8; }
+.scout-day .sd-linkhead { font-size: 13px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.scout-day .sd-linkhead b { text-transform: uppercase; letter-spacing: 0.06em; font-size: 12px; }
+.scout-day .sd-linkcard.players .sd-linkhead b { color: #c8102e; }
+.scout-day .sd-linkcard.scouts .sd-linkhead b { color: #1d4ed8; }
+.scout-day .sd-linkrow { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 14px; }
+.scout-day .sd-linkrow a { font-weight: 600; overflow-wrap: anywhere; }
+.scout-day .sd-send { display: grid; grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); gap: 18px; align-items: start; }
+@media (max-width: 900px) { .scout-day .sd-send { grid-template-columns: 1fr; } }
+.scout-day .sd-compose { position: sticky; top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.scout-day .sd-compose textarea { width: 100%; font: inherit; }
+.scout-day .sd-sendbtn { margin-top: 6px; padding: 12px; font-size: 15px; font-weight: 700; }
 .scout-day .sd-addslot { display: inline-flex; gap: 6px; align-items: center; }
 .scout-day .sd-addslot input { padding: 4px 6px; }
 .scout-day .sd-x { margin-left: 6px; border: 0; background: none; color: #b91c1c; font-size: 15px; line-height: 1; cursor: pointer; }
