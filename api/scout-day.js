@@ -155,8 +155,10 @@ module.exports = async (req, res) => {
         res.status(200).json({ ok: true, accepted: true });
         return;
       }
+      // no Stripe connection (STRIPE_SECRET_KEY isn't set on this deployment): say so rather than take an application
+      // with no card behind it
+      if (!process.env.STRIPE_SECRET_KEY) { console.error("scout-day: STRIPE_SECRET_KEY is not set"); res.status(503).json({ error: "Card entry isn't available right now, so your application wasn't sent. Please try again later, or email kevin@dynamicsportstraining.com." }); return; }
       await sb("scout_applications", { method: "POST", body: { id, event_id: ev.id, status: "card_pending", data } });
-      if (!process.env.STRIPE_SECRET_KEY) { res.status(200).json({ ok: true, noCard: true }); return; }
       const cust = await stripe("customers", { email: answers.email, name: answers.fullName, phone: answers.phone, metadata: { application_id: id, scout_event: ev.id } });
       const s = await stripe("checkout/sessions", {
         mode: "setup", customer: cust.id, payment_method_types: ["card"],
