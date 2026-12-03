@@ -63,6 +63,7 @@
 <script src="data.js"></script>
 <script src="supabase-client.js"></script>
 <script src="store.js"></script>
+<script src="reed_search.js"></script>
 <script src="mlb_team_contacts.js"></script>
 <script src="research_snapshots.js"></script>
 <script src="research_snapshots_2.js"></script>
@@ -848,6 +849,14 @@ const EXERCISE_EQUIPMENT = [...window.EquipmentCheck.LIST, "Bodyweight"];
 // tier the exercise is) and Elbow Enforcer (the EE series).
 const EXERCISE_EXTRA_TAGS = ["Arm Care", "Elbow Enforcer", "Velocity Drill"];
 const exerciseTags = (e) => [...new Set([e.tier, ...(e.tags || []), e.pattern, e.region, e.laterality, ...(e.equipment || [])].filter(Boolean))];
+// Every tag in use in the library (an exercise's tags are free: the three above plus any typed in, such as the
+// Re-Ed, Mobility, Corrective, Hip, Thoracic, ER… tags taken from DST's Fytt library), the three above first
+const allExerciseTags = () => {
+  const seen = new Map();
+  window.AthleteStore.allExercises().forEach((e) => (e.tags || []).forEach((t) => { const k = `${t}`.toLowerCase(); if (t && !seen.has(k)) seen.set(k, t); }));
+  const rest = [...seen.values()].filter((t) => !EXERCISE_EXTRA_TAGS.includes(t)).sort((a, b) => a.localeCompare(b));
+  return [...EXERCISE_EXTRA_TAGS, ...rest];
+};
 
 // Turns a YouTube or Vimeo link (including YouTube Shorts) into its embeddable player address; null for anything else.
 // (the same as the phone page's, in program_rx.js: YouTube, Vimeo, or a clip a coach filmed or uploaded)
@@ -961,6 +970,15 @@ function ExerciseForm({ initial, onSave, onCancel, onDelete }) {
     setAliasText("");
     setAliasNote("");
   };
+  // a tag typed in: spelled as the library already has it if it's in use (so "mobility" joins "Mobility")
+  const [tagText, setTagText] = useState("");
+  const addTag = () => {
+    const typed = tagText.trim().replace(/\s+/g, " ");
+    if (!typed) return;
+    const tag = allExerciseTags().find((t) => t.toLowerCase() === typed.toLowerCase()) || typed;
+    if (!(draft.tags || []).some((t) => t.toLowerCase() === tag.toLowerCase())) set("tags", [...(draft.tags || []), tag]);
+    setTagText("");
+  };
   const pick = (label, key, options) => (
     <label className="facility-field"><span>{label}</span>
       <select value={draft[key] || ""} onChange={(e) => set(key, e.target.value)}>
@@ -1024,7 +1042,7 @@ function ExerciseForm({ initial, onSave, onCancel, onDelete }) {
             ))}
           </div>
         </div>
-        <div className="facility-field wide"><span>Tags</span>
+        <div className="facility-field wide"><span>Tags (what it's for: Re-Ed, Mobility, Corrective, Hip, Thoracic, ER… a re-ed slot searches by these)</span>
           <div className="exercise-equipment">
             {EXERCISE_EXTRA_TAGS.map((t) => (
               <label key={t}>
@@ -1032,6 +1050,21 @@ function ExerciseForm({ initial, onSave, onCancel, onDelete }) {
                 {t}
               </label>
             ))}
+          </div>
+          {(draft.tags || []).some((t) => !EXERCISE_EXTRA_TAGS.includes(t)) && (
+            <div className="exercise-aliases">
+              {draft.tags.filter((t) => !EXERCISE_EXTRA_TAGS.includes(t)).map((t) => (
+                <span className="exercise-tag" key={t}>{t}
+                  <button type="button" className="exercise-alias-x" title={`Take the "${t}" tag off`} aria-label={`Remove tag ${t}`} onClick={() => set("tags", draft.tags.filter((x) => x !== t))}>×</button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="exercise-alias-add">
+            <input value={tagText} onChange={(e) => setTagText(e.target.value)} placeholder="Add a tag, e.g. Mobility" aria-label="Add a tag" list="exercise-tag-names"
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTag(); } }} />
+            <datalist id="exercise-tag-names">{allExerciseTags().map((t) => <option key={t} value={t} />)}</datalist>
+            <button type="button" className="btn btn-secondary" disabled={!tagText.trim()} onClick={addTag}>Add tag</button>
           </div>
         </div>
         <label className="facility-field wide"><span>Coaching cues</span>
@@ -1160,7 +1193,7 @@ function ExerciseLibrary({ sectionTabs }) {
   const all = S.allExercises();
   const q = query.trim().toLowerCase();
   const [tag, setTag] = useState("");
-  const shown = all.filter((e) => (!tier || e.tier === tier) && (!tag || (e.tags || []).includes(tag)) && (!q || [e.name, ...(e.aliases || []), ...exerciseTags(e)].some((v) => (v || "").toLowerCase().includes(q))));
+  const shown = all.filter((e) => (!tier || e.tier === tier) && (!tag || (e.tags || []).includes(tag)) && (!q || [e.name, ...(e.aliases || []), ...exerciseTags(e)].some((v) => (v || "").toLowerCase().includes(q)) || (window.ExerciseSearch && window.ExerciseSearch.matches(e, q))));
   const [merging, setMerging] = useState(false);
 
   if (merging) return <ExerciseMerge onDone={() => { setMerging(false); setVersion((v) => v + 1); }} />;
@@ -1188,7 +1221,7 @@ function ExerciseLibrary({ sectionTabs }) {
         </select>
         <select value={tag} onChange={(e) => setTag(e.target.value)}>
           <option value="">All tags</option>
-          {EXERCISE_EXTRA_TAGS.map((t) => <option key={t} value={t}>{t} ({all.filter((e) => (e.tags || []).includes(t)).length})</option>)}
+          {allExerciseTags().map((t) => <option key={t} value={t}>{t} ({all.filter((e) => (e.tags || []).includes(t)).length})</option>)}
         </select>
         <button className="btn btn-secondary" onClick={() => setMerging(true)}>Merge exercises</button>
         <button className="btn btn-assign" onClick={() => setEditing({})}>+ Add exercise</button>
@@ -1572,27 +1605,17 @@ function StandardProgramEditor({ initial, onSave, onCancel, onDelete, onDirty, c
   const reedPicker = (wi, si, ei, ex, cls) => {
     if (!reedDrills || !isReedPlaceholder(ex.name)) return null;
     const first = (pdfAthlete.name || "").split(" ")[0] || "this athlete";
-    if (!reedDrills.length) return <div className={`reed-none ${cls || ""}`} title="Build a Re-Education program on their plan (a Re-Ed row) and its drills show here">No re-ed program on {first}'s plan yet: type the exercise in above</div>;
-    const groups = [...new Set(reedDrills.map((x) => x.group))];
     // overriding it: the exercise's own name box, with the placeholder selected so typing replaces it
     const typeOwn = (sel) => {
-      const host = sel.closest("td, .program-ex"), box = host && host.querySelector('[data-pt$=":name"], [data-cell="name"]');
+      const host = sel && sel.closest("td, .program-ex"), box = host && host.querySelector('[data-pt$=":name"], [data-cell="name"]');
       if (!box) return;
       box.focus();
       if (box.click) box.click();
       setTimeout(() => { const a = document.activeElement; if (a && a.select) a.select(); }, 30);
     };
-    return (
-      <select className={`reed-pick ${cls || ""}`} value="" title={`Put one of ${first}'s re-ed drills here, or type your own`} onChange={(e) => { const v = e.target.value; if (v === "__type__") { typeOwn(e.target); return; } const drill = reedDrills[Number(v)]; if (drill) pickReed(wi, si, ei, drill); }}>
-        <option value="" disabled hidden>{`Pick ${first}'s re-ed ▾`}</option>
-        {groups.map((g) => (
-          <optgroup key={g} label={g}>
-            {reedDrills.map((x, i) => (x.group === g ? <option key={i} value={i}>{x.name}{`${x.sets || ""}${x.reps || ""}`.trim() ? ` — ${x.sets ? `${x.sets}x` : ""}${x.reps || ""}` : ""}</option> : null))}
-          </optgroup>
-        ))}
-        <option value="__type__">✎ Type something else…</option>
-      </select>
-    );
+    // their re-ed drills, a line, then the library's other re-ed / mobility / corrective exercises, searchable by
+    // tag ("hip ER mobility", "thoracic"): reed_search.js
+    return <window.ReedPick drills={reedDrills} first={first} className={cls} onPick={(drill) => pickReed(wi, si, ei, drill)} onTypeOwn={typeOwn} />;
   };
   const canSave = (draft.name || "").trim().length > 0;
 

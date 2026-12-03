@@ -939,9 +939,12 @@
 
     return (
       <div className={`${embedded ? "" : "panel "}program-editor spd-editor ${THROW ? "thr-editor" : ""} ${zoomMode === "fit" ? "program-fit" : ""}`} ref={rootRef} tabIndex={-1} onKeyDown={undoKeys}>
+        {/* a re-education program: the library search (reed_search.js) lists matches under the name box, tags
+            included ("hip ER mobility"), so the browser's own name list stays empty there rather than cover it */}
         <datalist id="exercise-library-names">
-          {window.AthleteStore.allExercises().map((e) => <option key={e.id} value={e.name} />)}
+          {!(REED && window.TagSuggest) && window.AthleteStore.allExercises().map((e) => <option key={e.id} value={e.name} />)}
         </datalist>
+        {REED && window.TagSuggest && <window.TagSuggest rootRef={rootRef} />}
         {rowMenuBox}
         <div className="program-editor-top">
           <h2>{`${initial && initial.id ? "Edit" : "New"} ${THROW ? "throwing" : REED ? "re-education" : "speed"} program`}</h2>
