@@ -523,11 +523,39 @@
   // Kevin, through api/scout-day.js. Who got it for this scout day is kept, so a second send skips them.
   const SEND_LISTS = [["athletes", "Current DST athletes", "application"], ["past", "Past participants", "application"], ["scouts", "Scouts", "RSVP"]];
   const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e || "");
+  // "January 13th"
+  const dayNth = (iso) => {
+    const d = new Date(`${iso}T12:00:00`), n = d.getDate(), s = n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th";
+    return `${d.toLocaleDateString("en-US", { month: "long" })} ${n}${s}`;
+  };
+  const NUMS = ["no", "one", "2", "3", "4", "5"];
+  // The emails start from Kevin's own announcement (the one sent to scouts on Dec 29, 2024, "DST Free Agent Pro
+  // Scout Day 2025"), filled in with this scout day's dates, times, place and links; the player version follows it.
+  // {first} becomes each person's first name, {players} the players accepted so far (see playerList).
   const defaultText = (ev, list) => {
-    const name = ev.data.name || "Free Agent Pro Scout Day", where = placeOf(ev) || "DST", when = (ev.data.dates || []).map((d) => longDate(d.date)).join(" and ") || "coming up";
-    if (list === "scouts") return { subject: `${name}: RSVP`, message: `Hi {first},\n\nWe're holding our ${name} on ${when} at ${where}${ev.data.address ? `, ${ev.data.address}` : ""}. Free agent pitchers throw bullpens and live at-bats, with every pitch on TrackMan.\n\nIf you or anyone from your club plans to come, please RSVP at the link below and we'll send you the player schedule before the day.` };
-    if (list === "athletes") return { subject: `${name}: apply now`, message: `Hi {first},\n\nOur ${name} is ${when} at ${where}. As a current DST athlete you're registered free, but you still need to fill out the application to get a spot.\n\nEvery pitch is on TrackMan and filmed, and your pitch repertoire video goes to all 30 MLB teams.` };
-    return { subject: `${name}: apply now`, message: `Hi {first},\n\nOur next ${name} is ${when} at ${where}, and we wanted to make sure you saw it.\n\nEvery pitch is on TrackMan and filmed, and your pitch repertoire video goes to all 30 MLB teams. The fee is ${money(ev.data.feePerDate || 0)} per date, charged only if your application is accepted.` };
+    const d = ev.data, dates = d.dates || [], n = dates.length;
+    const name = d.name || "Free Agent Pro Scout Day";
+    const each = dates.map((x, i) => `Day ${i + 1} will be on ${dayNth(x.date)}`);
+    const days = n > 1 ? `${each.slice(0, -1).join(", ")}${n > 2 ? "," : ""} and ${each[n - 1]}` : n ? `It will be on ${dayNth(dates[0].date)}` : "The dates are coming soon";
+    const first = dates[0] || {};
+    const hours = first.start ? `${clock(first.start, true).replace(/a$/, "am").replace(/p$/, "pm")}-${clock(first.end || "13:00", true).replace(/a$/, "am").replace(/p$/, "pm")}` : "10:00am-1:00pm";
+    const place = [d.location, String(d.address || "").replace(/,\s*/, "\n")].filter(Boolean).join("\n");
+    const at = `${n > 1 ? "Both days will be" : "It will be"} conducted at:\n\n${place}`;
+    const count = `${NUMS[n] || n} Free Agent ${n === 1 ? "Scout Day" : "Scout Days"}`;
+    if (list === "scouts") return { subject: `DST ${name}`, message: `Hello All-\n\nI would like to announce that we will have ${count} as we have done the past couple of years. ${days}. ${n > 1 ? "These will run" : "It will run"} ${hours} ${n > 1 ? "on each day" : ""}, and will follow the normal structure of bullpens and some live AB's while we collect video, TrackMan data, etc. We will provide food for all scouts in attendance. ${at}\n\nWe ask that all scouts RSVP for the event(s) at the link below. If you would like to refer a player to this event, please have them fill out this application: ${publicUrl(ev)}\n\nOur preliminary list of free agents is below:\n\n{players}\n\nPlease let me know if there are any questions! I will follow up on any new entries and schedules as we get closer.`.replace(/ {2,}/g, " ").replace(/ ,/g, ",") };
+    const fee = list === "athletes"
+      ? "As a current DST athlete, you're registered free of charge, but you still need to fill out the application at the link below to get a spot."
+      : `The registration fee is ${money(d.feePerDate || 0)} per date, charged only if your application is accepted (free for current DST athletes). Apply at the link below.`;
+    const cap = Math.max(0, ...dates.map((x) => Number(x.capacity) || 0));
+    return { subject: `DST ${name}`, message: `Hello {first}-\n\nI would like to announce that we will have ${count} as we have done the past couple of years. ${days}, ${hours}. ${at}\n\nThe days will follow the normal structure of bullpens and some live AB's while we collect video, TrackMan data, etc. Every pitcher gets a pitch repertoire video, which goes to all 30 MLB teams with your data, and you get a copy to keep and share.\n\n${fee}\n\n${cap ? `Spots are limited (${cap} per day), so please apply soon. ` : ""}Please let me know if there are any questions!`.replace(/ {2,}/g, " ") };
+  };
+  // the players accepted so far for this scout day, by date when there's more than one (for {players})
+  const playerList = (ev, apps) => {
+    const going = apps.filter((a) => a.event_id === ev.id && ["accepted", "payment_due"].includes(a.status));
+    const dates = ev.data.dates || [];
+    if (!going.length) return "(more to come)";
+    if (dates.length < 2) return going.map((a) => a.data.fullName).join("\n");
+    return dates.map((d) => { const on = going.filter((a) => (a.data.dates || []).includes(d.date)); return on.length ? `${dayNth(d.date)}\n${on.map((a) => a.data.fullName).join("\n")}` : ""; }).filter(Boolean).join("\n\n");
   };
   function Send({ ev, apps, events, scouts, lists, reload }) {
     const [list, setList] = useState("athletes");
@@ -535,7 +563,8 @@
     const [athletes, setAthletes] = useState(null);
     const [text, setText] = useState({});
     const [q, setQ] = useState("");
-    const [scoutList, setScoutList] = useState("");
+    const [scoutLists, setScoutLists] = useState([]); // none picked: every list
+    const [preview, setPreview] = useState(false);
     const [resend, setResend] = useState(false);
     const [add, setAdd] = useState("");
     const [addTo, setAddTo] = useState("MLB scouts");
@@ -557,7 +586,7 @@
     const evName = (id) => { const e = events.find((x) => x.id === id); return e ? placeOf(e) : "Scout day"; };
     const base = list === "athletes" ? (athletes || []).map((a) => ({ email: a.email.trim().toLowerCase(), name: a.name || "", info: a.loc }))
       : list === "past" ? apps.filter((a) => a.event_id !== ev.id && ["accepted", "payment_due"].includes(a.status) && emailOk(a.data.email)).map((a) => ({ email: a.data.email.trim().toLowerCase(), name: a.data.fullName || "", info: `${evName(a.event_id)} ${(a.data.dates || []).map(shortDate).join(", ")}` }))
-        : scouts.filter((s) => !inactive(s) && emailOk(s.data.email) && (!scoutList || listOf(s) === scoutList)).map((s) => ({ email: s.data.email.trim().toLowerCase(), name: s.data.name || "", info: [s.data.organization, listOf(s)].filter(Boolean).join(" · ") }));
+        : scouts.filter((s) => !inactive(s) && emailOk(s.data.email) && (!scoutLists.length || scoutLists.includes(listOf(s)))).map((s) => ({ email: s.data.email.trim().toLowerCase(), name: s.data.name || "", info: [s.data.organization, listOf(s)].filter(Boolean).join(" · ") }));
     const seen = new Set();
     const people = [...base, ...(list === "scouts" ? [] : (mine.extra || []).map((p) => ({ ...p, info: p.info || "Added", extra: true })))].filter((p) => !seen.has(p.email) && seen.add(p.email));
     // already sent this scout day's link (by either player list, for the application)
@@ -566,8 +595,18 @@
     const sentOn = (e) => sentLog[e] || otherLog[e] || "";
     const shown = people.filter((p) => !q || `${p.name} ${p.email} ${p.info}`.toLowerCase().includes(q.toLowerCase()));
     const going = people.filter((p) => !off.has(p.email) && (resend || !sentOn(p.email)));
-    const t = text[list] || (ev.data.inviteText || {})[list] || defaultText(ev, list);
+    // the message: what's being edited, else the template saved for this list, else what went out last for this
+    // scout day, else the announcement built from last year's
+    const saved = (store.templates || {})[list];
+    const t = text[list] || saved || (ev.data.inviteText || {})[list] || defaultText(ev, list);
     const setT = (k, v) => setText({ ...text, [list]: { ...t, [k]: v } });
+    const fill = (s, name) => s.replace(/\{players\}/g, playerList(ev, apps)).replace(/\{first\}/g, (name || "").trim().split(/\s+/)[0] || "there");
+    const saveTemplate = async () => {
+      const next = { ...store, templates: { ...(store.templates || {}), [list]: { subject: t.subject, message: t.message } } };
+      setStore(next);
+      const { error } = await db().from("scout_events").upsert({ id: LISTS_ID, data: next });
+      setMsg(error ? error.message : "Saved as this list's template.");
+    };
     const toggle = (e) => { const s = new Set(off); s.has(e) ? s.delete(e) : s.add(e); saveStore({ off: [...s] }); };
     const setAll = (on) => { const s = new Set(off); shown.forEach((p) => (on ? s.delete(p.email) : s.add(p.email))); saveStore({ off: [...s] }); };
     // pasted lines: "Name, email" or just an email; scouts go onto the Scouts tab's list, players onto this list
@@ -604,7 +643,7 @@
       for (let i = 0; i < going.length; i += 8) {
         setBusy(`Sending… ${sent} of ${going.length}`);
         try {
-          const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeader()) }, body: JSON.stringify({ action: "invite", eventId: ev.id, list, subject: t.subject, message: t.message, recipients: going.slice(i, i + 8).map((p) => ({ email: p.email, name: p.name })) }) });
+          const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeader()) }, body: JSON.stringify({ action: "invite", eventId: ev.id, list, subject: t.subject.replace(/\{players\}/g, ""), message: t.message.replace(/\{players\}/g, playerList(ev, apps)), recipients: going.slice(i, i + 8).map((p) => ({ email: p.email, name: p.name })) }) });
           const j = await r.json();
           if (!r.ok) throw new Error(j.error || "That didn't work");
           sent += j.sent.length;
@@ -622,8 +661,9 @@
         </div>
         {list === "scouts" && (
           <div className="sd-summary">
-            <button className={`sd-pill ${!scoutList ? "on" : ""}`} onClick={() => setScoutList("")}>All lists</button>
-            {LISTS.filter((l) => scouts.some((s) => listOf(s) === l)).map((l) => <button key={l} className={`sd-pill ${scoutList === l ? "on" : ""}`} onClick={() => setScoutList(l)}>{l}</button>)}
+            <span className="sd-dim">Send to:</span>
+            <button className={`sd-pill ${!scoutLists.length ? "on" : ""}`} onClick={() => setScoutLists([])}>All lists</button>
+            {LISTS.filter((l) => scouts.some((s) => listOf(s) === l)).map((l) => <button key={l} className={`sd-pill ${scoutLists.includes(l) ? "on" : ""}`} title="Pick as many as you like" onClick={() => setScoutLists(scoutLists.includes(l) ? scoutLists.filter((x) => x !== l) : [...scoutLists, l])}>{l} ({scouts.filter((s) => listOf(s) === l && !inactive(s) && emailOk(s.data.email)).length})</button>)}
           </div>
         )}
         <div className="sd-send">
@@ -659,9 +699,22 @@
           </div>
           <div className="sd-compose">
             <label className="facility-field wide"><span>Subject</span><input value={t.subject} onChange={(e) => setT("subject", e.target.value)} /></label>
-            <label className="facility-field wide"><span>Message <small className="sd-dim">({"{first}"} becomes their first name)</small></span><textarea rows={10} value={t.message} onChange={(e) => setT("message", e.target.value)} /></label>
+            <label className="facility-field wide"><span>Message <small className="sd-dim">({"{first}"} becomes their first name, {"{players}"} the players accepted so far)</small></span><textarea rows={16} value={t.message} onChange={(e) => setT("message", e.target.value)} /></label>
             <div className="sd-dim">Under the message: a <b>{list === "scouts" ? "RSVP" : "Apply now"}</b> button to <a href={link} target="_blank" rel="noreferrer">{link.replace(/^https?:\/\//, "")}</a>, then "Kevin Poppe, Dynamic Sports Training".</div>
-            <button className="btn btn-secondary" style={{ marginTop: 6 }} onClick={() => setText({ ...text, [list]: defaultText(ev, list) })}>Reset the message</button>
+            <div className="sd-summary" style={{ marginTop: 6 }}>
+              <button className="btn btn-secondary" onClick={() => setPreview(!preview)}>{preview ? "Hide preview" : "Preview"}</button>
+              <button className="btn btn-secondary" onClick={saveTemplate} title="Use this subject and message for this list from now on">Save as template</button>
+              <button className="btn-link" onClick={() => setText({ ...text, [list]: defaultText(ev, list) })} title="Back to the announcement built from last year's">Start over from last year's</button>
+            </div>
+            {preview && (
+              <div className="sd-preview">
+                <div className="sd-dim">To {going[0] ? going[0].email : "(no one ticked)"}{going.length > 1 ? ` and ${going.length - 1} more, each their own email` : ""}</div>
+                <b>{fill(t.subject, going[0] && going[0].name)}</b>
+                <div className="sd-previewbody">{fill(t.message, going[0] && going[0].name)}</div>
+                <div><span className="sd-previewbtn">{list === "scouts" ? "RSVP" : "Apply now"}</span></div>
+                <div>Kevin Poppe<br />Dynamic Sports Training</div>
+              </div>
+            )}
             <button className="btn sd-sendbtn" disabled={!!busy || !going.length} onClick={send}>{busy || `Send to ${going.length}`}</button>
             {msg && <div className="sd-dim" style={{ marginTop: 6 }}>{msg}</div>}
           </div>
@@ -758,6 +811,9 @@
 @media (max-width: 900px) { .scout-day .sd-send { grid-template-columns: 1fr; } }
 .scout-day .sd-compose { position: sticky; top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .scout-day .sd-compose textarea { width: 100%; font: inherit; }
+.scout-day .sd-preview { border: 1px solid rgba(128,128,128,0.35); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.scout-day .sd-previewbody { white-space: pre-wrap; line-height: 1.5; }
+.scout-day .sd-previewbtn { display: inline-block; background: #c8102e; color: #fff; font-weight: 700; padding: 9px 18px; border-radius: 6px; }
 .scout-day .sd-sendbtn { margin-top: 6px; padding: 12px; font-size: 15px; font-weight: 700; }
 .scout-day .sd-addslot { display: inline-flex; gap: 6px; align-items: center; }
 .scout-day .sd-addslot input { padding: 4px 6px; }

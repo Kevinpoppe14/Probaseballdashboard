@@ -524,7 +524,8 @@ module.exports = async (req, res) => {
       const sent = [], failed = [];
       for (const p of people) {
         const first = (p.name || "").trim().split(/\s+/)[0] || "there";
-        const body1 = esc(message.replace(/\{first\}/g, first)).split(/\n\s*\n/).map((x) => `<p>${x.replace(/\n/g, "<br>")}</p>`).join("");
+        const body1 = esc(message.replace(/\{first\}/g, first)).split(/\n\s*\n/).map((x) => `<p>${x.replace(/\n/g, "<br>")}</p>`).join("")
+          .replace(/https?:\/\/[^\s<"]+[^\s<".,;:!?)]/g, (u) => `<a href="${u}">${u}</a>`); // a link typed in the message works
         try {
           await sendMail({ to: p.email, replyTo: list === "scouts" ? KEVIN : INFO, subject: subject.replace(/\{first\}/g, first),
             html: `${body1}<p style="margin:22px 0"><a href="${link}" style="background:#c8102e;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px;display:inline-block">${button}</a></p>
