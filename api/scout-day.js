@@ -120,7 +120,7 @@ const sendMail = async ({ to, subject, html }) => {
   const auth = new google.auth.JWT({ email: creds.client_email, key: creds.private_key, scopes: ["https://www.googleapis.com/auth/gmail.send"], subject: KEVIN });
   const head = (s) => `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
   const mime = [`From: Dynamic Sports Training <${KEVIN}>`, `To: ${[].concat(to).join(", ")}`, `Reply-To: ${KEVIN}`, `Subject: ${head(subject)}`, "MIME-Version: 1.0", 'Content-Type: text/html; charset="UTF-8"', "",
-    `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#222;max-width:600px">${html}<p style="color:#888;font-size:12px;margin-top:24px">Dynamic Sports Training</p></div>`].join("\r\n");
+    `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#222;max-width:600px">${html}</div>`].join("\r\n");
   const raw = Buffer.from(mime, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   await google.gmail({ version: "v1", auth }).users.messages.send({ userId: "me", requestBody: { raw } });
 };
@@ -164,12 +164,12 @@ const tellStaff = async (ev, app, headline) => {
   const d = app.data;
   return notify({
     to: await staffFor(ev),
-    subject: `Scout Day application: ${d.fullName} (${place(ev)}, ${(d.dates || []).join(", ")})`,
+    subject: `Scout Day application: ${d.fullName} (${place(ev)}, ${(d.dates || []).map((x) => longDay(x).replace(/^\w+, /, "")).join(" & ")})`,
     html: `<p><b>${esc(d.fullName)}</b> applied for ${esc(place(ev))}: ${esc(dayList(d.dates))}.</p><p>${esc(headline)}</p>
-      <table style="font-size:14px;border-collapse:collapse">${row("DST athlete", d.dst ? d.dstLocation : "No")}${row("Position", `${d.position || ""}${d.throws ? ` (${d.bats || "?"}/${d.throws})` : ""}`)}${row("Age", d.age)}${row("Height / weight", `${d.height || ""} / ${d.weight || ""}`)}
+      <table style="font-size:14px;border-collapse:collapse">${row("DST athlete", d.dst ? d.dstLocation : "No")}${row("Position", `${d.position || ""}${d.throws ? ` (${d.bats || "?"}/${d.throws})` : ""}`)}${row("Age", d.age)}${row("Height / weight", [d.height, d.weight].filter(Boolean).join(" / "))}
       ${row("Highest level", d.highestLevel)}${row("Most recent", d.recentLevel)}${row("Type", d.pitchType)}${row("Arsenal", (d.arsenal || []).join(", "))}${row("Preferred times", (d.preferredSlots || []).join(", "))}
       ${row("Agent", [d.agent, d.agentPhone].filter(Boolean).join(" "))}${row("Email", d.email)}${row("Phone", d.phone)}${row("Video", d.videoLink)}${row("Notes", d.notes)}${row("Questions", d.questions)}</table>
-      <p><a href="${APP_URL}">Open the dashboard</a> (Scout Day tab) to accept or decline.</p>`,
+      <p><a href="${APP_URL}">Open the dashboard</a> (Scout Day tab)${app.status === "accepted" ? "" : " to accept or decline"}.</p>`,
   });
 };
 // to the player: they're in
