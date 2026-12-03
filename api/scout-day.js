@@ -121,15 +121,16 @@ const mlbClub = (org) => {
 
 // ---- email (Gmail as Kevin, by domain-wide delegation: the same setup as api/weekly-roster-email.js) --------------
 const KEVIN = "kevin@dynamicsportstraining.com";
+const INFO = "info@dynamicsportstraining.com"; // the address players see and reply to (scouts and staff get Kevin)
 const APP_URL = "https://probaseballdashboard.vercel.app";
 const CHARGE_AFTER_DAYS = 2; // an accepted player's card is charged this long after the acceptance email
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const sendMail = async ({ to, subject, html }) => {
+const sendMail = async ({ to, subject, html, replyTo }) => {
   const { google } = require("googleapis");
   const creds = JSON.parse(process.env.GMAIL_SERVICE_ACCOUNT_JSON || "{}");
   const auth = new google.auth.JWT({ email: creds.client_email, key: creds.private_key, scopes: ["https://www.googleapis.com/auth/gmail.send"], subject: KEVIN });
   const head = (s) => `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
-  const mime = [`From: Dynamic Sports Training <${KEVIN}>`, `To: ${[].concat(to).join(", ")}`, `Reply-To: ${KEVIN}`, `Subject: ${head(subject)}`, "MIME-Version: 1.0", 'Content-Type: text/html; charset="UTF-8"', "",
+  const mime = [`From: Dynamic Sports Training <${KEVIN}>`, `To: ${[].concat(to).join(", ")}`, `Reply-To: ${replyTo || KEVIN}`, `Subject: ${head(subject)}`, "MIME-Version: 1.0", 'Content-Type: text/html; charset="UTF-8"', "",
     `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#222;max-width:600px">${html}</div>`].join("\r\n");
   const raw = Buffer.from(mime, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   await google.gmail({ version: "v1", auth }).users.messages.send({ userId: "me", requestBody: { raw } });
@@ -189,7 +190,7 @@ const tellAccepted = (ev, app, fee, chargeAt, token) => {
   const pay = !fee ? "" : `<p>The card you saved with your application will be charged <b>${money(fee)}</b> on <b>${chargeDay(chargeAt)}</b>.</p>
     <p>If there's a reason you don't want your card charged (for example, you'd rather pay cash), <a href="${APP_URL}/scoutday.html?waive=${app.id}&t=${token}">tell us here</a> before then. Your card won't be charged while we look at it.</p>`;
   return notify({
-    to: d.email,
+    to: d.email, replyTo: INFO,
     subject: `You're accepted: ${(ev && ev.data.name) || "Pro Scout Day"}`,
     html: `<p>Hi ${esc(first)},</p><p>You're accepted for the ${esc((ev && ev.data.name) || "Pro Scout Day")} at ${where} on <b>${esc(dayList(d.dates))}</b>.</p>${pay}
       <p>We'll send your time before the scout day. Time slots aren't guaranteed, but we take your preferences into account${/Live|Half/.test(d.pitchType || "") ? ", and live at-bats depend on hitters being available that day" : ""}.</p>
@@ -197,7 +198,7 @@ const tellAccepted = (ev, app, fee, chargeAt, token) => {
   });
 };
 const tellPayLink = (ev, app, fee, url) => notify({
-  to: app.data.email,
+  to: app.data.email, replyTo: INFO,
   subject: `Payment for the ${(ev && ev.data.name) || "Pro Scout Day"}`,
   html: `<p>Hi ${esc((app.data.fullName || "").split(" ")[0])},</p><p>We couldn't charge the card saved with your application. To hold your spot at ${esc(place(ev))} (${esc(dayList(app.data.dates))}), please pay the <b>${money(fee)}</b> registration here:</p>
     <p><a href="${url}">Pay ${money(fee)}</a></p><p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>`,
@@ -361,7 +362,7 @@ module.exports = async (req, res) => {
       }
       // no Stripe connection (STRIPE_SECRET_KEY isn't set on this deployment): say so rather than take an application
       // with no card behind it
-      if (!process.env.STRIPE_SECRET_KEY) { console.error("scout-day: STRIPE_SECRET_KEY is not set"); res.status(503).json({ error: "Card entry isn't available right now, so your application wasn't sent. Please try again later, or email kevin@dynamicsportstraining.com." }); return; }
+      if (!process.env.STRIPE_SECRET_KEY) { console.error("scout-day: STRIPE_SECRET_KEY is not set"); res.status(503).json({ error: "Card entry isn't available right now, so your application wasn't sent. Please try again later, or email info@dynamicsportstraining.com." }); return; }
       await sb("scout_applications", { method: "POST", body: { id, event_id: ev.id, status: "card_pending", data } });
       const cust = await stripe("customers", { email: answers.email, name: answers.fullName, phone: answers.phone, metadata: { application_id: id, scout_event: ev.id } });
       const s = await stripe("checkout/sessions", {
@@ -493,13 +494,13 @@ module.exports = async (req, res) => {
       const fee = app.data.charge.fee || app.data.fee || 0, first = esc((app.data.fullName || "").split(" ")[0]);
       if (body.approve) {
         await saveApp(app.id, "accepted", { ...app.data, charge: { ...app.data.charge, state: "waived", decidedBy: coach, decidedAt: new Date().toISOString() } });
-        const emailed = await notify({ to: app.data.email, subject: `Your card won't be charged: ${(ev && ev.data.name) || "Pro Scout Day"}`,
+        const emailed = await notify({ to: app.data.email, replyTo: INFO, subject: `Your card won't be charged: ${(ev && ev.data.name) || "Pro Scout Day"}`,
           html: `<p>Hi ${first},</p><p>That's fine: we won't charge your card. The ${money(fee)} registration is still due, so please pay it the way you mentioned before or at the scout day.</p><p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
         res.status(200).json({ status: "accepted", waived: true, emailed });
         return;
       }
       const r = await chargeApp({ ...app, data: { ...app.data, charge: { ...app.data.charge, decidedBy: coach, decidedAt: new Date().toISOString(), denied: true } } }, ev, coach);
-      const emailed = r.status !== "accepted" ? r.emailed : await notify({ to: app.data.email, subject: `Your registration: ${(ev && ev.data.name) || "Pro Scout Day"}`,
+      const emailed = r.status !== "accepted" ? r.emailed : await notify({ to: app.data.email, replyTo: INFO, subject: `Your registration: ${(ev && ev.data.name) || "Pro Scout Day"}`,
         html: `<p>Hi ${first},</p><p>We weren't able to set up another way to pay, so the card you saved has been charged the ${money(fee)} registration. You'll get a receipt from Stripe.</p><p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
       res.status(200).json({ ...r, emailed });
       return;
@@ -525,7 +526,7 @@ module.exports = async (req, res) => {
         const first = (p.name || "").trim().split(/\s+/)[0] || "there";
         const body1 = esc(message.replace(/\{first\}/g, first)).split(/\n\s*\n/).map((x) => `<p>${x.replace(/\n/g, "<br>")}</p>`).join("");
         try {
-          await sendMail({ to: p.email, subject: subject.replace(/\{first\}/g, first),
+          await sendMail({ to: p.email, replyTo: list === "scouts" ? KEVIN : INFO, subject: subject.replace(/\{first\}/g, first),
             html: `${body1}<p style="margin:22px 0"><a href="${link}" style="background:#c8102e;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px;display:inline-block">${button}</a></p>
               <p style="font-size:13px;color:#666">Or open ${esc(link)}</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
           sent.push(p.email);

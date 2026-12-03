@@ -29,7 +29,7 @@
   };
   const addMinutes = (hm, n) => { const [h, m] = hm.split(":").map(Number), t = h * 60 + m + n; return `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
   const newId = (p) => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-  const DEFAULT_INTRO = "We will have two Free Agent Pro Scout Days. Current DST athletes are registered free of charge but still need to fill out this application. All other athletes have a registration fee of $500 per date, charged only if your application is accepted. We send a pitch repertoire report and video to all pro teams, and you get a copy to share as you wish.\n\nPitchers get 30 pitches to showcase their stuff in a bullpen. Live at-bats are (6) 5-pitch at-bats. Half and half is 15 pitches followed by 3 at-bats.\n\nQuestions? Email kevin@dynamicsportstraining.com.";
+  const DEFAULT_INTRO = "We will have two Free Agent Pro Scout Days. Current DST athletes are registered free of charge but still need to fill out this application. All other athletes have a registration fee of $500 per date, charged only if your application is accepted. We send a pitch repertoire report and video to all pro teams, and you get a copy to share as you wish.\n\nPitchers get 30 pitches to showcase their stuff in a bullpen. Live at-bats are (6) 5-pitch at-bats. Half and half is 15 pitches followed by 3 at-bats.\n\nQuestions? Email info@dynamicsportstraining.com.";
   const NEW_EVENT = () => ({
     id: newId("sd"),
     data: {
@@ -559,7 +559,7 @@
       : list === "past" ? apps.filter((a) => a.event_id !== ev.id && ["accepted", "payment_due"].includes(a.status) && emailOk(a.data.email)).map((a) => ({ email: a.data.email.trim().toLowerCase(), name: a.data.fullName || "", info: `${evName(a.event_id)} ${(a.data.dates || []).map(shortDate).join(", ")}` }))
         : scouts.filter((s) => !inactive(s) && emailOk(s.data.email) && (!scoutList || listOf(s) === scoutList)).map((s) => ({ email: s.data.email.trim().toLowerCase(), name: s.data.name || "", info: [s.data.organization, listOf(s)].filter(Boolean).join(" · ") }));
     const seen = new Set();
-    const people = [...base, ...(list === "scouts" ? [] : (mine.extra || []).map((p) => ({ ...p, info: "Added", extra: true })))].filter((p) => !seen.has(p.email) && seen.add(p.email));
+    const people = [...base, ...(list === "scouts" ? [] : (mine.extra || []).map((p) => ({ ...p, info: p.info || "Added", extra: true })))].filter((p) => !seen.has(p.email) && seen.add(p.email));
     // already sent this scout day's link (by either player list, for the application)
     const sentLog = (ev.data.sent || {})[list] || {};
     const otherLog = list === "scouts" ? {} : (ev.data.sent || {})[list === "athletes" ? "past" : "athletes"] || {};

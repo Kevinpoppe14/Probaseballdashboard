@@ -150,7 +150,7 @@
   </div>
 </header>
 <main id="main"><div class="panel">Loading…</div></main>
-<footer>Dynamic Sports Training · Questions? <a href="mailto:kevin@dynamicsportstraining.com">kevin@dynamicsportstraining.com</a><br>Payments are handled by Stripe. DST never sees or stores your card number.</footer>
+<footer>Dynamic Sports Training · Questions? <a href="mailto:info@dynamicsportstraining.com">info@dynamicsportstraining.com</a><br>Payments are handled by Stripe. DST never sees or stores your card number.</footer>
 <div class="sticky-cta" id="stickyCta"></div>
 
 <script>
@@ -227,7 +227,7 @@
     // which scout day: /scoutday/arizona or ?e=arizona (a scout day's link name, or its id); with neither, the only
     // open one, or a choice between them when more than one location is taking applications
     const want = (q.get("e") || (location.pathname.match(/^\/scout-?day\/([^/?#]+)/i) || [])[1] || "").toLowerCase();
-    const closed = "There's no scout day open for applications right now. Check back soon, or email kevin@dynamicsportstraining.com.";
+    const closed = "There's no scout day open for applications right now. Check back soon, or email info@dynamicsportstraining.com.";
     if (!events || !events.length) { message("Applications are closed", closed); return; }
     const ev = want ? events.find((x) => (x.slug || "").toLowerCase() === want || x.id.toLowerCase() === want) : events.length === 1 ? events[0] : null;
     if (want && !ev) { message("Applications are closed", "This scout day isn't taking applications right now.", events.length ? `<p><a href="/scoutday">See the scout days that are open</a></p>` : ""); return; }
@@ -452,7 +452,7 @@
       new IntersectionObserver(([x]) => { formInView = x.isIntersecting; sticky.classList.toggle("on", !formInView && window.scrollY > 300); }, { threshold: 0.05 }).observe(document.getElementById("apply"));
       heroIo.observe(document.getElementById("hero"));
     } else document.querySelectorAll(".reveal").forEach((el) => el.classList.add("in"));
-  }).catch(() => message("Couldn't load", "The application didn't load. Please refresh, or email kevin@dynamicsportstraining.com."));
+  }).catch(() => message("Couldn't load", "The application didn't load. Please refresh, or email info@dynamicsportstraining.com."));
 })();
 </script>
 </body>
