@@ -33,6 +33,8 @@
   "rewrites": [
     { "source": "/scoutday", "destination": "/scoutday.html" },
     { "source": "/scout-day", "destination": "/scoutday.html" },
+    { "source": "/scoutrsvp", "destination": "/scoutrsvp.html" },
+    { "source": "/scout-rsvp", "destination": "/scoutrsvp.html" },
     { "source": "/scoutday/:slug", "destination": "/scoutday.html" },
     { "source": "/scout-day/:slug", "destination": "/scoutday.html" }
   ]

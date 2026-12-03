@@ -109,6 +109,16 @@ const payLink = async (req, app, amount, desc) => {
   return s.url;
 };
 
+// the 30 MLB clubs, by a word in their name that no other club shares; an organization's MLB club, or ""
+const MLB = ["Diamondbacks", "Athletics", "Braves", "Orioles", "Red Sox", "Cubs", "White Sox", "Reds", "Guardians", "Rockies", "Tigers", "Astros", "Royals", "Angels", "Dodgers", "Marlins", "Brewers", "Twins", "Mets", "Yankees", "Phillies", "Pirates", "Padres", "Giants", "Mariners", "Cardinals", "Rays", "Rangers", "Blue Jays", "Nationals"];
+const mlbClub = (org) => {
+  const o = String(org || "");
+  if (/white sox/i.test(o)) return "White Sox";
+  if (/red sox/i.test(o)) return "Red Sox";
+  if (/samsung|kbo|npb|lions \(/i.test(o)) return "";
+  return MLB.find((m) => !/sox/i.test(m) && new RegExp(`\\b${m}\\b`, "i").test(o)) || "";
+};
+
 // ---- email (Gmail as Kevin, by domain-wide delegation: the same setup as api/weekly-roster-email.js) --------------
 const KEVIN = "kevin@dynamicsportstraining.com";
 const APP_URL = "https://probaseballdashboard.vercel.app";
@@ -238,13 +248,34 @@ module.exports = async (req, res) => {
         const d = r.data;
         return {
           id: r.id, slug: d.slug || "", name: d.name || "Pro Scout Day", location: d.location || "", address: d.address || "", intro: d.intro || "",
-          feePerDate: Number(d.feePerDate) || 0, contact: d.contact || "",
-          dates: (d.dates || []).map((x) => ({ date: x.date, start: x.start, end: x.end, slotMinutes: x.slotMinutes, full: x.capacity ? (c[x.date] || 0) >= Number(x.capacity) : false })),
+          headline: d.headline || "", pitch: d.pitch || "", feePerDate: Number(d.feePerDate) || 0, contact: d.contact || "", rsvpOpen: d.rsvpOpen !== false,
+          dates: (d.dates || []).map((x) => {
+            const cap = Number(x.capacity) || 0, left = cap ? Math.max(0, cap - (c[x.date] || 0)) : null;
+            return { date: x.date, start: x.start, end: x.end, slotMinutes: x.slotMinutes, capacity: cap || null, left, full: cap ? left === 0 : false };
+          }),
         };
+      }));
+      // how many MLB clubs the scout list reaches (for the page's "scouts from N MLB organizations"): counted, not claimed
+      let mlbOrgs = 0;
+      try {
+        const orgs = new Set((await sb("scouts?select=data")).map((s) => s.data || {}).filter((s) => !/outdated/i.test(s.status || "")).map((s) => mlbClub(s.organization)).filter(Boolean));
+        mlbOrgs = orgs.size;
+      } catch (e) { /* the page says it without a number */ }
+      res.status(200).json({ events, mlbOrgs });
+      return;
+    }
+    // ---- scouts: the scout days they can RSVP for (upcoming, RSVPs not turned off) --------------------------------
+    if (req.method === "GET" && action === "rsvp-events") {
+      const today = new Date().toISOString().slice(0, 10);
+      const rows = await sb("scout_events?select=id,data&order=created_at.desc");
+      const events = rows.filter((r) => r.data && r.data.rsvpOpen !== false && (r.data.dates || []).some((d) => d.date >= today)).map((r) => ({
+        id: r.id, slug: r.data.slug || "", name: r.data.name || "Pro Scout Day", location: r.data.location || "", address: r.data.address || "",
+        dates: (r.data.dates || []).filter((d) => d.date >= today).map((d) => ({ date: d.date, start: d.start, end: d.end })),
       }));
       res.status(200).json({ events });
       return;
     }
+
     // ---- the daily job (Vercel Cron, CRON_SECRET): charge the accepted players whose card is due ----------------
     if (req.method === "GET" && action === "cron") {
       if ((req.headers.authorization || "") !== `Bearer ${process.env.CRON_SECRET}`) { res.status(401).json({ error: "unauthorized" }); return; }
@@ -259,6 +290,46 @@ module.exports = async (req, res) => {
       return;
     }
     if (req.method !== "POST") { res.status(405).json({ error: "POST only" }); return; }
+
+    // ---- a scout's RSVP: on the scout list (added, or their entry updated), a confirmation to them, a note to Kevin -
+    if (action === "rsvp") {
+      if (body.website) { res.status(200).json({ ok: true }); return; } // the hidden field a bot fills in
+      const a = body.answers || {};
+      const s = {};
+      ["name", "organization", "title", "email", "phone", "notes"].forEach((k) => { s[k] = clean(a[k], k === "notes" ? 1000 : 200); });
+      s.email = s.email.toLowerCase();
+      const attendees = Math.max(1, Math.min(10, Number(a.attendees) || 1));
+      if (!s.name || !s.organization || !/^\S+@\S+\.\S+$/.test(s.email)) { res.status(400).json({ error: "Please fill in your name, team and email." }); return; }
+      const picks = (Array.isArray(body.picks) ? body.picks : []).slice(0, 10);
+      const byEvent = {};
+      for (const p of picks) {
+        const evId = clean(p.eventId, 80), date = clean(p.date, 10);
+        if (!byEvent[evId]) byEvent[evId] = await getEvent(evId);
+        if (byEvent[evId] && (byEvent[evId].data.dates || []).some((d) => d.date === date)) (byEvent[evId].picked = byEvent[evId].picked || []).push(date);
+      }
+      const evs = Object.values(byEvent).filter((e) => e && e.picked && e.picked.length);
+      if (!evs.length) { res.status(400).json({ error: "Pick at least one date you plan to attend." }); return; }
+      const now = new Date().toISOString();
+      const rsvps = evs.map((e) => ({ eventId: e.id, dates: e.picked, attendees, notes: s.notes, at: now }));
+      const found = (await sb(`scouts?select=*&data->>email=eq.${encodeURIComponent(s.email)}`))[0];
+      if (found) {
+        const d = found.data || {};
+        const keep = (d.rsvps || []).filter((r) => !rsvps.some((n) => n.eventId === r.eventId));
+        await sb(`scouts?id=eq.${encodeURIComponent(found.id)}`, { method: "PATCH", body: { data: { ...d, name: s.name || d.name, organization: s.organization || d.organization, title: s.title || d.title, phone: s.phone || d.phone, status: /outdated/i.test(d.status || "") ? "Scout" : d.status || "Scout", rsvps: [...keep, ...rsvps] } } });
+      } else {
+        await sb("scouts", { method: "POST", body: { id: `sc_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, data: { name: s.name, organization: s.organization, title: s.title, email: s.email, phone: s.phone, status: "Scout", list: mlbClub(s.organization) ? "MLB scouts" : "", note: "Added by the scout RSVP form", rsvps } } });
+      }
+      const lines = evs.map((e) => `<li><b>${esc(place(e))}</b>: ${esc(dayList(e.picked))}${e.data.address ? `<br><span style="color:#666">${esc(e.data.address)}</span>` : ""}</li>`).join("");
+      await Promise.all([
+        notify({ to: s.email, subject: `You're on the list: ${(evs[0].data.name) || "Pro Scout Day"}`,
+          html: `<p>Hi ${esc(s.name.split(" ")[0])},</p><p>Thanks for letting us know you're coming. We have you down for:</p><ul>${lines}</ul><p>We'll send the player schedule before the scout day. Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` }),
+        notify({ to: KEVIN, subject: `Scout RSVP: ${s.name} (${s.organization})`,
+          html: `<p><b>${esc(s.name)}</b>${s.title ? `, ${esc(s.title)}` : ""}, ${esc(s.organization)} is coming${attendees > 1 ? ` (${attendees} people)` : ""}:</p><ul>${lines}</ul>
+            <table style="font-size:14px">${row("Email", s.email)}${row("Phone", s.phone)}${row("Notes", s.notes)}</table><p>${found ? "They were already on the scout list (updated)." : "Added to the scout list."} <a href="${APP_URL}">Open the dashboard</a> (Scout Day tab).</p>` }),
+      ]);
+      res.status(200).json({ ok: true, events: evs.map((e) => ({ name: e.data.name, location: place(e), dates: e.picked })) });
+      return;
+    }
 
     // ---- an application ---------------------------------------------------------------------------------------
     if (action === "apply") {

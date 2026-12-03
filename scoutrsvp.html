@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DST Pro Scout Day: Scout RSVP</title>
+<meta name="description" content="RSVP to attend Dynamic Sports Training's Free Agent Pro Scout Day." />
+<link rel="icon" href="/assets/app-icon-180.png" />
+<!-- The scouts' RSVP (no sign-in): which scout day(s) and date(s) they're coming to. It goes through api/scout-day.js
+     (action "rsvp"), which adds them to the scout list (or updates their entry), emails them a confirmation and tells
+     Kevin. The scout days listed are the upcoming ones with RSVPs on (Setup in the dashboard's Scout Day tab). -->
+<style>
+  :root { --red: #c8102e; --ink: #121212; --dim: #5f6368; --line: #dcdcdc; --bg: #f3f3f1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif; color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+  a { color: var(--red); }
+  .hero { position: relative; overflow: hidden; color: #fff; background: radial-gradient(1000px 420px at 85% -10%, rgba(200,16,46,0.5), transparent 60%), linear-gradient(160deg, #0b0b0c 0%, #17171a 55%, #2a0b10 100%); padding: 26px 18px 60px; }
+  .hero::before { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(115deg, rgba(255,255,255,0.035) 0 2px, transparent 2px 22px); pointer-events: none; }
+  .hero-in { position: relative; max-width: 760px; margin: 0 auto; }
+  .hero img { height: 40px; }
+  .kicker { margin-top: 24px; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: #ffb3bf; }
+  .kicker::before { content: ""; width: 26px; height: 2px; background: var(--red); }
+  .hero h1 { margin: 10px 0 0; font-size: clamp(30px, 5.4vw, 50px); line-height: 1.05; font-weight: 800; letter-spacing: -0.02em; }
+  .hero h1 em { font-style: normal; color: var(--red); }
+  .hero p { margin: 14px 0 0; font-size: 17px; line-height: 1.5; color: #d9d9dc; max-width: 600px; }
+  main { max-width: 760px; margin: -30px auto 0; padding: 0 14px 40px; position: relative; }
+  .panel { background: #fff; border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.07); padding: 26px; margin-top: 16px; }
+  .panel h2 { margin: 0; font-size: 22px; }
+  .sec-h { margin-top: 22px; font-size: 16px; font-weight: 800; }
+  label.f { display: block; margin-top: 14px; font-weight: 600; font-size: 14px; }
+  label.f small { font-weight: 400; color: var(--dim); }
+  input[type=text], input[type=email], input[type=tel], input[type=number], textarea { width: 100%; margin-top: 6px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
+  input:focus, textarea:focus { outline: 0; border-color: var(--red); box-shadow: 0 0 0 3px rgba(200,16,46,0.14); }
+  textarea { min-height: 70px; resize: vertical; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  @media (max-width: 560px) { .row { grid-template-columns: 1fr; } .panel { padding: 22px 18px; } }
+  .ev { margin-top: 14px; padding: 14px; border: 1px solid #ececec; border-radius: 12px; }
+  .ev .loc { font-weight: 800; }
+  .ev .addr { color: var(--dim); font-size: 13px; margin-top: 2px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .opts label { position: relative; display: inline-flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; font-size: 14px; cursor: pointer; background: #fff; transition: all .15s; min-width: 200px; }
+  .opts label span { font-size: 12px; color: var(--dim); }
+  .opts input { position: absolute; opacity: 0; pointer-events: none; }
+  .opts label:has(input:checked) { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .opts label:has(input:checked) span { color: #ddd; }
+  .req { color: var(--red); }
+  button.go { margin-top: 20px; width: 100%; padding: 15px; font-size: 17px; font-weight: 800; color: #fff; background: var(--red); border: 0; border-radius: 10px; cursor: pointer; box-shadow: 0 8px 22px rgba(200,16,46,0.3); }
+  button.go:disabled { opacity: 0.6; cursor: default; }
+  .err { margin-top: 10px; color: var(--red); font-weight: 600; }
+  .done { text-align: center; padding: 36px 22px; }
+  .done p { color: var(--dim); line-height: 1.6; }
+  .hp { position: absolute; left: -9999px; }
+  footer { text-align: center; color: var(--dim); font-size: 12px; margin: 10px 0 30px; }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="hero-in">
+    <img src="/assets/dst-logo-light.png" alt="Dynamic Sports Training" />
+    <div class="kicker">Pro Scout Day · Scouts</div>
+    <h1>Come see the <em>arms.</em></h1>
+    <p>Free agent pitchers throwing bullpens and live at-bats, every pitch on TrackMan. Let us know you're coming and we'll send you the player schedule ahead of the day.</p>
+  </div>
+</header>
+<main id="main"><div class="panel">Loading…</div></main>
+<footer>Dynamic Sports Training · <a href="mailto:kevin@dynamicsportstraining.com">kevin@dynamicsportstraining.com</a></footer>
+<script>
+(function () {
+  const main = document.getElementById("main");
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const longDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  const clock = (hm) => { const [h, m] = hm.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")}${h < 12 ? "am" : "pm"}`; };
+  const message = (t, x) => { main.innerHTML = `<div class="panel done"><h2>${esc(t)}</h2><p>${x}</p></div>`; };
+  fetch("/api/scout-day?action=rsvp-events").then((r) => r.json()).then(({ events }) => {
+    if (!events || !events.length) { message("No scout days coming up", "There's no scout day to RSVP for right now. We'll email you when the next one is set, or reach us at kevin@dynamicsportstraining.com."); return; }
+    main.innerHTML = `<form class="panel" id="f" novalidate>
+      <h2>RSVP</h2>
+      <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" />
+      <div class="row">
+        <label class="f">Name <span class="req">*</span><input type="text" name="name" autocomplete="name" /></label>
+        <label class="f">Team / organization <span class="req">*</span><input type="text" name="organization" placeholder="Houston Astros" /></label>
+      </div>
+      <div class="row">
+        <label class="f">Title <small>(optional)</small><input type="text" name="title" placeholder="Area Scout" /></label>
+        <label class="f">How many from your group?<input type="number" name="attendees" min="1" max="10" value="1" /></label>
+      </div>
+      <div class="row">
+        <label class="f">Email <span class="req">*</span><input type="email" name="email" autocomplete="email" /></label>
+        <label class="f">Phone <small>(optional)</small><input type="tel" name="phone" autocomplete="tel" /></label>
+      </div>
+      <div class="sec-h">Which day(s) are you coming? <span class="req">*</span></div>
+      ${events.map((e) => `<div class="ev"><div class="loc">${esc(e.location || e.name)}</div>${e.address ? `<div class="addr">${esc(e.address)}</div>` : ""}
+        <div class="opts">${e.dates.map((d) => `<label><input type="checkbox" name="pick" value="${esc(e.id)}|${d.date}" /><b>${longDate(d.date)}</b><span>${d.start ? `${clock(d.start)} to ${clock(d.end)}` : ""}</span></label>`).join("")}</div></div>`).join("")}
+      <label class="f">Anything we should know? <small>(optional)</small><textarea name="notes" placeholder="Arriving late, players you want to see…"></textarea></label>
+      <button class="go" type="submit" id="go">RSVP</button>
+      <div class="err" id="err"></div>
+    </form>`;
+    const f = document.getElementById("f");
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = document.getElementById("err"), go = document.getElementById("go");
+      const g = (n) => (f[n] && f[n].value || "").trim();
+      const picks = [...f.querySelectorAll("[name=pick]:checked")].map((x) => { const [eventId, date] = x.value.split("|"); return { eventId, date }; });
+      const missing = [["name", "your name"], ["organization", "your team"], ["email", "your email"]].filter(([n]) => !g(n)).map(([, l]) => l);
+      if (!picks.length) missing.push("at least one date");
+      if (missing.length) { err.textContent = `Please add ${missing.join(", ")}.`; return; }
+      go.disabled = true;
+      err.textContent = "";
+      try {
+        const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "rsvp", website: f.website.value, picks, answers: { name: g("name"), organization: g("organization"), title: g("title"), email: g("email"), phone: g("phone"), attendees: g("attendees"), notes: g("notes") } }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || "Something went wrong.");
+        window.scrollTo({ top: 0 });
+        message("You're on the list", `Thanks, ${esc(g("name").split(" ")[0])}. ${(j.events || []).map((x) => `${esc(x.location)}: ${x.dates.map(longDate).join(" and ")}`).join("; ")}. A confirmation is on its way to your email, and we'll send the player schedule before the day.`);
+      } catch (x) { err.textContent = x.message; go.disabled = false; }
+    });
+  }).catch(() => message("Couldn't load", "The page didn't load. Please refresh, or email kevin@dynamicsportstraining.com."));
+})();
+</script>
+</body>
+</html>

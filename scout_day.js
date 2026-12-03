@@ -150,15 +150,15 @@
                 <Applications key={g.ev.id} ev={g.ev} apps={g.apps} reload={load} />
               </div>
             ))}
-            {tab === "scouts" && <Scouts scouts={scouts} reload={load} />}
+            {tab === "scouts" && <Scouts scouts={scouts} events={events} reload={load} />}
           </React.Fragment>
         )}
         {ev && (
           <React.Fragment>
             <div className="sd-tabs">{tabs.map(([k, l]) => <button key={k} className={`btn btn-small-grey ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>)}</div>
             {tab === "apps" && <Applications key={ev.id} ev={ev} apps={evApps} reload={load} />}
-            {tab === "schedule" && <Schedule key={ev.id} ev={ev} apps={evApps} reload={load} />}
-            {tab === "scouts" && <Scouts scouts={scouts} reload={load} />}
+            {tab === "schedule" && <Schedule key={ev.id} ev={ev} apps={evApps} scouts={scouts} reload={load} />}
+            {tab === "scouts" && <Scouts scouts={scouts} events={events} reload={load} />}
             {tab === "setup" && <Setup key={ev.id} ev={ev} events={events} onSave={saveEvent} onNew={() => saveEvent(BLANK_EVENT(ev.data))} />}
           </React.Fragment>
         )}
@@ -177,6 +177,8 @@
         {ev.data.open && othersOpen > 0 && <span className="sd-dim" title={`${location.origin}/scoutday lets players pick between the open scout days`}>+{othersOpen} other open</span>}
         <a href={url} target="_blank" rel="noreferrer">{url.replace(/^https?:\/\//, "")}</a>
         <button className="btn-link" onClick={() => { navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy link"}</button>
+        <span className="sd-dim">·</span>
+        <a href="/scoutrsvp" target="_blank" rel="noreferrer" title={ev.data.rsvpOpen === false ? "RSVPs are off for this scout day (Setup)" : "The scouts' RSVP form"}>Scout RSVP{ev.data.rsvpOpen === false ? " (off)" : ""}</a>
       </span>
     );
   }
@@ -191,6 +193,13 @@
     const dates = ev.data.dates || [];
     const setStatus = async (a, status) => {
       await db().from("scout_applications").update({ status, updated_at: new Date().toISOString() }).eq("id", a.id);
+      reload();
+    };
+    // declined applications, gone for good (nothing in Stripe changes: a declined player was never charged)
+    const removeApps = async (list) => {
+      if (!list.length || !window.confirm(list.length === 1 ? `Delete ${list[0].data.fullName}'s declined application for good? This can't be undone.` : `Delete all ${list.length} declined applications for good? This can't be undone.`)) return;
+      const { error } = await db().from("scout_applications").delete().in("id", list.map((a) => a.id)).eq("status", "declined");
+      if (error) window.alert(error.message);
       reload();
     };
     const me = ((window.AthleteStore && window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "").toLowerCase();
@@ -237,6 +246,7 @@
             <option value="all">All ({apps.length})</option>
             {Object.keys(STATUS).filter((k) => counts[k]).map((k) => <option key={k} value={k}>{STATUS[k][0]} ({counts[k]})</option>)}
           </select>
+          {counts.declined > 0 && <button className="btn-link sd-del" onClick={() => removeApps(apps.filter((a) => a.status === "declined"))}>Delete {counts.declined} declined</button>}
           {apps.length > 0 && <button className="btn-link" onClick={() => downloadCsv([{ ev, apps }], `scout-day-applicants-${slugify(placeOf(ev)) || "list"}`)}>Download list (CSV)</button>}
         </div>
         {!apps.length && <div className="empty-state">No applications yet. Once applications are open (Setup), the public link takes them.</div>}
@@ -278,6 +288,7 @@
                       {["pending", "card_pending", "payment_due"].includes(a.status) && <button className="btn-link" onClick={() => setStatus(a, "declined")}>Decline</button>}
                       {a.status === "accepted" && <button className="btn-link" title="Takes them off the list (refunds are done in Stripe)" onClick={() => { if (window.confirm(`Mark ${d.fullName} as withdrawn? Any refund is done in Stripe.`)) setStatus(a, "withdrawn"); }}>Withdraw</button>}
                       {["declined", "withdrawn"].includes(a.status) && <button className="btn-link" onClick={() => setStatus(a, d.stripe && d.stripe.paymentMethod ? "pending" : d.dst ? "accepted" : "card_pending")}>Undo</button>}
+                      {a.status === "declined" && <button className="btn-link sd-del" onClick={() => removeApps([a])}>Delete</button>}
                     </td>
                   </tr>
                   {note && note.id === a.id && <tr><td colSpan={9} className="sd-note">{note.text}{note.url && <> <a href={note.url} target="_blank" rel="noreferrer">Payment link</a> <button className="btn-link" onClick={() => navigator.clipboard.writeText(note.url)}>Copy</button></>}</td></tr>}
@@ -303,7 +314,7 @@
   }
 
   // ---- Schedule -------------------------------------------------------------------------------------------------
-  function Schedule({ ev, apps, reload }) {
+  function Schedule({ ev, apps, scouts, reload }) {
     const dates = ev.data.dates || [];
     const [date, setDate] = useState(dates[0] ? dates[0].date : "");
     const [copied, setCopied] = useState(false);
@@ -377,55 +388,97 @@
         </table>
         {unplaced.length > 0 && <div className="sd-dim" style={{ marginTop: 8 }}>Not in a slot yet: {unplaced.map((a) => a.data.fullName).join(", ")}</div>}
         <div className="sd-dim" style={{ marginTop: 6 }}>★ a time the player asked for</div>
+        {(() => {
+          // the scouts who RSVP'd for this date (the scout RSVP form, /scoutrsvp)
+          const coming = (scouts || []).map((s) => ({ s, r: (s.data.rsvps || []).find((r) => r.eventId === ev.id && (r.dates || []).includes(date)) })).filter((x) => x.r);
+          const heads = coming.reduce((n, x) => n + (Number(x.r.attendees) || 1), 0);
+          return (
+            <div className="sd-group">
+              <h3>Scouts coming: {coming.length}{heads > coming.length ? ` (${heads} people)` : ""}</h3>
+              {!coming.length && <div className="sd-dim">No RSVPs for this date yet. Scouts RSVP at {location.origin.replace(/^https?:\/\//, "")}/scoutrsvp.</div>}
+              {coming.length > 0 && (
+                <table className="sd-table">
+                  <thead><tr><th>Name</th><th>Organization</th><th>Email</th><th>Phone</th><th>Group</th><th>Notes</th></tr></thead>
+                  <tbody>{coming.map(({ s, r }) => <tr key={s.id}><td>{s.data.name}{s.data.title ? <div className="sd-dim">{s.data.title}</div> : null}</td><td>{s.data.organization}</td><td>{s.data.email}</td><td>{s.data.phone}</td><td>{r.attendees || 1}</td><td className="sd-dim">{r.notes}</td></tr>)}</tbody>
+                </table>
+              )}
+            </div>
+          );
+        })()}
       </div>
     );
   }
 
   // ---- Scouts ---------------------------------------------------------------------------------------------------
-  function Scouts({ scouts, reload }) {
+  // The contact lists, kept apart (MLB scouts, scouting directors, NPB, KBO, independent managers and pitching
+  // coaches, agents): filter to one and Copy emails gives just that list. Scouts who RSVP on /scoutrsvp land here
+  // with the days they're coming. "Outdated" or "Bounced" entries stay for the record but aren't copied.
+  const LISTS = ["MLB scouts", "MLB scouting directors", "NPB (Japan)", "KBO (Korea)", "Independent managers", "Independent pitching coaches", "Agents & industry", "Other"];
+  const MLB_CLUBS = /diamondbacks|athletics|braves|orioles|red sox|cubs|white sox|reds\b|guardians|rockies|tigers|astros|royals|angels|dodgers|marlins|brewers|twins|mets\b|yankees|phillies|pirates|padres|giants|mariners|cardinals|rays\b|rangers|blue jays|nationals/i;
+  const listOf = (s) => s.data.list || (/industry/i.test(s.data.status || "") ? "Agents & industry" : /kbo|lions \(/i.test(s.data.organization || "") ? "KBO (Korea)" : MLB_CLUBS.test(s.data.organization || "") ? "MLB scouts" : "Other");
+  const inactive = (s) => /outdated|bounced/i.test(s.data.status || "");
+  function Scouts({ scouts, events, reload }) {
     const [paste, setPaste] = useState("");
+    const [pasteList, setPasteList] = useState("MLB scouts");
     const [msg, setMsg] = useState("");
     const [q, setQ] = useState("");
+    const [list, setList] = useState("");
+    const [copied, setCopied] = useState(false);
+    const evName = (id) => { const e = (events || []).find((x) => x.id === id); return e ? placeOf(e) : "Scout day"; };
     // pasted rows: a CSV with Name, Organization, Email, Status, Note (the scout list's own columns), or just emails
     const addPasted = async () => {
       const have = new Set(scouts.map((s) => (s.data.email || "").toLowerCase()));
       const rows = paste.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).filter((l) => !/^name\s*,/i.test(l));
       const recs = [];
       rows.forEach((l) => {
-        const cells = l.split(",").map((c) => c.trim());
+        const cells = l.split(/,|\t/).map((c) => c.trim());
         const email = (cells.find((c) => /\S+@\S+\.\S+/.test(c)) || "").replace(/^.*<|>.*$/g, "").toLowerCase();
         if (!email || have.has(email)) return;
         have.add(email);
         const [name, organization, , status, note] = cells.length >= 3 ? cells : ["", "", email];
-        recs.push({ id: newId("sc"), data: { name: name || "", organization: organization || "", email, status: status || "Scout", note: note || "" } });
+        recs.push({ id: newId("sc"), data: { name: name || "", organization: organization || "", email, status: status || "Scout", note: note || "", list: pasteList } });
       });
       if (!recs.length) { setMsg("Nothing new to add (no new email addresses)."); return; }
       const { error } = await db().from("scouts").insert(recs);
-      setMsg(error ? error.message : `Added ${recs.length}.`);
+      setMsg(error ? error.message : `Added ${recs.length} to ${pasteList}.`);
       setPaste("");
       reload();
     };
-    const remove = async (s) => { if (window.confirm(`Take ${s.data.email} off the scout list?`)) { await db().from("scouts").delete().eq("id", s.id); reload(); } };
-    const shown = scouts.filter((s) => !q || [s.data.name, s.data.organization, s.data.email].join(" ").toLowerCase().includes(q.toLowerCase()));
-    const active = scouts.filter((s) => !/outdated/i.test(s.data.status || ""));
+    const save = async (s, patch) => { await db().from("scouts").update({ data: { ...s.data, ...patch } }).eq("id", s.id); reload(); };
+    const remove = async (s) => { if (window.confirm(`Take ${s.data.email} off the scout list for good?`)) { await db().from("scouts").delete().eq("id", s.id); reload(); } };
+    const counts = {};
+    scouts.forEach((s) => { counts[listOf(s)] = (counts[listOf(s)] || 0) + 1; });
+    const inList = scouts.filter((s) => !list || listOf(s) === list);
+    const shown = inList.filter((s) => !q || [s.data.name, s.data.organization, s.data.email, s.data.title].join(" ").toLowerCase().includes(q.toLowerCase()));
+    const active = inList.filter((s) => !inactive(s) && s.data.email);
     return (
       <div>
         <div className="sd-summary">
+          <button className={`sd-pill ${!list ? "on" : ""}`} onClick={() => setList("")}>All ({scouts.length})</button>
+          {LISTS.filter((l) => counts[l] || l === list).map((l) => <button key={l} className={`sd-pill ${list === l ? "on" : ""}`} onClick={() => setList(l)}>{l} ({counts[l] || 0})</button>)}
+        </div>
+        <div className="sd-summary">
           <input className="facility-search" value={q} placeholder="Search scouts" onChange={(e) => setQ(e.target.value)} />
-          <button className="btn btn-secondary" onClick={() => navigator.clipboard.writeText(active.map((s) => s.data.email).join(", "))}>Copy {active.length} emails</button>
+          <button className="btn btn-secondary" title="Not the Outdated or Bounced ones" onClick={() => { navigator.clipboard.writeText(active.map((s) => s.data.email).join(", ")); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : `Copy ${active.length} ${list ? `${list} ` : ""}emails`}</button>
+          <a className="btn-link" href="/scoutrsvp" target="_blank" rel="noreferrer">Scout RSVP form ↗</a>
         </div>
         <table className="sd-table">
-          <thead><tr><th>Name</th><th>Organization</th><th>Email</th><th>Status</th><th>Note</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>Organization</th><th>Email</th><th>List</th><th>Status</th><th>Coming</th><th>Note</th><th></th></tr></thead>
           <tbody>
             {shown.map((s) => (
-              <tr key={s.id} className={/outdated/i.test(s.data.status || "") ? "sd-faded" : ""}>
-                <td>{s.data.name}</td><td>{s.data.organization}</td><td>{s.data.email}</td><td>{s.data.status}</td><td className="sd-dim">{s.data.note}</td>
+              <tr key={s.id} className={inactive(s) ? "sd-faded" : ""}>
+                <td>{s.data.name}{s.data.title ? <div className="sd-dim">{s.data.title}</div> : null}</td><td>{s.data.organization}</td><td>{s.data.email}{s.data.phone ? <div className="sd-dim">{s.data.phone}</div> : null}</td>
+                <td><select value={listOf(s)} onChange={(e) => save(s, { list: e.target.value })}>{LISTS.map((l) => <option key={l}>{l}</option>)}</select></td>
+                <td><select value={inactive(s) ? (/bounced/i.test(s.data.status) ? "Bounced" : "Outdated") : s.data.status || "Scout"} onChange={(e) => save(s, { status: e.target.value })}>{["Scout", "Industry", "Check", "Bounced", "Outdated"].map((x) => <option key={x}>{x}</option>)}</select></td>
+                <td>{(s.data.rsvps || []).map((r) => <div key={r.eventId} className="sd-rsvp">{evName(r.eventId)}: {(r.dates || []).map(shortDate).join(", ")}{r.attendees > 1 ? ` (${r.attendees})` : ""}</div>)}</td>
+                <td className="sd-dim">{s.data.note}</td>
                 <td><button className="btn-link" onClick={() => remove(s)}>Remove</button></td>
               </tr>
             ))}
           </tbody>
         </table>
-        <div className="facility-field wide" style={{ marginTop: 14 }}><span>Add scouts: paste rows (Name, Organization, Email, Status, Note) or just email addresses, one per line</span>
+        <div className="facility-field wide" style={{ marginTop: 14 }}><span>Add contacts: paste rows (Name, Organization, Email, Status, Note) or just email addresses, one per line, into</span>
+          <select value={pasteList} onChange={(e) => setPasteList(e.target.value)} style={{ maxWidth: 260 }}>{LISTS.map((l) => <option key={l}>{l}</option>)}</select>
           <textarea rows={4} value={paste} onChange={(e) => setPaste(e.target.value)} />
           <div><button className="btn" disabled={!paste.trim()} onClick={addPasted}>Add</button> <span className="sd-dim">{msg}</span></div>
         </div>
@@ -459,6 +512,8 @@
         </div>
         <label className="facility-field"><span>Applications</span>
           <select value={d.open ? "1" : ""} onChange={(e) => set("open", !!e.target.value)}><option value="">Closed</option><option value="1">Open (the public link takes applications)</option></select></label>
+        <label className="facility-field"><span>Scout RSVPs (/scoutrsvp)</span>
+          <select value={d.rsvpOpen === false ? "" : "1"} onChange={(e) => set("rsvpOpen", !!e.target.value)}><option value="1">On (scouts can RSVP for its dates)</option><option value="">Off</option></select></label>
         <div className="facility-field wide"><span>Dates</span>
           <table className="sd-table">
             <thead><tr><th>Date</th><th>Start</th><th>End</th><th>Slot (min)</th><th>Spots</th><th></th></tr></thead>
@@ -477,7 +532,9 @@
           </table>
           <button className="btn-link" onClick={() => set("dates", [...(d.dates || []), { date: "", start: "10:00", end: "13:00", slotMinutes: 15, capacity: 12 }])}>+ Date</button>
         </div>
-        <label className="facility-field wide"><span>What the application says at the top</span><textarea rows={7} value={d.intro || ""} onChange={(e) => set("intro", e.target.value)} /></label>
+        <label className="facility-field wide"><span>Headline on the application page <small className="sd-dim">(blank: “Get in front of pro scouts.”)</small></span><input value={d.headline || ""} placeholder="Get in front of pro scouts." onChange={(e) => set("headline", e.target.value)} /></label>
+        <label className="facility-field wide"><span>The pitch under it <small className="sd-dim">(blank: the standard one about TrackMan, video and pro clubs)</small></span><textarea rows={2} value={d.pitch || ""} placeholder="One session in front of the people who sign players. Every pitch tracked on TrackMan, filmed, and sent to pro clubs, so your stuff gets seen even by the teams that can't be there." onChange={(e) => set("pitch", e.target.value)} /></label>
+        <label className="facility-field wide"><span>The details (under How it works)</span><textarea rows={7} value={d.intro || ""} onChange={(e) => set("intro", e.target.value)} /></label>
         <div className="facility-form-actions">
           <button className="btn" disabled={saved || slugTaken} onClick={async () => { if (await onSave({ id: ev.id, data: { ...d, dates: (d.dates || []).filter((x) => x.date).sort((a, b) => a.date.localeCompare(b.date)) } })) setSaved(true); }}>{saved ? "Saved" : "Save"}</button>
           <button className="btn-link" style={{ marginLeft: "auto" }} title="Another location or another year: its own dates, link, applications and schedule" onClick={onNew}>+ New scout day (another location)</button>
@@ -502,6 +559,8 @@
 .scout-day .sd-pill { padding: 3px 10px; border-radius: 12px; background: rgba(127,127,127,0.15); font-size: 13px; border: 0; color: inherit; cursor: pointer; }
 .scout-day .sd-pill.on { outline: 2px solid var(--accent, #b3181f); }
 .scout-day .sd-group { margin-top: 18px; }
+.scout-day .sd-rsvp { font-size: 12px; white-space: nowrap; }
+.scout-day .sd-del { color: #b91c1c; }
 .scout-day .sd-ask { color: #c8102e; font-size: 12px; font-weight: 600; max-width: 260px; margin-top: 3px; }
 .scout-day .sd-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
 .scout-day .sd-checks label { display: inline-flex; gap: 5px; align-items: center; }
