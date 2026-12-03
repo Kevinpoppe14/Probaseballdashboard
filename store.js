@@ -237,7 +237,14 @@
   // every remaining page can be requested up front instead of one round trip at a time — each one
   // still goes through dbLimit, though, alongside every other table's own fetch, so this can't be
   // the thing that re-creates the connection-pool pileup it's meant to avoid.
-  async function fetchTable(table) {
+  // `source` reads the rows from a view instead (force_tests_slim, see fetchSlim), falling back to the table itself
+  // if that isn't there.
+  async function fetchTable(table, source) {
+    if (source) {
+      const rows = await fetchSlim(source);
+      if (rows) return rows;
+      console.error(`AthleteStore: ${source} didn't load — loading ${table} in full instead`);
+    }
     const PAGE_SIZE = 1000;
     const first = await withRetry(
       () => dbLimit(() => sb().from(table).select("*", { count: "exact" }).range(0, PAGE_SIZE - 1)),
@@ -261,6 +268,25 @@
       });
     }
     return all;
+  }
+
+  // A view that builds each row (force_tests_slim trims the raw Hawkin record) is read page after page from the last
+  // id, not by offset: with an offset, Postgres builds every skipped row too, so each page costs more than the one
+  // before. One page at a time; null if the view can't be read (not set up yet), for the caller to fall back.
+  async function fetchSlim(view) {
+    const PAGE_SIZE = 1000;
+    let all = [], last = null;
+    for (;;) {
+      const page = await withRetry(
+        () => dbLimit(() => { const q = sb().from(view).select("*").order("id").limit(PAGE_SIZE); return last == null ? q : q.gt("id", last); }),
+        `load ${view} (after ${last || "start"})`
+      );
+      if (page.error) return all.length ? (console.error(`AthleteStore: giving up partway through ${view} — some rows may be missing this session`, page.error), all) : null;
+      const rows = page.data || [];
+      all = all.concat(rows);
+      if (rows.length < PAGE_SIZE) return all;
+      last = rows[rows.length - 1].id;
+    }
   }
 
   // Pushes everything currently in `state` up to Supabase in one shot — used exactly once, the
@@ -307,7 +333,9 @@
     const localSnapshot = state;
     const [athletes, forceTests, bodyComp, manualWellness, notes, playerPlans, periodization, periodTemplates, assessments, appMeta, profiles, offseasonFacilityRows, programRows, exerciseRows, linkRows, logRows, overrideRows, equipmentRows] =
       await Promise.all([
-        fetchTable("athletes"), fetchTable("force_tests"), fetchTable("body_comp"),
+        // force tests without most of their raw Hawkin record (supabase/migration_037_force_tests_slim.sql): the
+        // full table had grown past 30 MB and made sign-in slow
+        fetchTable("athletes"), fetchTable("force_tests", "force_tests_slim"), fetchTable("body_comp"),
         fetchTable("manual_wellness"), fetchTable("notes"), fetchTable("player_plans"),
         fetchTable("periodization"), fetchTable("period_templates"), fetchTable("assessments"),
         fetchTable("app_meta"), fetchTable("profiles"), fetchTable("offseason_facilities"), fetchTable("programs"), fetchTable("exercises"),
@@ -539,8 +567,9 @@
     // are a rare admin action, not something that happens on every save.
     syncDelete("athletes", mergeId);
     syncDeletePeriodization(mergeId);
-    state.forceTests.filter((e) => e.athleteId === keepId).forEach((e) => syncInsert("force_tests", randomId(), keepId, e));
-    syncDeleteByAthlete("force_tests", mergeId);
+    // the merged profile's force tests move over row by row, read back in full first: what's in memory carries only
+    // part of each raw Hawkin record (force_tests_slim), and re-inserting keepId's own tests would double them
+    moveForceTests(mergeId, keepId);
     state.bodyComp.filter((e) => e.athleteId === keepId).forEach((e) => syncInsert("body_comp", randomId(), keepId, e));
     syncDeleteByAthlete("body_comp", mergeId);
     syncDeleteByAthlete("manual_wellness", mergeId);
@@ -576,6 +605,23 @@
     return record;
   }
 
+  async function moveForceTests(fromId, toId) {
+    try {
+      let rows = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await sb().from("force_tests").select("id,data").eq("athlete_id", String(fromId)).order("id").range(from, from + 999);
+        if (error) throw error;
+        rows = rows.concat(data || []);
+        if (!data || data.length < 1000) break;
+      }
+      for (let i = 0; i < rows.length; i += 200) {
+        const batch = rows.slice(i, i + 200).map((r) => ({ id: r.id, athlete_id: String(toId), data: { ...r.data, athleteId: toId } }));
+        const { error } = await sb().from("force_tests").upsert(batch);
+        if (error) throw error;
+      }
+    } catch (e) { logSyncError(`move force_tests ${fromId} -> ${toId}`, e); }
+  }
+
   function addForceTest(entry) {
     const record = { ...entry };
     state.forceTests.push(record);
@@ -602,7 +648,9 @@
     const rowId = rec && forceRowIds.get(rec);
     if (!rec || !rowId) return false;
     const list = await readRemovedForceTests(); // read fresh, so two coaches removing at once both stick
-    list.push({ rowId, athleteId: rec.athleteId, date: rec.date, removedAt: new Date().toISOString(), by: by || "", record: rec });
+    // the copy kept is the full saved record (what's in memory has only part of the raw Hawkin record)
+    const { data: full } = await sb().from("force_tests").select("data").eq("id", String(rowId)).maybeSingle();
+    list.push({ rowId, athleteId: rec.athleteId, date: rec.date, removedAt: new Date().toISOString(), by: by || "", record: (full && full.data) || rec });
     const { error: metaErr } = await sb().from("app_meta").upsert({ key: "removedForceTests", value: list });
     if (metaErr) throw metaErr;
     const { error } = await sb().from("force_tests").delete().eq("id", String(rowId));
