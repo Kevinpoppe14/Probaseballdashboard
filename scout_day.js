@@ -700,7 +700,7 @@
           <div className="sd-compose">
             <label className="facility-field wide"><span>Subject</span><input value={t.subject} onChange={(e) => setT("subject", e.target.value)} /></label>
             <label className="facility-field wide"><span>Message <small className="sd-dim">({"{first}"} becomes their first name, {"{players}"} the players accepted so far)</small></span><textarea rows={16} value={t.message} onChange={(e) => setT("message", e.target.value)} /></label>
-            <div className="sd-dim">Under the message: a <b>{list === "scouts" ? "RSVP" : "Apply now"}</b> button to <a href={link} target="_blank" rel="noreferrer">{link.replace(/^https?:\/\//, "")}</a>, then "Kevin Poppe, Dynamic Sports Training".</div>
+            <div className="sd-dim">Under the message: a <b>{list === "scouts" ? "RSVP" : "Apply now"}</b> button to <a href={link} target="_blank" rel="noreferrer">{link.replace(/^https?:\/\//, "")}</a>, "Add to your calendar" links for each date, then "Kevin Poppe, Dynamic Sports Training".</div>
             <div className="sd-summary" style={{ marginTop: 6 }}>
               <button className="btn btn-secondary" onClick={() => setPreview(!preview)}>{preview ? "Hide preview" : "Preview"}</button>
               <button className="btn btn-secondary" onClick={saveTemplate} title="Use this subject and message for this list from now on">Save as template</button>
@@ -712,6 +712,9 @@
                 <b>{fill(t.subject, going[0] && going[0].name)}</b>
                 <div className="sd-previewbody">{fill(t.message, going[0] && going[0].name)}</div>
                 <div><span className="sd-previewbtn">{list === "scouts" ? "RSVP" : "Apply now"}</span></div>
+                {(ev.data.dates || []).length > 0 && (
+                  <div className="sd-previewcal"><b>Add to your calendar</b>{(ev.data.dates || []).map((d) => <div key={d.date}>{longDate(d.date)}: <u>Google Calendar</u> · <u>Apple / Outlook</u></div>)}</div>
+                )}
                 <div>Kevin Poppe<br />Dynamic Sports Training</div>
               </div>
             )}
@@ -813,6 +816,7 @@
 .scout-day .sd-compose textarea { width: 100%; font: inherit; }
 .scout-day .sd-preview { border: 1px solid rgba(128,128,128,0.35); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
 .scout-day .sd-previewbody { white-space: pre-wrap; line-height: 1.5; }
+.scout-day .sd-previewcal { padding: 10px 12px; border-radius: 8px; background: rgba(128,128,128,0.12); font-size: 13px; line-height: 1.6; }
 .scout-day .sd-previewbtn { display: inline-block; background: #c8102e; color: #fff; font-weight: 700; padding: 9px 18px; border-radius: 6px; }
 .scout-day .sd-sendbtn { margin-top: 6px; padding: 12px; font-size: 15px; font-weight: 700; }
 .scout-day .sd-addslot { display: inline-flex; gap: 6px; align-items: center; }

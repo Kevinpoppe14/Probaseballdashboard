@@ -143,6 +143,36 @@ const longDay = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US"
 const dayList = (dates) => (dates || []).map(longDay).join(" and ");
 const chargeDay = (iso) => new Date(iso).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "America/Chicago" });
 
+// ---- "Add to your calendar" in the emails: a Google Calendar link and an .ics file (Apple, Outlook) per date, the
+// file with a reminder the day before. Times are the scout day's local time: Arizona's own, Central otherwise (or
+// the scout day's timeZone, if one is set).
+const tzOf = (ev) => (ev && ev.data.timeZone) || (/\b(AZ|Arizona)\b/i.test(`${ev && ev.data.location} ${ev && ev.data.address}`) ? "America/Phoenix" : "America/Chicago");
+// a wall-clock time in a time zone, as a UTC Date
+const zoned = (date, hm, tz) => {
+  const [y, m, d] = date.split("-").map(Number), [h, mi] = String(hm || "10:00").split(":").map(Number);
+  const guess = Date.UTC(y, m - 1, d, h, mi);
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
+  const shown = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  return new Date(guess - (shown - guess));
+};
+const utcStamp = (dt) => dt.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+const dayOf = (ev, date) => ((ev && ev.data.dates) || []).find((x) => x.date === date) || { date, start: "10:00", end: "13:00" };
+const calTitle = (ev) => `${(ev && ev.data.name) || "Pro Scout Day"} (DST)`;
+const calWhere = (ev) => [ev && ev.data.location, ev && ev.data.address].filter(Boolean).join(", ");
+const gcalUrl = (ev, date) => {
+  const x = dayOf(ev, date), tz = tzOf(ev);
+  return `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: "TEMPLATE", text: calTitle(ev), dates: `${utcStamp(zoned(date, x.start, tz))}/${utcStamp(zoned(date, x.end || "13:00", tz))}`, location: calWhere(ev), details: `Dynamic Sports Training · ${APP_URL}` })}`;
+};
+const icsUrl = (ev, date) => `${APP_URL}/api/scout-day?action=ics&e=${encodeURIComponent(ev.id)}&d=${date}`;
+// the dates (YYYY-MM-DD) still to come, each with both links
+const calendarHtml = (ev, dates) => {
+  const today = new Date().toISOString().slice(0, 10);
+  const list = (dates || []).filter((d) => d >= today);
+  if (!ev || !list.length) return "";
+  return `<p style="margin:18px 0;padding:12px 14px;background:#f5f5f5;border-radius:8px;font-size:14px"><b>Add to your calendar</b><br>${list.map((d) =>
+    `${esc(longDay(d))}: <a href="${esc(gcalUrl(ev, d))}">Google Calendar</a> · <a href="${esc(icsUrl(ev, d))}">Apple / Outlook</a>`).join("<br>")}</p>`;
+};
+
 // Kevin, plus every coach with a location on their coach record (the athletes table, rosterGroup "coaches"): all of
 // them, or only those at the scout day's "notify" locations when it has some set
 const staffFor = async (ev) => {
@@ -192,7 +222,7 @@ const tellAccepted = (ev, app, fee, chargeAt, token) => {
   return notify({
     to: d.email, replyTo: INFO,
     subject: `You're accepted: ${(ev && ev.data.name) || "Pro Scout Day"}`,
-    html: `<p>Hi ${esc(first)},</p><p>You're accepted for the ${esc((ev && ev.data.name) || "Pro Scout Day")} at ${where} on <b>${esc(dayList(d.dates))}</b>.</p>${pay}
+    html: `<p>Hi ${esc(first)},</p><p>You're accepted for the ${esc((ev && ev.data.name) || "Pro Scout Day")} at ${where} on <b>${esc(dayList(d.dates))}</b>.</p>${pay}${calendarHtml(ev, d.dates)}
       <p>We'll send your time before the scout day. Time slots aren't guaranteed, but we take your preferences into account${/Live|Half/.test(d.pitchType || "") ? ", and live at-bats depend on hitters being available that day" : ""}.</p>
       <p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>`,
   });
@@ -265,6 +295,25 @@ module.exports = async (req, res) => {
       res.status(200).json({ events, mlbOrgs });
       return;
     }
+    // ---- a scout day date as a calendar file (the "Apple / Outlook" link in the emails), reminder the day before ----
+    if (req.method === "GET" && action === "ics") {
+      const ev = await getEvent(clean(req.query.e, 60));
+      const date = clean(req.query.d, 10);
+      if (!ev || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !(ev.data.dates || []).some((x) => x.date === date)) { res.status(404).send("Not found"); return; }
+      const x = dayOf(ev, date), tz = tzOf(ev);
+      const t = (s) => String(s || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+      const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Dynamic Sports Training//Pro Scout Day//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+        "BEGIN:VEVENT", `UID:${ev.id}-${date}@dynamicsportstraining.com`, `DTSTAMP:${utcStamp(new Date())}`,
+        `DTSTART:${utcStamp(zoned(date, x.start, tz))}`, `DTEND:${utcStamp(zoned(date, x.end || "13:00", tz))}`,
+        `SUMMARY:${t(calTitle(ev))}`, `LOCATION:${t(calWhere(ev))}`, `DESCRIPTION:${t(`Dynamic Sports Training · ${APP_URL}`)}`,
+        "BEGIN:VALARM", "TRIGGER:-P1D", "ACTION:DISPLAY", `DESCRIPTION:${t(`Tomorrow: ${calTitle(ev)}`)}`, "END:VALARM",
+        "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+      res.setHeader("Content-Type", "text/calendar; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="scout-day-${date}.ics"`);
+      res.status(200).send(ics);
+      return;
+    }
+
     // ---- scouts: the scout days they can RSVP for (upcoming, RSVPs not turned off) --------------------------------
     if (req.method === "GET" && action === "rsvp-events") {
       const today = new Date().toISOString().slice(0, 10);
@@ -323,7 +372,7 @@ module.exports = async (req, res) => {
       const lines = evs.map((e) => `<li><b>${esc(place(e))}</b>: ${esc(dayList(e.picked))}${e.data.address ? `<br><span style="color:#666">${esc(e.data.address)}</span>` : ""}</li>`).join("");
       await Promise.all([
         notify({ to: s.email, subject: `You're on the list: ${(evs[0].data.name) || "Pro Scout Day"}`,
-          html: `<p>Hi ${esc(s.name.split(" ")[0])},</p><p>Thanks for letting us know you're coming. We have you down for:</p><ul>${lines}</ul><p>We'll send the player schedule before the scout day. Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` }),
+          html: `<p>Hi ${esc(s.name.split(" ")[0])},</p><p>Thanks for letting us know you're coming. We have you down for:</p><ul>${lines}</ul>${evs.map((e) => calendarHtml(e, e.picked)).join("")}<p>We'll send the player schedule before the scout day. Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` }),
         notify({ to: KEVIN, subject: `Scout RSVP: ${s.name} (${s.organization})`,
           html: `<p><b>${esc(s.name)}</b>${s.title ? `, ${esc(s.title)}` : ""}, ${esc(s.organization)} is coming${attendees > 1 ? ` (${attendees} people)` : ""}:</p><ul>${lines}</ul>
             <table style="font-size:14px">${row("Email", s.email)}${row("Phone", s.phone)}${row("Notes", s.notes)}</table><p>${found ? "They were already on the scout list (updated)." : "Added to the scout list."} <a href="${APP_URL}">Open the dashboard</a> (Scout Day tab).</p>` }),
@@ -528,7 +577,7 @@ module.exports = async (req, res) => {
           .replace(/https?:\/\/[^\s<"]+[^\s<".,;:!?)]/g, (u) => `<a href="${u}">${u}</a>`); // a link typed in the message works
         try {
           await sendMail({ to: p.email, replyTo: list === "scouts" ? KEVIN : INFO, subject: subject.replace(/\{first\}/g, first),
-            html: `${body1}<p style="margin:22px 0"><a href="${link}" style="background:#c8102e;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px;display:inline-block">${button}</a></p>
+            html: `${body1}<p style="margin:22px 0"><a href="${link}" style="background:#c8102e;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px;display:inline-block">${button}</a></p>${calendarHtml(ev, (ev.data.dates || []).map((x) => x.date))}
               <p style="font-size:13px;color:#666">Or open ${esc(link)}</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
           sent.push(p.email);
         } catch (e) { failed.push({ email: p.email, error: e.message }); }
