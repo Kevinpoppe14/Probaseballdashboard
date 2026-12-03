@@ -24,8 +24,10 @@
     const out = [], step = Number(d.slotMinutes) || 15;
     const [sh, sm] = (d.start || "10:00").split(":").map(Number), [eh, em] = (d.end || "13:00").split(":").map(Number);
     for (let t = sh * 60 + sm; t + step <= eh * 60 + em; t += step) out.push(`${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`);
-    return out;
+    // plus any slots added by hand in the Schedule tab
+    return [...new Set([...out, ...(d.extraSlots || [])])].sort();
   };
+  const addMinutes = (hm, n) => { const [h, m] = hm.split(":").map(Number), t = h * 60 + m + n; return `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
   const newId = (p) => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
   const DEFAULT_INTRO = "We will have two Free Agent Pro Scout Days. Current DST athletes are registered free of charge but still need to fill out this application. All other athletes have a registration fee of $500 per date, charged only if your application is accepted. We send a pitch repertoire report and video to all pro teams, and you get a copy to share as you wish.\n\nPitchers get 30 pitches to showcase their stuff in a bullpen. Live at-bats are (6) 5-pitch at-bats. Half and half is 15 pitches followed by 3 at-bats.\n\nQuestions? Email kevin@dynamicsportstraining.com.";
   const NEW_EVENT = () => ({
@@ -157,7 +159,7 @@
           <React.Fragment>
             <div className="sd-tabs">{tabs.map(([k, l]) => <button key={k} className={`btn btn-small-grey ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>)}</div>
             {tab === "apps" && <Applications key={ev.id} ev={ev} apps={evApps} reload={load} />}
-            {tab === "schedule" && <Schedule key={ev.id} ev={ev} apps={evApps} scouts={scouts} reload={load} />}
+            {tab === "schedule" && <Schedule key={ev.id} ev={ev} apps={evApps} scouts={scouts} reload={load} saveEvent={saveEvent} />}
             {tab === "scouts" && <Scouts scouts={scouts} events={events} reload={load} />}
             {tab === "setup" && <Setup key={ev.id} ev={ev} events={events} onSave={saveEvent} onNew={() => saveEvent(BLANK_EVENT(ev.data))} />}
           </React.Fragment>
@@ -314,13 +316,24 @@
   }
 
   // ---- Schedule -------------------------------------------------------------------------------------------------
-  function Schedule({ ev, apps, scouts, reload }) {
+  function Schedule({ ev, apps, scouts, reload, saveEvent }) {
     const dates = ev.data.dates || [];
     const [date, setDate] = useState(dates[0] ? dates[0].date : "");
     const [copied, setCopied] = useState(false);
+    const [newSlot, setNewSlot] = useState("");
     const day = dates.find((d) => d.date === date);
     if (!day) return <div className="empty-state">Add the dates in Setup first.</div>;
     const slots = slotsOf(day);
+    // extra slots for this date (kept on the date in the scout day's setup); the default is the one after the last
+    const nextSlot = slots.length ? addMinutes(slots[slots.length - 1], Number(day.slotMinutes) || 15) : day.start || "10:00";
+    const saveExtra = (list) => saveEvent({ ...ev, data: { ...ev.data, dates: dates.map((d) => (d.date === date ? { ...d, extraSlots: [...new Set(list)].sort() } : d)) } });
+    const addSlot = async () => {
+      const t = newSlot || nextSlot;
+      if (slots.includes(t)) return;
+      await saveExtra([...(day.extraSlots || []), t]);
+      setNewSlot("");
+    };
+    const removeSlot = (s) => saveExtra((day.extraSlots || []).filter((x) => x !== s));
     const going = apps.filter((a) => ["accepted", "payment_due"].includes(a.status) && (a.data.dates || []).includes(date));
     const slotOf = (a) => (a.data.slots || {})[date] || "";
     const bySlot = {};
@@ -359,6 +372,10 @@
         <div className="sd-summary">
           {dates.map((d) => <button key={d.date} className={`btn btn-small-grey ${d.date === date ? "on" : ""}`} onClick={() => setDate(d.date)}>{shortDate(d.date)}</button>)}
           <span className="sd-dim">{going.length} going · {slots.length} slots of {day.slotMinutes || 15} min</span>
+          <span className="sd-addslot">
+            <input type="time" step="300" value={newSlot || nextSlot} onChange={(e) => setNewSlot(e.target.value)} />
+            <button className="btn btn-small-grey" onClick={addSlot} disabled={slots.includes(newSlot || nextSlot)}>+ Add slot</button>
+          </span>
           {unplaced.length > 0 && <button className="btn" onClick={autoFill}>Fill {unplaced.length} into open slots</button>}
           <button className="btn btn-secondary" onClick={() => { navigator.clipboard.writeText(emailText()); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy schedule email"}</button>
         </div>
@@ -369,7 +386,7 @@
               const a = bySlot[s];
               return (
                 <tr key={s}>
-                  <td>{clock(s)}</td>
+                  <td>{clock(s)}{(day.extraSlots || []).includes(s) && !a && <button className="sd-x" title="Remove this added slot" onClick={() => removeSlot(s)}>×</button>}</td>
                   <td>
                     <select value={a ? a.id : ""} onChange={(e) => assign(s, e.target.value)}>
                       <option value="">—</option>
@@ -561,6 +578,9 @@
 .scout-day .sd-group { margin-top: 18px; }
 .scout-day .sd-rsvp { font-size: 12px; white-space: nowrap; }
 .scout-day .sd-del { color: #b91c1c; }
+.scout-day .sd-addslot { display: inline-flex; gap: 6px; align-items: center; }
+.scout-day .sd-addslot input { padding: 4px 6px; }
+.scout-day .sd-x { margin-left: 6px; border: 0; background: none; color: #b91c1c; font-size: 15px; line-height: 1; cursor: pointer; }
 .scout-day .sd-ask { color: #c8102e; font-size: 12px; font-weight: 600; max-width: 260px; margin-top: 3px; }
 .scout-day .sd-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
 .scout-day .sd-checks label { display: inline-flex; gap: 5px; align-items: center; }
