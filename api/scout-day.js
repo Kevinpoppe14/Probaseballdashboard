@@ -119,7 +119,7 @@ module.exports = async (req, res) => {
         const c = await taken(r.id);
         const d = r.data;
         return {
-          id: r.id, name: d.name || "Pro Scout Day", location: d.location || "", address: d.address || "", intro: d.intro || "",
+          id: r.id, slug: d.slug || "", name: d.name || "Pro Scout Day", location: d.location || "", address: d.address || "", intro: d.intro || "",
           feePerDate: Number(d.feePerDate) || 0, contact: d.contact || "",
           dates: (d.dates || []).map((x) => ({ date: x.date, start: x.start, end: x.end, slotMinutes: x.slotMinutes, full: x.capacity ? (c[x.date] || 0) >= Number(x.capacity) : false })),
         };

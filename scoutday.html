@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>DST Free Agent Pro Scout Day: Player Application</title>
 <meta name="description" content="Apply to throw at Dynamic Sports Training's Free Agent Pro Scout Day." />
-<link rel="icon" href="assets/app-icon-180.png" />
+<link rel="icon" href="/assets/app-icon-180.png" />
 <!-- The public application for Pro Scout Day (no sign-in). Everything goes through api/scout-day.js: the open scout
      days come from it, the application goes to it, and a player who isn't a DST athlete is sent on to Stripe's own
      page to save a card, which is charged only if the application is accepted. Card numbers never touch this page. -->
@@ -23,6 +23,9 @@
   .card h2 { margin: 0 0 10px; font-size: 17px; border-left: 4px solid var(--red); padding-left: 8px; }
   .intro p { margin: 6px 0; line-height: 1.45; }
   .where { color: var(--dim); font-size: 14px; }
+  a.pick { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; margin-top: 10px; border: 1px solid #ddd; border-radius: 8px; color: inherit; text-decoration: none; }
+  a.pick:hover { border-color: var(--red); }
+  a.pick span { color: var(--dim); font-size: 14px; }
   label.f { display: block; margin-top: 12px; font-weight: 600; font-size: 14px; }
   label.f small { font-weight: 400; color: var(--dim); }
   input[type=text], input[type=email], input[type=tel], input[type=url], select, textarea { width: 100%; margin-top: 4px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; }
@@ -47,7 +50,7 @@
 </head>
 <body>
 <header>
-  <img src="assets/dst-logo-light.png" alt="Dynamic Sports Training" />
+  <img src="/assets/dst-logo-light.png" alt="Dynamic Sports Training" />
   <div class="kicker">SCOUTS WELCOME</div>
   <h1 id="title">Free Agent Pro Scout Day</h1>
   <div class="dates" id="hdates" hidden></div>
@@ -98,8 +101,21 @@
 
   // ---- the form -----------------------------------------------------------------------------------------------
   fetch("/api/scout-day?action=event").then((r) => r.json()).then(({ events }) => {
-    if (!events || !events.length) { message("Applications are closed", "There's no scout day open for applications right now. Check back soon, or email kevin@dynamicsportstraining.com."); return; }
-    const ev = events[0];
+    // which scout day: /scoutday/arizona or ?e=arizona (a scout day's link name, or its id); with neither, the only
+    // open one, or a choice between them when more than one location is taking applications
+    const want = (q.get("e") || (location.pathname.match(/^\/scout-?day\/([^/?#]+)/i) || [])[1] || "").toLowerCase();
+    const closed = "There's no scout day open for applications right now. Check back soon, or email kevin@dynamicsportstraining.com.";
+    if (!events || !events.length) { message("Applications are closed", closed); return; }
+    const ev = want ? events.find((x) => (x.slug || "").toLowerCase() === want || x.id.toLowerCase() === want) : events.length === 1 ? events[0] : null;
+    if (want && !ev) { message("Applications are closed", "This scout day isn't taking applications right now.", events.length ? `<p><a href="/scoutday">See the scout days that are open</a></p>` : ""); return; }
+    if (!ev) {
+      main.innerHTML = `<div class="card"><h2>Pick a scout day</h2>${events.map((x) => `
+        <a class="pick" href="/scoutday/${encodeURIComponent(x.slug || x.id)}">
+          <b>${esc(x.name)}</b><span>${esc(x.location)}${x.address ? ` · ${esc(x.address)}` : ""}</span>
+          <span>${x.dates.map((d) => longDate(d.date)).join(" & ")}</span>
+        </a>`).join("")}</div>`;
+      return;
+    }
     document.getElementById("title").textContent = ev.name;
     const hd = document.getElementById("hdates");
     hd.textContent = ev.dates.map((d) => shortDate(d.date)).join(" & ");

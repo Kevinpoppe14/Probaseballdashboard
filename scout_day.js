@@ -36,6 +36,14 @@
       dates: [{ date: "2027-01-13", start: "10:00", end: "13:00", slotMinutes: 15, capacity: 12 }, { date: "2027-01-20", start: "10:00", end: "13:00", slotMinutes: 15, capacity: 12 }],
     },
   });
+  // another location's scout day (DST Arizona, say): the fee and application text carried over from the one open in
+  // the tab, everything else to fill in, closed until it's ready
+  const BLANK_EVENT = (from) => ({
+    id: newId("sd"),
+    data: { name: "Free Agent Pro Scout Day", location: "", address: "", slug: "", feePerDate: from ? from.feePerDate : 500, open: false, intro: from ? from.intro : DEFAULT_INTRO, dates: [] },
+  });
+  const slugify = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const publicUrl = (ev) => `${location.origin}/scoutday${ev.data.slug ? `/${ev.data.slug}` : ""}`;
   const authHeader = async () => {
     const { data } = await db().auth.getSession();
     return data && data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {};
@@ -85,10 +93,10 @@
           <h2>Pro Scout Day</h2>
           {events.length > 0 && (
             <select value={evId} onChange={(e) => setEvId(e.target.value)}>
-              {events.map((x) => <option key={x.id} value={x.id}>{x.data.name || "Scout day"}</option>)}
+              {events.map((x) => <option key={x.id} value={x.id}>{x.data.name || "Scout day"}{x.data.location ? ` · ${x.data.location.split("(")[0].trim()}` : ""}{(x.data.dates || [])[0] ? ` · ${shortDate(x.data.dates[0].date)}` : ""}</option>)}
             </select>
           )}
-          {ev && <PublicLink ev={ev} />}
+          {ev && <PublicLink ev={ev} othersOpen={events.filter((x) => x.id !== ev.id && x.data.open).length} />}
         </div>
         {err && <div className="facility-note">{err}</div>}
         {!events.length && !err && (
@@ -100,22 +108,25 @@
         {ev && (
           <React.Fragment>
             <div className="sd-tabs">{tabs.map(([k, l]) => <button key={k} className={`btn btn-small-grey ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>)}</div>
-            {tab === "apps" && <Applications ev={ev} apps={evApps} reload={load} />}
-            {tab === "schedule" && <Schedule ev={ev} apps={evApps} reload={load} />}
+            {tab === "apps" && <Applications key={ev.id} ev={ev} apps={evApps} reload={load} />}
+            {tab === "schedule" && <Schedule key={ev.id} ev={ev} apps={evApps} reload={load} />}
             {tab === "scouts" && <Scouts scouts={scouts} reload={load} />}
-            {tab === "setup" && <Setup key={ev.id} ev={ev} onSave={saveEvent} onNew={() => saveEvent(NEW_EVENT())} />}
+            {tab === "setup" && <Setup key={ev.id} ev={ev} events={events} onSave={saveEvent} onNew={() => saveEvent(BLANK_EVENT(ev.data))} />}
           </React.Fragment>
         )}
       </div>
     );
   }
 
-  function PublicLink({ ev }) {
-    const url = `${location.origin}/scoutday`;
+  // this scout day's own application link (/scoutday/arizona). The plain /scoutday shows the only open one, or a
+  // choice when more than one location is taking applications.
+  function PublicLink({ ev, othersOpen }) {
+    const url = publicUrl(ev);
     const [copied, setCopied] = useState(false);
     return (
       <span className="sd-link">
         <span className={`sd-open ${ev.data.open ? "on" : ""}`}>{ev.data.open ? "Applications open" : "Applications closed"}</span>
+        {ev.data.open && othersOpen > 0 && <span className="sd-dim" title={`${location.origin}/scoutday lets players pick between the open scout days`}>+{othersOpen} other open</span>}
         <a href={url} target="_blank" rel="noreferrer">{url.replace(/^https?:\/\//, "")}</a>
         <button className="btn-link" onClick={() => { navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy link"}</button>
       </span>
@@ -344,15 +355,19 @@
   }
 
   // ---- Setup ----------------------------------------------------------------------------------------------------
-  function Setup({ ev, onSave, onNew }) {
+  function Setup({ ev, events, onSave, onNew }) {
     const [d, setD] = useState(() => JSON.parse(JSON.stringify(ev.data)));
     const [saved, setSaved] = useState(true);
+    const slugTaken = !!d.slug && events.some((x) => x.id !== ev.id && x.data.slug === d.slug);
     const set = (k, v) => { setD((x) => ({ ...x, [k]: v })); setSaved(false); };
     const setDate = (i, k, v) => set("dates", d.dates.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
     return (
       <div className="facility-form-grid">
         <label className="facility-field wide"><span>Name</span><input value={d.name || ""} onChange={(e) => set("name", e.target.value)} /></label>
-        <label className="facility-field"><span>Where</span><input value={d.location || ""} onChange={(e) => set("location", e.target.value)} /></label>
+        <label className="facility-field"><span>Where</span><input value={d.location || ""} placeholder="DST Arizona" onChange={(e) => set("location", e.target.value)} /></label>
+        <label className="facility-field"><span>Link name (its own application link)</span>
+          <input value={d.slug || ""} placeholder="arizona" onChange={(e) => set("slug", slugify(e.target.value))} />
+          <small className="sd-dim">{slugTaken ? "Another scout day already uses this link name." : `${location.origin.replace(/^https?:\/\//, "")}/scoutday${d.slug ? `/${d.slug}` : ""}`}</small></label>
         <label className="facility-field"><span>Address</span><input value={d.address || ""} onChange={(e) => set("address", e.target.value)} /></label>
         <label className="facility-field"><span>Fee per date for non-DST athletes ($)</span><input type="number" min="0" value={d.feePerDate || 0} onChange={(e) => set("feePerDate", Number(e.target.value) || 0)} /></label>
         <label className="facility-field"><span>Applications</span>
@@ -377,8 +392,8 @@
         </div>
         <label className="facility-field wide"><span>What the application says at the top</span><textarea rows={7} value={d.intro || ""} onChange={(e) => set("intro", e.target.value)} /></label>
         <div className="facility-form-actions">
-          <button className="btn" disabled={saved} onClick={async () => { if (await onSave({ id: ev.id, data: { ...d, dates: (d.dates || []).filter((x) => x.date).sort((a, b) => a.date.localeCompare(b.date)) } })) setSaved(true); }}>{saved ? "Saved" : "Save"}</button>
-          <button className="btn-link" style={{ marginLeft: "auto" }} onClick={onNew}>+ New scout day</button>
+          <button className="btn" disabled={saved || slugTaken} onClick={async () => { if (await onSave({ id: ev.id, data: { ...d, dates: (d.dates || []).filter((x) => x.date).sort((a, b) => a.date.localeCompare(b.date)) } })) setSaved(true); }}>{saved ? "Saved" : "Save"}</button>
+          <button className="btn-link" style={{ marginLeft: "auto" }} title="Another location or another year: its own dates, link, applications and schedule" onClick={onNew}>+ New scout day (another location)</button>
         </div>
       </div>
     );
