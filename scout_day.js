@@ -44,6 +44,31 @@
   });
   const slugify = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   const publicUrl = (ev) => `${location.origin}/scoutday${ev.data.slug ? `/${ev.data.slug}` : ""}`;
+  const ALL = "all";
+  const firstDate = (ev) => ((ev.data.dates || [])[0] || {}).date || "9999";
+  const placeOf = (ev) => (ev.data.location || ev.data.name || "").split("(")[0].trim();
+  // the applicants as a spreadsheet: one row per player per date, sorted by location, then date, then time slot
+  const downloadCsv = (groups, name) => {
+    const cols = ["Location", "Scout day", "Date", "Time", "Name", "Status", "DST", "Position", "Bats", "Throws", "Age", "Height", "Weight", "Highest level", "Most recent level", "Type", "Arsenal", "Email", "Phone", "Agent", "Agent phone", "Video", "Notes", "Questions", "Fee", "Paid"];
+    const rows = [];
+    groups.forEach(({ ev, apps }) => apps.forEach((a) => {
+      const d = a.data, fee = d.dst ? 0 : (Number(ev.data.feePerDate) || 0) * (d.dates || []).length;
+      (d.dates && d.dates.length ? d.dates : [""]).forEach((date) => rows.push([
+        placeOf(ev), ev.data.name || "", date, ((d.slots || {})[date] || ""), d.fullName, (STATUS[a.status] || [a.status])[0], d.dst ? d.dstLocation || "Yes" : "",
+        d.position, d.bats, d.throws, d.age, d.height, d.weight, d.highestLevel, d.recentLevel, d.pitchType, (d.arsenal || []).join("; "),
+        d.email, d.phone, d.agent, d.agentPhone, d.videoLink, d.notes, d.questions, fee ? fee : "Free", d.paid ? d.paid.amount : "",
+      ]));
+    }));
+    rows.sort((x, y) => x[0].localeCompare(y[0]) || String(x[2]).localeCompare(String(y[2])) || String(x[3] || "99").localeCompare(String(y[3] || "99")) || String(x[4]).localeCompare(String(y[4])));
+    const cell = (v) => { const s = v == null ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const csv = [cols, ...rows].map((r) => r.map(cell).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${name}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   const authHeader = async () => {
     const { data } = await db().auth.getSession();
     return data && data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {};
@@ -77,8 +102,11 @@
     };
     useEffect(() => { load(); }, []);
     if (!events) return <div className="panel"><div className="empty-state">Loading Pro Scout Day…</div></div>;
-    const ev = events.find((x) => x.id === evId) || null;
+    const all = evId === ALL && events.length > 1;
+    const ev = all ? null : events.find((x) => x.id === evId) || null;
     const evApps = apps.filter((a) => ev && a.event_id === ev.id);
+    // every location's scout day, soonest first, each with its own applicants
+    const groups = [...events].sort((a, b) => firstDate(a).localeCompare(firstDate(b))).map((x) => ({ ev: x, apps: apps.filter((a) => a.event_id === x.id) }));
     const saveEvent = async (rec) => {
       const { error } = await db().from("scout_events").upsert({ id: rec.id, data: rec.data });
       if (error) { setErr(error.message); return false; }
@@ -92,7 +120,8 @@
         <div className="sd-top">
           <h2>Pro Scout Day</h2>
           {events.length > 0 && (
-            <select value={evId} onChange={(e) => setEvId(e.target.value)}>
+            <select value={all ? ALL : evId} onChange={(e) => { setEvId(e.target.value); if (e.target.value === ALL && !["apps", "scouts"].includes(tab)) setTab("apps"); }}>
+              {events.length > 1 && <option value={ALL}>All locations</option>}
               {events.map((x) => <option key={x.id} value={x.id}>{x.data.name || "Scout day"}{x.data.location ? ` · ${x.data.location.split("(")[0].trim()}` : ""}{(x.data.dates || [])[0] ? ` · ${shortDate(x.data.dates[0].date)}` : ""}</option>)}
             </select>
           )}
@@ -104,6 +133,22 @@
             No scout day set up yet.{" "}
             <button className="btn" onClick={() => saveEvent(NEW_EVENT()).then(() => setTab("setup"))}>Set up the 2027 Scout Days (Jan 13 &amp; 20)</button>
           </div>
+        )}
+        {all && (
+          <React.Fragment>
+            <div className="sd-tabs">
+              {[["apps", `Applications (${apps.length})`], ["scouts", `Scouts (${scouts.length})`]].map(([k, l]) => <button key={k} className={`btn btn-small-grey ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>)}
+              {tab === "apps" && <button className="btn btn-secondary" style={{ marginLeft: "auto" }} onClick={() => downloadCsv(groups, "scout-day-applicants-all-locations")}>Download all (CSV)</button>}
+            </div>
+            {tab === "apps" && groups.map((g) => (
+              <div key={g.ev.id} className="sd-group">
+                <h3><button className="program-name-link" title="Open this scout day" onClick={() => setEvId(g.ev.id)}>{g.ev.data.location ? g.ev.data.location.split("(")[0].trim() : g.ev.data.name}</button>
+                  <span className="sd-dim"> {g.ev.data.name} · {(g.ev.data.dates || []).map((d) => shortDate(d.date)).join(" & ") || "no dates yet"} · {g.apps.length} applicant{g.apps.length === 1 ? "" : "s"}</span></h3>
+                <Applications key={g.ev.id} ev={g.ev} apps={g.apps} reload={load} />
+              </div>
+            ))}
+            {tab === "scouts" && <Scouts scouts={scouts} reload={load} />}
+          </React.Fragment>
         )}
         {ev && (
           <React.Fragment>
@@ -139,6 +184,7 @@
     const [busy, setBusy] = useState("");
     const [note, setNote] = useState(null); // { id, text, url }
     const [filter, setFilter] = useState("all");
+    const [onDate, setOnDate] = useState("");
     const dates = ev.data.dates || [];
     const setStatus = async (a, status) => {
       await db().from("scout_applications").update({ status, updated_at: new Date().toISOString() }).eq("id", a.id);
@@ -162,15 +208,20 @@
     const counts = {};
     apps.forEach((a) => { counts[a.status] = (counts[a.status] || 0) + 1; });
     const perDate = dates.map((d) => ({ d, n: apps.filter((a) => ["accepted", "payment_due"].includes(a.status) && (a.data.dates || []).includes(d.date)).length }));
-    const shown = apps.filter((a) => filter === "all" || a.status === filter);
+    const shown = apps.filter((a) => (filter === "all" || a.status === filter) && (!onDate || (a.data.dates || []).includes(onDate)));
     return (
       <div>
         <div className="sd-summary">
-          {perDate.map(({ d, n }) => <span key={d.date} className="sd-pill">{shortDate(d.date)}: <b>{n}</b>{d.capacity ? ` / ${d.capacity}` : ""} in</span>)}
+          {perDate.map(({ d, n }) => (
+            <button key={d.date} className={`sd-pill ${onDate === d.date ? "on" : ""}`} title={onDate === d.date ? "Show every date" : "Show only the players for this date"} onClick={() => setOnDate(onDate === d.date ? "" : d.date)}>
+              {shortDate(d.date)}: <b>{n}</b>{d.capacity ? ` / ${d.capacity}` : ""} in · {apps.filter((a) => (a.data.dates || []).includes(d.date)).length} applied
+            </button>
+          ))}
           <select value={filter} onChange={(e) => setFilter(e.target.value)}>
             <option value="all">All ({apps.length})</option>
             {Object.keys(STATUS).filter((k) => counts[k]).map((k) => <option key={k} value={k}>{STATUS[k][0]} ({counts[k]})</option>)}
           </select>
+          {apps.length > 0 && <button className="btn-link" onClick={() => downloadCsv([{ ev, apps }], `scout-day-applicants-${slugify(placeOf(ev)) || "list"}`)}>Download list (CSV)</button>}
         </div>
         {!apps.length && <div className="empty-state">No applications yet. Once applications are open (Setup), the public link takes them.</div>}
         <table className="sd-table">
@@ -412,7 +463,10 @@
 .scout-day .sd-open.on { background: rgba(21,128,61,0.2); color: #15803d; }
 .scout-day .sd-tabs { display: flex; gap: 6px; margin: 14px 0 10px; }
 .scout-day .sd-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
-.scout-day .sd-pill { padding: 3px 10px; border-radius: 12px; background: rgba(127,127,127,0.15); font-size: 13px; }
+.scout-day .sd-pill { padding: 3px 10px; border-radius: 12px; background: rgba(127,127,127,0.15); font-size: 13px; border: 0; color: inherit; cursor: pointer; }
+.scout-day .sd-pill.on { outline: 2px solid var(--accent, #b3181f); }
+.scout-day .sd-group { margin-top: 18px; }
+.scout-day .sd-group h3 { margin: 0 0 8px; font-size: 16px; }
 .scout-day .sd-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .scout-day .sd-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-dim); padding: 6px; border-bottom: 1px solid var(--border); }
 .scout-day .sd-table td { padding: 6px; border-bottom: 1px solid var(--border); vertical-align: top; }

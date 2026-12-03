@@ -138,6 +138,7 @@
       <div class="card intro">
         ${intro}
         ${ev.location || ev.address ? `<p class="where"><b>${esc(ev.location)}</b>${ev.address ? `<br>${esc(ev.address)}` : ""}</p>` : ""}
+        ${events.length > 1 ? `<p class="where"><a href="/scoutday">Apply for a scout day at another location instead</a></p>` : ""}
       </div>
       <form class="card" id="f" novalidate>
         <h2>About you</h2>
