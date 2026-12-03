@@ -238,7 +238,7 @@
     document.title = `${ev.name}: Player Application`;
     document.getElementById("kicker").textContent = `Player application${ev.location ? ` · ${ev.location.split("(")[0].trim()}` : ""}`;
     // the headline just says what it is (the scout day's name, or the headline set in Setup), the year in red
-    document.getElementById("title").innerHTML = esc(ev.headline || ev.name || "Free Agent Pro Scout Day").replace(/(20dd)$/, "<em>$1</em>");
+    document.getElementById("title").innerHTML = esc(ev.headline || ev.name || "Free Agent Pro Scout Day").replace(/(\b20\d\d)$/, "<em>$1</em>");
 
     const slotMin = (ev.dates[0] && ev.dates[0].slotMinutes) || 15;
     const fee = Number(ev.feePerDate) || 0;
