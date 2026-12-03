@@ -140,8 +140,8 @@
 <header class="hero" id="hero">
   <div class="hero-in">
     <img class="logo" src="/assets/dst-logo-light.png" alt="Dynamic Sports Training" />
-    <div class="kicker" id="kicker">Free Agent Pro Scout Day</div>
-    <h1 id="title">Get in front of <em>pro scouts.</em></h1>
+    <div class="kicker" id="kicker">Player application</div>
+    <h1 id="title">Free Agent Pro Scout Day</h1>
     <div id="heroMore"></div>
   </div>
 </header>
@@ -236,8 +236,9 @@
       return;
     }
     document.title = `${ev.name}: Player Application`;
-    document.getElementById("kicker").textContent = `${ev.name}${ev.location ? ` · ${ev.location.split("(")[0].trim()}` : ""}`;
-    if (ev.headline) document.getElementById("title").innerHTML = esc(ev.headline);
+    document.getElementById("kicker").textContent = `Player application${ev.location ? ` · ${ev.location.split("(")[0].trim()}` : ""}`;
+    // the headline just says what it is (the scout day's name, or the headline set in Setup), the year in red
+    document.getElementById("title").innerHTML = esc(ev.headline || ev.name || "Free Agent Pro Scout Day").replace(/(20dd)$/, "<em>$1</em>");
 
     const slotMin = (ev.dates[0] && ev.dates[0].slotMinutes) || 15;
     const fee = Number(ev.feePerDate) || 0;

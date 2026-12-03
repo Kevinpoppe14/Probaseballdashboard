@@ -532,7 +532,7 @@
           </table>
           <button className="btn-link" onClick={() => set("dates", [...(d.dates || []), { date: "", start: "10:00", end: "13:00", slotMinutes: 15, capacity: 12 }])}>+ Date</button>
         </div>
-        <label className="facility-field wide"><span>Headline on the application page <small className="sd-dim">(blank: “Get in front of pro scouts.”)</small></span><input value={d.headline || ""} placeholder="Get in front of pro scouts." onChange={(e) => set("headline", e.target.value)} /></label>
+        <label className="facility-field wide"><span>Headline on the application page <small className="sd-dim">(blank: the scout day's name)</small></span><input value={d.headline || ""} placeholder={ev.data.name || "Free Agent Pro Scout Day"} onChange={(e) => set("headline", e.target.value)} /></label>
         <label className="facility-field wide"><span>The pitch under it <small className="sd-dim">(blank: the standard one about TrackMan, video and pro clubs)</small></span><textarea rows={2} value={d.pitch || ""} placeholder="One session in front of the people who sign players. Every pitch tracked on TrackMan, filmed, and sent to pro clubs, so your stuff gets seen even by the teams that can't be there." onChange={(e) => set("pitch", e.target.value)} /></label>
         <label className="facility-field wide"><span>The details (under How it works)</span><textarea rows={7} value={d.intro || ""} onChange={(e) => set("intro", e.target.value)} /></label>
         <div className="facility-form-actions">
