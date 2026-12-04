@@ -580,11 +580,15 @@
     const [busy, setBusy] = useState("");
     const [msg, setMsg] = useState("");
     useEffect(() => {
-      db().from("athletes").select("id,name:data->>name,email:data->>email,loc:data->>dstLocation,grp:data->>rosterGroup,status:data->>status")
+      db().from("athletes").select("id,name:data->>name,email:data->>email,loc:data->>dstLocation,grp:data->>rosterGroup,status:data->>status,league:data->>league,team:data->>team")
         .then(({ data }) => setAthletes((data || []).filter((a) => a.grp !== "coaches" && a.grp !== "hs-youth" && (a.status || "active").toLowerCase() === "active" && a.loc && emailOk((a.email || "").trim()))));
     }, []);
     const mine = store[list] || {};
     const off = new Set(mine.off || []);
+    // who starts ticked: everyone, except current DST athletes, where only the free agents do. "off" holds the ones
+    // unticked by hand, "on" the ones ticked by hand that start unticked (athletes under contract)
+    const on = new Set(mine.on || []);
+    const ticked = (p) => (p.startOff ? on.has(p.email) : !off.has(p.email));
     const saveStore = async (patch) => {
       const next = { ...store, [list]: { ...mine, ...patch } };
       setStore(next);
@@ -593,7 +597,10 @@
     };
     // everyone on this list: { email, name, info, extra }
     const evName = (id) => { const e = events.find((x) => x.id === id); return e ? placeOf(e) : "Scout day"; };
-    const base = list === "athletes" ? (athletes || []).map((a) => ({ email: a.email.trim().toLowerCase(), name: a.name || "", info: a.loc }))
+    // the players who start ticked: free agents, and players on a Mexican League (LMB) roster
+    const isFa = (a) => a.league === "Free Agent" || /^free agents?$/i.test((a.team || "").trim());
+    const isMex = (a) => a.league === "LMB";
+    const base = list === "athletes" ? (athletes || []).map((a) => ({ email: a.email.trim().toLowerCase(), name: a.name || "", info: `${a.loc}${isFa(a) ? " · Free agent" : isMex(a) ? " · Mexico (LMB)" : ""}`, startOff: !isFa(a) && !isMex(a) }))
       : list === "past" ? apps.filter((a) => a.event_id !== ev.id && ["accepted", "payment_due"].includes(a.status) && emailOk(a.data.email)).map((a) => ({ email: a.data.email.trim().toLowerCase(), name: a.data.fullName || "", info: `${evName(a.event_id)} ${(a.data.dates || []).map(shortDate).join(", ")}` }))
         : scouts.filter((s) => !inactive(s) && emailOk(s.data.email) && (!scoutLists.length || scoutLists.includes(listOf(s)))).map((s) => ({ email: s.data.email.trim().toLowerCase(), name: s.data.name || "", info: [s.data.organization, listOf(s)].filter(Boolean).join(" · ") }));
     const seen = new Set();
@@ -603,7 +610,7 @@
     const otherLog = list === "scouts" ? {} : (ev.data.sent || {})[list === "athletes" ? "past" : "athletes"] || {};
     const sentOn = (e) => sentLog[e] || otherLog[e] || "";
     const shown = people.filter((p) => !q || `${p.name} ${p.email} ${p.info}`.toLowerCase().includes(q.toLowerCase()));
-    const going = people.filter((p) => !off.has(p.email) && (resend || !sentOn(p.email)));
+    const going = people.filter((p) => ticked(p) && (resend || !sentOn(p.email)));
     // the message: what's being edited, else the template saved for this list, else what went out last for this
     // scout day, else the announcement built from last year's
     const saved = (store.templates || {})[list];
@@ -616,8 +623,16 @@
       const { error } = await db().from("scout_events").upsert({ id: LISTS_ID, data: next });
       setMsg(error ? error.message : "Saved as this list's template.");
     };
-    const toggle = (e) => { const s = new Set(off); s.has(e) ? s.delete(e) : s.add(e); saveStore({ off: [...s] }); };
-    const setAll = (on) => { const s = new Set(off); shown.forEach((p) => (on ? s.delete(p.email) : s.add(p.email))); saveStore({ off: [...s] }); };
+    // tick / untick a list of people: a hand-made choice goes in "on" or "off", and going back to how they start clears it
+    const setTicks = (ps, yes) => {
+      const o = new Set(off), n = new Set(on);
+      ps.forEach((p) => { if (p.startOff) { if (yes) n.add(p.email); else n.delete(p.email); } else if (yes) o.delete(p.email); else o.add(p.email); });
+      saveStore({ off: [...o], on: [...n] });
+    };
+    const toggle = (p) => setTicks([p], !ticked(p));
+    const setAll = (yes) => setTicks(shown, yes);
+    // back to how everyone starts (current athletes: just the free agents ticked)
+    const resetTicks = () => { const s = new Set(shown.map((p) => p.email)); saveStore({ off: [...off].filter((e) => !s.has(e)), on: [...on].filter((e) => !s.has(e)) }); };
     // pasted lines: "Name, email" or just an email; scouts go onto the Scouts tab's list, players onto this list
     const addPeople = async () => {
       const have = new Set(list === "scouts" ? scouts.map((s) => (s.data.email || "").toLowerCase()) : people.map((p) => p.email));
@@ -681,6 +696,7 @@
               <input className="facility-search" value={q} placeholder="Search" onChange={(e) => setQ(e.target.value)} />
               <button className="btn-link" onClick={() => setAll(true)}>Tick all</button>
               <button className="btn-link" onClick={() => setAll(false)}>Untick all</button>
+              {list === "athletes" && <button className="btn-link" title="Tick just the free agents and Mexico (LMB) players, as the list starts" onClick={resetTicks}>Free agents + Mexico only</button>}
               <label className="sd-dim"><input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} /> Include people already sent</label>
             </div>
             {list === "athletes" && !athletes ? <div className="empty-state">Loading the roster…</div> : (
@@ -688,8 +704,8 @@
                 <thead><tr><th></th><th>Name</th><th>Email</th><th>{list === "athletes" ? "Location" : list === "past" ? "Scout day" : "Organization"}</th><th>Sent</th><th></th></tr></thead>
                 <tbody>
                   {shown.map((p) => (
-                    <tr key={p.email} className={off.has(p.email) ? "sd-faded" : ""}>
-                      <td><input type="checkbox" checked={!off.has(p.email)} onChange={() => toggle(p.email)} /></td>
+                    <tr key={p.email} className={ticked(p) ? "" : "sd-faded"}>
+                      <td><input type="checkbox" checked={ticked(p)} onChange={() => toggle(p)} /></td>
                       <td>{p.name}</td><td>{p.email}</td><td className="sd-dim">{p.info}</td>
                       <td className="sd-dim">{sentOn(p.email) ? shortDate(sentOn(p.email).slice(0, 10)) : ""}</td>
                       <td>{p.extra && <button className="btn-link" onClick={() => removeExtra(p.email)}>Remove</button>}</td>
