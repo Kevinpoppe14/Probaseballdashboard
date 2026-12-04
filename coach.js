@@ -1550,6 +1550,7 @@
     try { localStorage.setItem("coachPanes", JSON.stringify(panes)); } catch (e) { /* private window */ }
   };
   $("side-close").addEventListener("click", () => { panes.side = true; drawPanes(); });
+  $("side-collapse").addEventListener("click", () => { panes.side = true; drawPanes(); }); // « at the top (any size; the menu across the top on a tablet held upright)
   $("side-open").addEventListener("click", () => { panes.side = false; drawPanes(); });
   $("pv-toggle").addEventListener("click", () => { panes.pv = !panes.pv; drawPanes(); });
   drawPanes();

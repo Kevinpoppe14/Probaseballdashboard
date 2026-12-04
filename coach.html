@@ -215,6 +215,18 @@
 
   /* the side bars fold away: the athletes to a slim edge on the left (‹ / ›), the day summary on the right (› / ‹) */
   .side-close, .side-rail, .pv-toggle { display: none; }
+  /* « at the top collapses the side menu at any size; on a phone or a tablet held upright, where the menu is across
+     the top, it folds to a slim "Show the menu" bar */
+  .side-collapse { flex: 0 0 auto; width: 30px; height: 30px; padding: 0; margin-left: auto; border-radius: 7px; border: 1px solid #444; background: none; color: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
+  .side-collapse:hover { border-color: #888; }
+  .side-head .side-collapse + .tour-btn { margin-left: 0; }
+  .board.side-closed .side > *:not(.side-rail) { display: none; }
+  .board.side-closed .side-rail { display: block; width: 100%; height: 100%; padding: 0; border: none; background: var(--panel); color: inherit; font-size: 20px; cursor: pointer; }
+  .board.side-closed .side-rail:hover { background: #262626; }
+  @media (max-width: 780px) {
+    .board.side-closed .side-rail { height: 40px; font-size: 15px; font-weight: 700; }
+    .board.side-closed .side-rail::after { content: " Show the menu"; }
+  }
   @media (min-width: 781px) {
     .side-close { display: block; flex: 0 0 auto; height: 26px; padding: 0 9px; margin-right: 8px; border-radius: 7px; border: 1px solid #444; background: none; color: inherit; font-size: 12px; font-weight: 700; line-height: 1; cursor: pointer; }
     .side-close:hover, .pv-toggle:hover { border-color: #888; }
@@ -293,7 +305,7 @@
   <aside class="side">
     <!-- the side bar folds away to a slim edge (‹), and comes back from it (›); remembered on this device -->
     <button class="side-rail" id="side-open" type="button" title="Show the athletes" aria-label="Show the athletes side bar">›</button>
-    <div class="side-head"><img src="assets/dst-logo-light.png" alt="Dynamic Sports Training" /><strong>Coach Mode</strong><button class="tour-btn" id="tour-btn" type="button" title="Take the tour" aria-label="Take the Coach Mode tour">?</button><a class="mode-switch" href="index.html" role="switch" aria-checked="true" title="Switch back to the dashboard" aria-label="Coach Mode is on. Switch back to the dashboard."><span></span></a></div>
+    <div class="side-head"><img src="assets/dst-logo-light.png" alt="Dynamic Sports Training" /><strong>Coach Mode</strong><button class="side-collapse" id="side-collapse" type="button" title="Collapse the menu (more room for the program)" aria-label="Collapse the menu">«</button><button class="tour-btn" id="tour-btn" type="button" title="Take the tour" aria-label="Take the Coach Mode tour">?</button><a class="mode-switch" href="index.html" role="switch" aria-checked="true" title="Switch back to the dashboard" aria-label="Coach Mode is on. Switch back to the dashboard."><span></span></a></div>
     <div class="modes"><button id="speed-btn" class="kpi-btn" type="button">Speed</button><button id="kpi-btn" class="kpi-btn" type="button">Group Testing</button><button id="log-btn" class="kpi-btn" type="button">Log lifts</button><button id="team-btn" class="kpi-btn" type="button">Team today</button><button id="mocap-btn" class="kpi-btn" type="button">Motion Capture</button></div>
     <div class="add">
       <select id="grp" aria-label="Groups"><option value="">Groups</option></select>
