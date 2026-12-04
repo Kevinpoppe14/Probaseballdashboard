@@ -59,14 +59,14 @@
   const placeOf = (ev) => (ev.data.location || ev.data.name || "").split("(")[0].trim();
   // the applicants as a spreadsheet: one row per player per date, sorted by location, then date, then time slot
   const downloadCsv = (groups, name) => {
-    const cols = ["Location", "Scout day", "Date", "Time", "Name", "Status", "DST", "Position", "Bats", "Throws", "Age", "Height", "Weight", "Highest level", "Most recent level", "Type", "Arsenal", "Email", "Phone", "Agent", "Agent phone", "Video", "Notes", "Questions", "Fee", "Paid"];
+    const cols = ["Location", "Scout day", "Date", "Time", "Name", "Status", "DST", "Position", "Bats", "Throws", "Age", "Height", "Weight", "Highest level", "Most recent level", "Type", "Arsenal", "Email", "Phone", "Agent", "Agency", "Agent email", "Agent phone", "Video", "Notes", "Questions", "Fee", "Paid"];
     const rows = [];
     groups.forEach(({ ev, apps }) => apps.forEach((a) => {
       const d = a.data, fee = d.dst ? 0 : (Number(ev.data.feePerDate) || 0) * (d.dates || []).length;
       (d.dates && d.dates.length ? d.dates : [""]).forEach((date) => rows.push([
         placeOf(ev), ev.data.name || "", date, ((d.slots || {})[date] || ""), d.fullName, (STATUS[a.status] || [a.status])[0], d.dst ? d.dstLocation || "Yes" : "",
         d.position, d.bats, d.throws, d.age, d.height, d.weight, d.highestLevel, d.recentLevel, d.pitchType, (d.arsenal || []).join("; "),
-        d.email, d.phone, d.agent, d.agentPhone, d.videoLink, d.notes, d.questions, fee ? fee : "Free", d.paid ? d.paid.amount : "",
+        d.email, d.phone, d.agent, d.agency, d.agentEmail, d.agentPhone, d.videoLink, d.notes, d.questions, fee ? fee : "Free", d.paid ? d.paid.amount : "",
       ]));
     }));
     rows.sort((x, y) => x[0].localeCompare(y[0]) || String(x[2]).localeCompare(String(y[2])) || String(x[3] || "99").localeCompare(String(y[3] || "99")) || String(x[4]).localeCompare(String(y[4])));
@@ -352,7 +352,7 @@
                   {open === a.id && (
                     <tr><td colSpan={9} className="sd-detail">
                       <div><b>Email</b> {d.email} · <b>Phone</b> {d.phone} · <b>Age</b> {d.age}</div>
-                      <div><b>Most recent</b> {d.recentLevel}{d.agent ? <> · <b>Agent</b> {d.agent} {d.agentPhone}</> : ""}</div>
+                      <div><b>Most recent</b> {d.recentLevel}{d.agent || d.agentEmail ? <> · <b>Agent</b> {[d.agent, d.agency && `(${d.agency})`, d.agentEmail, d.agentPhone].filter(Boolean).join(" ")}</> : ""}</div>
                       {d.arsenal && d.arsenal.length > 0 && <div><b>Arsenal</b> {d.arsenal.join(", ")}</div>}
                       {d.preferredSlots && d.preferredSlots.length > 0 && <div><b>Preferred times</b> {d.preferredSlots.map((s) => clock(s)).join(", ")}</div>}
                       {d.videoLink && <div><b>Video</b> <a href={d.videoLink} target="_blank" rel="noreferrer">{d.videoLink}</a></div>}

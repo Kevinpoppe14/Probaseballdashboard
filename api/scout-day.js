@@ -234,7 +234,7 @@ const tellStaff = async (ev, app, headline) => {
     html: `<p><b>${esc(d.fullName)}</b> applied for ${esc(place(ev))}: ${esc(dayList(d.dates))}.</p><p>${esc(headline)}</p>
       <table style="font-size:14px;border-collapse:collapse">${row("DST athlete", d.dst ? d.dstLocation : "No")}${row("Position", `${d.position || ""}${d.throws ? ` (${d.bats || "?"}/${d.throws})` : ""}`)}${row("Age", d.age)}${row("Height / weight", [d.height, d.weight].filter(Boolean).join(" / "))}
       ${row("Highest level", d.highestLevel)}${row("Most recent", d.recentLevel)}${row("Type", d.pitchType)}${row("Arsenal", (d.arsenal || []).join(", "))}${row("Preferred times", (d.preferredSlots || []).join(", "))}
-      ${row("Agent", [d.agent, d.agentPhone].filter(Boolean).join(" "))}${row("Email", d.email)}${row("Phone", d.phone)}${row("Video", d.videoLink)}${row("Notes", d.notes)}${row("Questions", d.questions)}</table>
+      ${row("Agent", [d.agent, d.agency && `(${d.agency})`, d.agentEmail, d.agentPhone].filter(Boolean).join(" "))}${row("Email", d.email)}${row("Phone", d.phone)}${row("Video", d.videoLink)}${row("Notes", d.notes)}${row("Questions", d.questions)}</table>
       <p><a href="${APP_URL}">Open the dashboard</a> (Scout Day tab)${app.status === "accepted" ? "" : " to accept or decline"}.</p>`,
   });
 };
@@ -432,7 +432,7 @@ module.exports = async (req, res) => {
       if (!ev || !ev.data.open) { res.status(400).json({ error: "Applications for this scout day are closed." }); return; }
       const a = body.answers || {};
       const answers = {};
-      ["fullName", "email", "phone", "age", "dstLocation", "highestLevel", "recentLevel", "position", "bats", "throws", "height", "weight", "agent", "agentPhone", "pitchType", "notes", "questions", "videoLink"].forEach((k) => { answers[k] = clean(a[k], k === "notes" || k === "questions" ? 2000 : 300); });
+      ["fullName", "email", "phone", "age", "dstLocation", "highestLevel", "recentLevel", "position", "bats", "throws", "height", "weight", "agent", "agency", "agentEmail", "agentPhone", "pitchType", "notes", "questions", "videoLink"].forEach((k) => { answers[k] = clean(a[k], k === "notes" || k === "questions" ? 2000 : 300); });
       answers.arsenal = (Array.isArray(a.arsenal) ? a.arsenal : []).map((x) => clean(x, 40)).filter(Boolean).slice(0, 15);
       answers.preferredSlots = (Array.isArray(a.preferredSlots) ? a.preferredSlots : []).map((x) => clean(x, 10)).filter(Boolean).slice(0, 8);
       if (!answers.fullName || !/^\S+@\S+\.\S+$/.test(answers.email) || !answers.phone) { res.status(400).json({ error: "Please fill in your name, email and phone number." }); return; }
@@ -446,6 +446,16 @@ module.exports = async (req, res) => {
       const fee = dst ? 0 : (Number(ev.data.feePerDate) || 0) * dates.length;
       const id = rid();
       const data = { ...answers, dates, dst, fee, stripe: {}, submittedAt: new Date().toISOString() };
+      // the player's agent goes onto the Agents list (Scouts tab; the agents' announcement on the Send tab), unless
+      // that email is already on it. Never holds up the application.
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(answers.agentEmail)) answers.agentEmail = data.agentEmail = "";
+      if (answers.agentEmail) {
+        try {
+          const ae = answers.agentEmail.toLowerCase();
+          const found = (await sb(`scouts?select=id&data->>email=ilike.${encodeURIComponent(ae)}`))[0];
+          if (!found) await sb("scouts", { method: "POST", body: { id: `sc_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, data: { name: answers.agent, organization: answers.agency, email: ae, phone: answers.agentPhone, status: "Industry", list: "Agents", note: `From ${answers.fullName}'s Scout Day application` } } });
+        } catch (e) { console.error("scout-day: couldn't save the agent", e.message); }
+      }
       if (dst || !fee) {
         const app = { id, event_id: ev.id, status: "accepted", data: { ...data, autoAccepted: true } };
         await sb("scout_applications", { method: "POST", body: app });

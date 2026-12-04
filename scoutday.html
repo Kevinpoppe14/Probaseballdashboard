@@ -357,6 +357,10 @@
             </div>
             <div class="row">
               <label class="f">Agent <small>(if you have one)</small><input type="text" name="agent" /></label>
+              <label class="f">Agency<input type="text" name="agency" /></label>
+            </div>
+            <div class="row">
+              <label class="f">Agent's email<input type="email" name="agentEmail" /></label>
               <label class="f">Agent's phone<input type="tel" name="agentPhone" /></label>
             </div>
           </div>
@@ -445,7 +449,7 @@
       const [bats, throws] = g("bt").split("/");
       const answers = {
         fullName: g("fullName"), email: g("email"), phone: g("phone"), age: g("age"), dstLocation: g("dstLocation"), height: g("height"), weight: g("weight"),
-        position: g("position"), bats, throws, highestLevel: g("highestLevel"), recentLevel: g("recentLevel"), agent: g("agent"), agentPhone: g("agentPhone"),
+        position: g("position"), bats, throws, highestLevel: g("highestLevel"), recentLevel: g("recentLevel"), agent: g("agent"), agency: g("agency"), agentEmail: g("agentEmail"), agentPhone: g("agentPhone"),
         pitchType: vals("pitchType")[0] || "", arsenal: [...vals("arsenal"), ...g("arsenalOther").split(",").map((x) => x.trim()).filter(Boolean)],
         preferredSlots: vals("preferredSlots"), videoLink: g("videoLink"), notes: g("notes"), questions: g("questions"),
       };
