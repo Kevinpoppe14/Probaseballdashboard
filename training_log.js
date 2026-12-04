@@ -91,6 +91,24 @@
         if (mark || rows.some((r) => r.done)) sessions.push({ id: `${pid}|${wi}|${si}`, program: program.name, week: w.name || `Week ${wi + 1}`, day: s.name || `Day ${si + 1}`, rows: mark ? rows : rows.filter((r) => r.done || r.coach), latest: when, marked: !!mark, markedAt: mark ? mark.at : null, weights: rows.some((r) => r.done) });
       }));
     });
+    // the Velocity Log (velocity_log.js, no program behind it): each session on its own date, a row a ball thrown
+    const VL = window.VeloLog;
+    if (VL && byProgram[VL.PID]) {
+      const L = {}, meta = {};
+      byProgram[VL.PID].forEach((en) => { if (en.value) { L[en.key] = en.value; meta[en.key] = en; } });
+      const drillName = (code) => { const d = code && store.allExercises().find((x) => VL.drillKey(x.id) === code); return d ? d.name : "Pull Down"; };
+      VL.sessions(L).forEach((s) => {
+        let at = null, source = "";
+        Object.keys(meta).forEach((k) => { if (k.startsWith(`${s.sid}|`) && meta[k].at && (!at || meta[k].at > at)) { at = meta[k].at; source = meta[k].source || ""; } });
+        const rows = VL.BALLS.filter((b) => s.balls[b].stats).map((b) => {
+          const one = s.balls[b], text = `${one.reps.filter(Boolean).join(" / ")} mph (peak ${VL.nice(one.stats.peak)}, avg ${VL.nice(one.stats.avg)})`;
+          return { label: "", name: `${b} oz ${drillName(one.drill)}`, coach: null, done: true, groups: [{ rx: `${b} oz`, fail: false, weight: "mph", reps: "", at, source, est: null, text }] };
+        });
+        const day = [s.type, s.intent && `${s.intent} intent`, s.sore && `soreness ${s.sore}/10`, s.note].filter(Boolean).join(" · ");
+        if (day) rows.push({ label: "", name: "Session", coach: null, done: true, groups: [{ rx: "Session", fail: false, weight: day, reps: "", at, source, est: null, text: day }] });
+        sessions.push({ id: `${VL.PID}|${s.sid}`, program: "Velocity Log", week: s.type || "Session", day: s.intent || "", rows, latest: `${s.date}T12:00:00`, marked: false, markedAt: null, weights: rows.length > 0 });
+      });
+    }
     // sessions with a time first (newest at the top), then older entries that were logged before times were kept
     sessions.sort((a, b) => (b.latest || "").localeCompare(a.latest || ""));
     return { sessions, changes: Object.values(changes).sort((a, b) => (b.at || "").localeCompare(a.at || "")) };

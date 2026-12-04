@@ -73,6 +73,7 @@
 <script src="tour.js"></script>
 <script src="program_rx.js"></script>
 <script src="velocity_day.js"></script>
+<script src="velocity_log.js"></script>
 <script src="program_results.js"></script>
 <script src="reports_engine.js"></script>
 <script src="whats_new.js"></script>
@@ -8016,6 +8017,53 @@ function ProfileNameEdit({ athlete, onDataChange }) {
   );
 }
 
+// The Throwing Program tab's Velocity Log (velocity_log.js): the Pull-Down Only Velocity Session Log sheet, one row a
+// session, filled in here, in Coach Mode or on the athlete's phone (Velo in their menu, once a session is on it), with
+// Print / Save PDF. It draws its own DOM; this loads the athlete's log, saves each box, and checks for the athlete's
+// own entries every 15 seconds while the tab is open.
+function VelocityLogPanel({ athlete }) {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    const VL = window.VeloLog, sb = window.supabaseClient;
+    if (!VL || !sb || !ref.current) return undefined;
+    let alive = true, sheet = null, timer = null, drills = [];
+    const log = {};
+    const aid = String(athlete.id);
+    const pull = async () => {
+      const { data, error } = await sb.from("athlete_logs").select("key,value").eq("athlete_id", aid).eq("program_id", VL.PID).limit(6000);
+      if (error || !alive) return false;
+      Object.keys(log).forEach((k) => delete log[k]);
+      (data || []).forEach((r) => { if (r.value) log[r.key] = r.value; });
+      return true;
+    };
+    const save = async (key, value) => {
+      if (value) log[key] = value; else delete log[key];
+      const { error } = await sb.from("athlete_logs").upsert({ athlete_id: aid, program_id: VL.PID, key, value: value || "", source: "coach", updated_at: new Date().toISOString() });
+      if (sheet) sheet.status(error ? "Not saved. Check your connection and try again." : "Saved", !!error);
+    };
+    const addDrill = async (done) => {
+      const name = window.prompt("New drill for the Velocity Log (it goes in the exercise library, where you can add its video):");
+      if (!name || !name.trim()) { done(null); return; }
+      try {
+        const d = await VL.addDrill(sb, name);
+        drills = [...drills.filter((x) => x.id !== d.id), d].sort((a, b) => a.name.localeCompare(b.name));
+        done(d);
+        if (sheet) sheet.status(`${d.name} added to the exercise library`);
+      } catch (e) { if (sheet) sheet.status("Could not add the drill. Check your connection and try again.", true); done(null); }
+    };
+    ref.current.textContent = "Loading the velocity log…";
+    (async () => {
+      const [, ex] = await Promise.all([pull(), sb.from("exercises").select("id,data").contains("data", { tags: [VL.TAG] }).limit(300)]);
+      if (!alive) return;
+      drills = ((ex && ex.data) || []).filter((r) => (r.data.name || "").trim()).map((r) => ({ id: r.id, key: VL.drillKey(r.id), name: r.data.name.trim() })).sort((a, b) => a.name.localeCompare(b.name));
+      sheet = VL.sheet({ el: ref.current, log: () => log, save, name: athlete.name || "", drills: () => drills, addDrill });
+      timer = setInterval(async () => { if (document.visibilityState === "visible" && ref.current && ref.current.offsetParent && (await pull())) sheet.refresh(); }, 15000);
+    })();
+    return () => { alive = false; clearInterval(timer); };
+  }, [athlete.id]);
+  return <div className="panel velo-log-panel"><div ref={ref} /></div>;
+}
+
 // The Pitching tab's Throwing view: any throwing program on the pitcher's plan (a block whose program is built in
 // the throwing layout, or sits in a Throwing lane), with its weeks, above their Throwing Progression. Open takes you
 // to that block on the Programming tab.
@@ -8301,6 +8349,7 @@ function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabC
       {activeTab === "jump" && window.MoCapTab && <window.MoCapTab key="jump" athlete={athlete} kind="jump" />}
       {activeTab === "screen" && window.MoCapTab && <window.MoCapTab key="screen" athlete={athlete} kind="screen" />}
       <div className={activeTab === "throwing" ? "" : "tab-hidden"}>
+        {window.VeloLog && <VelocityLogPanel athlete={athlete} />}
         {isPitcher && <ThrowingProgramsPanel athlete={athlete} onOpen={(nav) => { setProgramOpen(nav); setActiveTab("programming"); }} />}
         {window.ThrowingProgressionTab && <window.ThrowingProgressionTab athlete={athlete} />}
       </div>

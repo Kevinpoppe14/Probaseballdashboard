@@ -193,6 +193,10 @@
   } : {
     get: () => sb.rpc("athlete_portal_get", { p_token: token }),
     async log(programId, key, value) {
+      if (programId === "velocity-log") { // the Velocity Log has no program behind it: saved through the server, which checks the link and the key
+        const r = await fetch("/api/velo-drills", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t: token, key, value: value || "" }) });
+        return r.ok;
+      }
       const res = await sb.rpc("athlete_portal_log", { p_token: token, p_program_id: programId, p_key: key, p_value: value });
       return !res.error && res.data === true;
     },
@@ -1585,6 +1589,41 @@
     }, 10000);
   }
 
+  // ---- Velocity Log (velocity_log.js): the pull-down session log sheet, under Velo in the menu ------------------------
+  // A coach (Coach Mode) always has Velo; an athlete has it once their sheet has a session (a coach starts it, here, in
+  // Coach Mode or on the dashboard's Throwing Program tab). Both write in it; Coach Mode keeps up with the phone.
+  const VL = window.VeloLog;
+  const hasVeloLog = () => !!VL && (!!coachId || VL.sessions((plan && plan.programLog && plan.programLog[VL.PID]) || {}).length > 0);
+  function veloLogView() {
+    const box = el("section", { class: "velo-log" });
+    loadVeloDrills();
+    const sheet = VL.sheet({
+      el: box,
+      log: () => (plan.programLog[VL.PID] = plan.programLog[VL.PID] || {}),
+      save: (key, value) => save(VL.PID, key, value),
+      name: data.athlete.name || "",
+      drills: () => veloDrills || [],
+      addDrill: coachId ? (done) => addVeloDrill((d) => done(d)) : null,
+    });
+    derived.push(() => sheet.refresh());
+    if (coachId && window.parent !== window) {
+      // Coach Mode: the sheet takes the whole width, and picks up what the athlete writes in on their phone
+      window.parent.postMessage({ type: "coach-preview", aid: String(coachId), title: "Velocity Log", sub: "", warmup: "", day: "", week: "", hasDay: false, done: false, rows: [], wide: true }, window.location.origin);
+      veloTimer = setInterval(async () => {
+        if (document.visibilityState !== "visible" || (window.frameElement && window.frameElement.hidden) || pending.size) return;
+        const { data: got, error } = await sb.from("athlete_logs").select("key,value").eq("athlete_id", String(coachId)).eq("program_id", VL.PID).limit(6000);
+        if (error || !got || pending.size) return;
+        const one = (plan.programLog[VL.PID] = plan.programLog[VL.PID] || {});
+        let changed = false;
+        const seen = new Set();
+        got.forEach((r) => { seen.add(r.key); if ((one[r.key] || "") !== (r.value || "")) { changed = true; if (r.value) one[r.key] = r.value; else delete one[r.key]; } });
+        Object.keys(one).forEach((k) => { if (!seen.has(k)) { changed = true; delete one[k]; } });
+        if (changed) sheet.refresh();
+      }, 10000);
+    }
+    return box;
+  }
+
   function setBox(item, si, e, g, gi) {
     const pid = item.program.id;
     const fail = Rx.failure(g);
@@ -1736,10 +1775,11 @@
     messages: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
     coach: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>',
     nutrition: '<path d="M12 8c-1.6-1.6-5.2-1.7-6.6 1.2-1.3 2.7-.6 6.9 1.9 9.7 1.3 1.4 2.8 1.6 4.7.8 1.9.8 3.4.6 4.7-.8 2.5-2.8 3.2-7 1.9-9.7C17.2 6.3 13.6 6.4 12 8z"/><path d="M12 8c0-2.2 1-3.8 3-4.6"/>',
+    velo: '<path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4.5-5"/><path d="M7 16h.01M17 16h.01"/>',
   };
   // Nutrition shows once the athlete has a nutrition plan (and always for a coach, who can see where it will be)
   const menu = () => el("nav", { class: "menu", role: "tablist" },
-    [["program", "Program"], ["progress", "Progress"]].concat(nutrition || staff || coachId ? [["nutrition", "Nutrition"]] : [], remote && !staff && !coachId ? [["messages", "Messages"]] : [], remote ? [["equipment", "Equipment"]] : [], staff ? [["coach", "Coach"]] : []).map(([id, text]) => {
+    [["program", "Program"], ["progress", "Progress"]].concat(hasVeloLog() ? [["velo", "Velo"]] : [], nutrition || staff || coachId ? [["nutrition", "Nutrition"]] : [], remote && !staff && !coachId ? [["messages", "Messages"]] : [], remote ? [["equipment", "Equipment"]] : [], staff ? [["coach", "Coach"]] : []).map(([id, text]) => {
       const icon = el("span", { class: "menu-icon", "aria-hidden": "true" });
       icon.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${MENU_ICONS[id]}</svg>`;
       // unread notes from their coach show as a count on Messages
@@ -4221,6 +4261,10 @@
     }
     if (view === "progress") {
       app.replaceChildren(el("div", { class: "top" }, el("div", { class: "brand" }, logo(), el("div", { class: "who" }, data.athlete.name || "My Progress"))), progressView(), menu());
+      return;
+    }
+    if (view === "velo" && hasVeloLog()) {
+      app.replaceChildren(el("div", { class: "top" }, el("div", { class: "brand" }, logo(), el("div", { class: "who" }, data.athlete.name || "Velocity Log"))), veloLogView(), menu());
       return;
     }
     if (view === "nutrition") {
