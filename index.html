@@ -9098,7 +9098,7 @@ function VitruveImportPanel() {
 }
 
 function ImportPage({ onImported, onSelect }) {
-  const [source, setSource] = useState("hawkin");
+  const [source, setSource] = useState(() => (/^#ovr-import/.test(location.hash) ? "ovr" : "hawkin")); // Coach Mode measurables prompt links here
   const stats = window.AthleteStore.counts();
 
   const handleClear = () => {
@@ -11282,7 +11282,7 @@ function App({ userEmail, onLogout }) {
     if (s.view === "athlete" && !window.AthleteStore.allAthletes().some((a) => String(a.id) === String(s.selectedId))) return null;
     return s;
   }, []); // eslint-disable-line
-  const [view, setView] = useState(deepLink ? "athlete" : resumed ? resumed.view : "team");
+  const [view, setView] = useState(deepLink ? "athlete" : /^#ovr-import/.test(location.hash) ? "import" : resumed ? resumed.view : "team");
   const [selectedId, setSelectedId] = useState(deepLink ? deepLink.athlete : resumed ? resumed.selectedId : null);
   const [positionFilter, setPositionFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("Active");

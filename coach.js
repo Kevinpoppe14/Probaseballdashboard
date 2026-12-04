@@ -740,7 +740,7 @@
       : day.exercises || [];
     return {
       groupId: speedGroupId, group: group.name, date: speedDate, fromProgram: true,
-      title: `${p.program.name} · Week ${p.week + 1} · ${day.name || `Day ${d + 1}`}`,
+      title: `${p.program.name} · ${((p.program.weeks[p.week] || {}).name || "").trim() || `Week ${p.week + 1}`} · ${day.name || `Day ${d + 1}`}`, // a week's own name when it has one ("Week 7 (repeat)")
       items: ordered.filter((e) => (e.name || "").trim()).map((e) => {
         const base = {
           name: e.name.trim(),
@@ -908,6 +908,107 @@
   function closeSpeed() {
     speedOpen = false;
     if (speedEl) speedEl.remove();
+  }
+
+  // ---- measurables: asking for the results of a group day's measurable drills ------------------------------
+  // A group day (a program day or a one-off session) with a measurable drill in it, a Flying 10, a 10-yard start,
+  // a broad jump, a vertical, a timed 30 or 60, or any drill named like a test on the testing list, asks the coach
+  // for the results when it is logged as done: enter them on the Group Testing sheet (opened on that test and day,
+  // with the athletes who did it on the board), upload the OVR export in the dashboard, or skip. When Coach Mode
+  // opens, any day logged in the past week whose measurables still have no results, and that nobody skipped, asks
+  // again. A skip counts for every coach (speed_sessions "mp|<session id>"); "Not now" just closes it.
+  // Drills that are training rather than testing (resisted, sled, band, bounds, intervals, ladders…) don't count.
+  const NOT_A_TEST = /resist|sled|band|bound|bungee|\btow|harness|parachute|on\s*\/|sec(ond)?s?\s*off|interval|tempo|build\s*-?ups?|ladder|march|skip|wall/i;
+  const FLY_20 = { id: "ovr-flying-10yd-20yd-lead", name: "Flying 10yd – 20yd lead-in (OVR)", unit: "sec", better: "lower" };
+  function measurablesIn(items) {
+    const found = new Map();
+    const add = (id, fallback) => { if (!found.has(id)) found.set(id, kpiDefs.find((k) => k.id === id) || fallback || null); };
+    (items || []).forEach((it) => {
+      const n = `${(it && it.name) || ""}`.trim();
+      if (!n || NOT_A_TEST.test(n)) return;
+      if (/\bfly(ing)?\s*-?\s*10\b/i.test(n)) add(/10\s*-?\s*(yd|yard)s?\s*lead/i.test(n) ? "ovr-flying-10yd" : FLY_20.id, FLY_20); // 20-yd lead-in since 11/24/2026
+      else if (/\b10\s*-?\s*(yd|yard)s?\s*start/i.test(n)) add("10-yard-start");
+      else if (/broad\s*jumps?/i.test(n)) add("broad-jump");
+      else if (/vert(ical)?\s*jumps?|\bvert\b/i.test(n)) add("vertical-jump");
+      else if (/^(timed\s+)?30\s*-?\s*(yd|yard)s?(\s*(sprint|dash))?$/i.test(n)) add("30-yard-sprint");
+      else if (/^(timed\s+)?60\s*-?\s*(yd|yard)s?(\s*(sprint|dash))?$/i.test(n)) add("60-yard-sprint");
+      else {
+        const k = kpiDefs.find((d) => d.name.replace(/\s*\(ovr\)\s*$/i, "").trim().toLowerCase() === n.toLowerCase());
+        if (k) add(k.id, k);
+      }
+    });
+    return [...found.values()].filter(Boolean);
+  }
+  let mpEl = null;
+  function closeMeasurables() { if (mpEl) { mpEl.remove(); mpEl = null; } }
+  // days: [{ sessionId, date, title, group, athletes: [ids], tests: [kpi defs] }], newest first
+  function showMeasurables(days) {
+    closeMeasurables();
+    if (!days.length) return;
+    mpEl = el("div", { class: "mp-overlay", role: "dialog", "aria-label": "Enter the measurables" });
+    document.body.append(mpEl);
+    const skip = async (d) => {
+      const at = new Date().toISOString();
+      await sb.from("speed_sessions").upsert({ id: `mp|${d.sessionId}`, data: { skipped: true, by: (user && user.email) || "", at }, updated_at: at });
+      days = days.filter((x) => x !== d);
+      if (days.length) draw(); else closeMeasurables();
+    };
+    const enter = async (d, t) => {
+      closeMeasurables();
+      if (!kpiDefs.some((k) => k.id === t.id)) { // a test not on the shared list yet (Flying 10 before any OVR import)
+        kpiDefs.push(t);
+        kpiDefs.sort((a, b) => a.name.localeCompare(b.name));
+        await sb.from("app_meta").upsert({ key: "kpiDefs", value: kpiDefs });
+      }
+      // the athletes who did the day go on the board, so each has a row on the sheet
+      const missing = d.athletes.map(String).filter((aid) => byId(aid) && !picked.includes(aid));
+      if (missing.length) { picked.push(...missing); remember(); loadDone(); }
+      kpiId = t.id; kpiDate = d.date; kpiSheet = {}; kpiTrials = 3;
+      openKpi();
+    };
+    const draw = () => mpEl.replaceChildren(el("div", { class: "mp-card" },
+      el("h3", null, "Enter the measurables?"),
+      el("p", { class: "kpi-hint" }, "These group days had a measurable drill. Enter the results on the Group Testing sheet, or upload the OVR export in the dashboard. Skip if they weren't timed or measured."),
+      ...days.map((d) => el("div", { class: "mp-day" },
+        el("div", null, el("b", null, d.title || "Speed session"), el("small", null, ` ${d.group ? `${d.group} · ` : ""}${dayText(d.date)} · ${d.athletes.length} athlete${d.athletes.length === 1 ? "" : "s"}`)),
+        el("div", { class: "mp-row" },
+          ...d.tests.map((t) => el("button", { class: "kpi-save", onclick: () => enter(d, t) }, `Enter ${t.name}`)),
+          el("a", { class: "kpi-ghost", href: `${location.origin}/#ovr-import`, target: "_blank", rel: "noopener" }, "Upload an OVR export"),
+          el("button", { class: "kpi-ghost", onclick: () => skip(d) }, "Skip")))),
+      el("div", { class: "kpi-foot" }, el("button", { class: "kpi-ghost", onclick: closeMeasurables }, "Not now"))));
+    draw();
+  }
+  // on opening Coach Mode: days logged in the past week whose measurables have no results yet and weren't skipped
+  async function checkMeasurables() {
+    try {
+      if (!kpiDefs.length) await loadKpiDefs();
+      const from = new Date(); from.setDate(from.getDate() - 7);
+      const since = isoOf(from), today = localDay();
+      const logs = await sb.from("speed_logs").select("athlete_id,data").gte("data->>date", since).lte("data->>date", today).limit(5000);
+      if (logs.error) return;
+      const bySession = new Map();
+      logs.data.forEach((r) => {
+        const d = r.data || {};
+        if (!d.sessionId || !d.date) return;
+        const x = bySession.get(d.sessionId) || { sessionId: d.sessionId, date: d.date, title: d.title || "", group: d.group || "", items: d.items || [], athletes: [] };
+        x.athletes.push(String(r.athlete_id));
+        bySession.set(d.sessionId, x);
+      });
+      let days = [...bySession.values()].map((x) => ({ ...x, tests: measurablesIn(x.items) })).filter((x) => x.tests.length);
+      if (!days.length) return;
+      const [mp, kp] = await Promise.all([
+        sb.from("speed_sessions").select("id").in("id", days.map((d) => `mp|${d.sessionId}`)),
+        sb.from("kpi_entries").select("athlete_id,data").in("athlete_id", [...new Set(days.flatMap((d) => d.athletes))]).gte("data->>date", since).limit(10000),
+      ]);
+      if (mp.error || kp.error) return;
+      const skipped = new Set(mp.data.map((r) => String(r.id).slice(3)));
+      const have = new Set(kp.data.map((r) => `${r.athlete_id}|${(r.data || {}).kpiId}|${(r.data || {}).date}`));
+      days = days.filter((d) => !skipped.has(d.sessionId))
+        .map((d) => ({ ...d, tests: d.tests.filter((t) => !d.athletes.some((a) => have.has(`${a}|${t.id}|${d.date}`))) }))
+        .filter((d) => d.tests.length)
+        .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+      if (days.length && user) showMeasurables(days);
+    } catch (e) { /* only a reminder: never in the way of opening Coach Mode */ }
   }
 
   // ---- sending a session to one athlete's own app ----------------------------------------------------
@@ -1114,7 +1215,12 @@
         const { error } = await sb.from("speed_logs").upsert(rowsOut, { onConflict: "id", ignoreDuplicates: true });
         if (error) { logAll.disabled = false; note.textContent = "Could not log. Check your connection and try again."; return; }
         const already = picked.length - todo.length;
+        const sid = speedId(), done = picked.slice();
         reload(`Logged for ${todo.length} athlete${todo.length === 1 ? "" : "s"}.${already ? ` ${already} already logged, left as ${already === 1 ? "it was" : "they were"}.` : ""}`);
+        // a day with a measurable drill (a Flying 10, a broad jump…) asks for the results now
+        try { if (!kpiDefs.length) await loadKpiDefs(); } catch (e) { /* the prompt just won't show */ }
+        const tests = measurablesIn(s.items);
+        if (tests.length) showMeasurables([{ sessionId: sid, date: s.date, title: s.title || "", group: s.group || "", athletes: done, tests }]);
       } }, !picked.length ? "Log for all" : todo.length ? `Log for all ${todo.length} not yet logged` : "Everyone on the board is logged");
       const unlog = async (aid, name) => {
         if (!window.confirm(`Take this speed session off ${name}'s training log?`)) return;
@@ -1392,11 +1498,12 @@
     show(picked.includes(saved.active) ? saved.active : picked[0] || null);
     loadDone();
     if (tourViews() < TOUR_TIMES) { countTourView(); setTimeout(startTour, 300); } // this coach's first few visits
+    else setTimeout(checkMeasurables, 600); // group days whose measurables are still to be entered
   }
   function close() {
     endTour();
     user = null; picked = []; active = null;
-    closeKpi(); closeSpeed(); closeLog(); closeTeam(); closeMocap(); kpiSheet = {}; kpiHistory = [];
+    closeKpi(); closeSpeed(); closeLog(); closeTeam(); closeMocap(); closeMeasurables(); kpiSheet = {}; kpiHistory = [];
     frames.forEach((f) => f.remove()); frames.clear();
     $("board").hidden = true;
     $("login").hidden = false;
