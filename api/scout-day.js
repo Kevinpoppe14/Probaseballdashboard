@@ -125,6 +125,26 @@ const INFO = "info@dynamicsportstraining.com"; // the address players see and re
 const APP_URL = "https://probaseballdashboard.vercel.app";
 const CHARGE_AFTER_DAYS = 2; // an accepted player's card is charged this long after the acceptance email
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// A message formatted in the dashboard's editor is HTML. Only what the editor makes is kept: bold, italics, underline,
+// text color, links (web and mailto), lists, paragraphs and line breaks. Every other tag goes (its text stays),
+// script and style blocks go whole, and of the attributes only a link's address and these styles are kept.
+const RICH_TAGS = /^(b|strong|i|em|u|br|p|div|span|font|a|ul|ol|li)$/;
+const isRich = (s) => /<\/?(b|strong|i|em|u|br|p|div|span|font|a|ul|ol|li)\b/i.test(s || "");
+const cleanStyle = (st) => String(st || "").split(";").map((d) => d.split(":").map((x) => x.trim().toLowerCase()))
+  .filter(([k, v]) => /^(color|font-weight|font-style|text-decoration|text-decoration-line)$/.test(k || "") && /^[#\w\s(),.%-]+$/.test(v || "") && !/url|expression/.test(v))
+  .map(([k, v]) => `${k}:${v}`).join(";");
+const cleanHtml = (html) => String(html || "")
+  .replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|iframe|object|embed|head|title)\b[\s\S]*?<\/\1\s*>/gi, "")
+  .replace(/<\/?([a-zA-Z0-9]+)\b([^>]*)>/g, (m, tag, attrs) => {
+    const t = tag.toLowerCase();
+    if (!RICH_TAGS.test(t)) return "";
+    if (m[1] === "/") return t === "br" ? "" : `</${t === "font" ? "span" : t}>`;
+    const attr = (n) => { const x = attrs.match(new RegExp(`\\b${n}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, "i")); return x ? (x[2] || x[3] || x[4] || "") : ""; };
+    if (t === "br") return "<br>";
+    if (t === "a") { const h = attr("href").replace(/&amp;/g, "&").trim(); return /^(https?:\/\/|mailto:)/i.test(h) ? `<a href="${esc(h)}">` : "<a>"; }
+    const style = cleanStyle(t === "font" && attr("color") ? `color:${attr("color")}` : attr("style"));
+    return `<${t === "font" ? "span" : t}${style ? ` style="${style}"` : ""}>`;
+  });
 // how players and scouts reach DST about the scout day: at the bottom of every email to them, and on the public pages
 const CONTACT_HTML = `<p style="margin-top:18px;font-size:13px;color:#666">Questions? Email <a href="mailto:${INFO}">${INFO}</a> or call <a href="tel:+17138992114,3">(713) 899-2114, extension 3</a> (DST North).</p>`;
 // Every email comes from info@ (Gmail as info@, by the same delegation), replies to info@. If Google won't send as
@@ -652,7 +672,7 @@ module.exports = async (req, res) => {
       const list = ["scouts", "athletes", "past", "agents"].includes(body.list) ? body.list : "";
       const ev = await getEvent(clean(body.eventId, 60));
       if (!list || !ev) { res.status(400).json({ error: "Pick a scout day and a list." }); return; }
-      const subject = clean(body.subject, 200), message = String(body.message || "").slice(0, 5000);
+      const subject = clean(body.subject, 200), message = String(body.message || "").slice(0, 30000);
       if (!subject || !message.trim()) { res.status(400).json({ error: "Add a subject and a message." }); return; }
       const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       const people = (Array.isArray(body.recipients) ? body.recipients : []).slice(0, 10)
@@ -670,10 +690,14 @@ module.exports = async (req, res) => {
       const camp = /^[a-z]+-\d{4}-\d{2}-\d{2}$/.test(String(body.key || "")) ? body.key : "";
       const logKey = camp ? `${list}:${camp}` : list;
       const sent = [], failed = [];
+      // a formatted message (bold, colors… from the dashboard's editor) is HTML: cleaned down to the formatting the
+      // editor makes. A plain one is text: a paragraph per blank line, and a link typed in it works.
+      const rich = isRich(message), safe = rich ? cleanHtml(message) : "";
       for (const p of people) {
         const first = (p.name || "").trim().split(/\s+/)[0] || "there";
-        const body1 = esc(message.replace(/\{first\}/g, first)).split(/\n\s*\n/).map((x) => `<p>${x.replace(/\n/g, "<br>")}</p>`).join("")
-          .replace(/https?:\/\/[^\s<"]+[^\s<".,;:!?)]/g, (u) => `<a href="${u}">${u}</a>`); // a link typed in the message works
+        const body1 = rich ? safe.replace(/\{first\}/g, esc(first))
+          : esc(message.replace(/\{first\}/g, first)).split(/\n\s*\n/).map((x) => `<p>${x.replace(/\n/g, "<br>")}</p>`).join("")
+            .replace(/https?:\/\/[^\s<"]+[^\s<".,;:!?)]/g, (u) => `<a href="${u}">${u}</a>`);
         try {
           await sendMail({ log: false, to: p.email, replyTo: INFO, subject: subject.replace(/\{first\}/g, first),
             html: `${body1}<p style="margin:22px 0"><a href="${link}" style="background:#c8102e;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px;display:inline-block">${button}</a></p>${cal}
@@ -693,7 +717,7 @@ module.exports = async (req, res) => {
         const names = { scouts: "Scouts", athletes: "Current DST athletes", past: "Past participants", agents: "Agents" };
         const what = camp ? (/^friday/.test(camp) ? "Friday update" : "Order & times") : "Announcement";
         await logMail({ at: new Date().toISOString(), batch: clean(body.batch, 40) || "", kind: `${what} to ${names[list]}`, list, key: camp, to: sent, failed: failed.map((f) => f.email),
-          subject, text: message.slice(0, 5000), link, by: coach, eventId: all ? "" : ev.id });
+          subject, text: (rich ? textOf(safe) : message).slice(0, 5000), html: rich ? safe.slice(0, 20000) : "", link, by: coach, eventId: all ? "" : ev.id });
       }
       res.status(200).json({ sent, failed });
       return;
