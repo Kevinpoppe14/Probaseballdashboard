@@ -239,7 +239,7 @@
       // one card per date (a location with two dates gets two), in date order, each led by its state (TX, AZ) and
       // linking to that scout day's application with the date already ticked
       const stateOf = (x) => ((x.address || "").match(/,\s*([A-Z]{2})\s*\d{5}/) || (x.address || "").match(/,\s*([A-Z]{2})\s*$/) || [])[1] || "";
-      const cityOf = (x) => { const m = (x.address || "").match(/,\s*([^,]+),\s*[A-Z]{2}\b/); return m ? `${m[1].trim()}, ${stateOf(x)}` : ""; };
+      const cityOf = (x) => { const m = (x.address || "").match(/,\s*([^,]+),\s*[A-Z]{2}\b/); return m ? m[1].trim() : ""; };
       const cards = events.flatMap((x) => x.dates.map((d) => ({ x, d }))).sort((a, b) => a.d.date.localeCompare(b.d.date));
       main.innerHTML = `<div class="panel"><div class="eyebrow">Choose your location</div><h2>Pick a scout day</h2>${cards.map(({ x, d }) => `
         <a class="pick${d.full ? " full" : ""}" href="/scoutday/${encodeURIComponent(x.slug || x.id)}?d=${d.date}">
