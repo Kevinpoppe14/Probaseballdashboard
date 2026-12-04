@@ -214,10 +214,14 @@
       await db().from("scout_applications").update({ status, updated_at: new Date().toISOString() }).eq("id", a.id);
       reload();
     };
-    // declined applications, gone for good (nothing in Stripe changes: a declined player was never charged)
+    // declined or withdrawn applications, gone for good. Nothing in Stripe changes: a declined player was never charged,
+    // and a withdrawn player's payment (and any refund) stays in Stripe.
     const removeApps = async (list) => {
-      if (!list.length || !window.confirm(list.length === 1 ? `Delete ${list[0].data.fullName}'s declined application for good? This can't be undone.` : `Delete all ${list.length} declined applications for good? This can't be undone.`)) return;
-      const { error } = await db().from("scout_applications").delete().in("id", list.map((a) => a.id)).eq("status", "declined");
+      if (!list.length) return;
+      const kind = list.every((a) => a.status === "withdrawn") ? "withdrawn" : list.every((a) => a.status === "declined") ? "declined" : "declined and withdrawn";
+      const stripe = list.some((a) => a.status === "withdrawn") ? " Any payment or refund stays in Stripe." : "";
+      if (!window.confirm(list.length === 1 ? `Delete ${list[0].data.fullName}'s ${kind} application for good? This can't be undone.${stripe}` : `Delete all ${list.length} ${kind} applications for good? This can't be undone.${stripe}`)) return;
+      const { error } = await db().from("scout_applications").delete().in("id", list.map((a) => a.id)).in("status", ["declined", "withdrawn"]);
       if (error) window.alert(error.message);
       reload();
     };
@@ -266,6 +270,7 @@
             {Object.keys(STATUS).filter((k) => counts[k]).map((k) => <option key={k} value={k}>{STATUS[k][0]} ({counts[k]})</option>)}
           </select>
           {counts.declined > 0 && <button className="btn-link sd-del" onClick={() => removeApps(apps.filter((a) => a.status === "declined"))}>Delete {counts.declined} declined</button>}
+          {counts.withdrawn > 0 && <button className="btn-link sd-del" onClick={() => removeApps(apps.filter((a) => a.status === "withdrawn"))}>Delete {counts.withdrawn} withdrawn</button>}
           {apps.length > 0 && <button className="btn-link" onClick={() => downloadCsv([{ ev, apps }], `scout-day-applicants-${slugify(placeOf(ev)) || "list"}`)}>Download list (CSV)</button>}
         </div>
         {!apps.length && <div className="empty-state">No applications yet. Once applications are open (Setup), the public link takes them.</div>}
@@ -307,7 +312,7 @@
                       {["pending", "card_pending", "payment_due"].includes(a.status) && <button className="btn-link" onClick={() => setStatus(a, "declined")}>Decline</button>}
                       {a.status === "accepted" && <button className="btn-link" title="Takes them off the list (refunds are done in Stripe)" onClick={() => { if (window.confirm(`Mark ${d.fullName} as withdrawn? Any refund is done in Stripe.`)) setStatus(a, "withdrawn"); }}>Withdraw</button>}
                       {["declined", "withdrawn"].includes(a.status) && <button className="btn-link" onClick={() => setStatus(a, d.stripe && d.stripe.paymentMethod ? "pending" : d.dst ? "accepted" : "card_pending")}>Undo</button>}
-                      {a.status === "declined" && <button className="btn-link sd-del" onClick={() => removeApps([a])}>Delete</button>}
+                      {["declined", "withdrawn"].includes(a.status) && <button className="btn-link sd-del" onClick={() => removeApps([a])}>Delete</button>}
                     </td>
                   </tr>
                   {note && note.id === a.id && <tr><td colSpan={9} className="sd-note">{note.text}{note.url && <> <a href={note.url} target="_blank" rel="noreferrer">Payment link</a> <button className="btn-link" onClick={() => navigator.clipboard.writeText(note.url)}>Copy</button></>}</td></tr>}
