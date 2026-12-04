@@ -125,16 +125,20 @@ const INFO = "info@dynamicsportstraining.com"; // the address players see and re
 const APP_URL = "https://probaseballdashboard.vercel.app";
 const CHARGE_AFTER_DAYS = 2; // an accepted player's card is charged this long after the acceptance email
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// how players and scouts reach DST about the scout day: at the bottom of every email to them, and on the public pages
+const CONTACT_HTML = `<p style="margin-top:18px;font-size:13px;color:#666">Questions? Email <a href="mailto:${INFO}">${INFO}</a> or call <a href="tel:+17138992114,3">(713) 899-2114, extension 3</a> (DST North).</p>`;
 // Every email comes from info@ (Gmail as info@, by the same delegation), replies to info@. If Google won't send as
 // info@, it goes out from Kevin's mailbox instead, so no email is lost. Returns the address it went from.
 const sendMail = async ({ to, subject, html, replyTo }) => {
   const { google } = require("googleapis");
   const creds = JSON.parse(process.env.GMAIL_SERVICE_ACCOUNT_JSON || "{}");
   const head = (s) => `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
+  // players and scouts get the contact line at the bottom; the notes to DST staff don't
+  const outside = [].concat(to).some((x) => !/@dynamicsportstraining\.com$/i.test(String(x).trim()));
   const go = async (as) => {
     const auth = new google.auth.JWT({ email: creds.client_email, key: creds.private_key, scopes: ["https://www.googleapis.com/auth/gmail.send"], subject: as });
     const mime = [`From: Dynamic Sports Training <${as}>`, `To: ${[].concat(to).join(", ")}`, `Reply-To: ${replyTo || INFO}`, `Subject: ${head(subject)}`, "MIME-Version: 1.0", 'Content-Type: text/html; charset="UTF-8"', "",
-      `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#222;max-width:600px">${html}</div>`].join("\r\n");
+      `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#222;max-width:600px">${html}${outside ? CONTACT_HTML : ""}</div>`].join("\r\n");
     const raw = Buffer.from(mime, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     await google.gmail({ version: "v1", auth }).users.messages.send({ userId: "me", requestBody: { raw } });
     return as;
@@ -176,6 +180,15 @@ const gcalUrl = (ev, date, slot) => {
   return `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: "TEMPLATE", text: `${calTitle(ev)}${slot ? ": my time on the mound" : ""}`, dates: `${utcStamp(zoned(date, from, tz))}/${utcStamp(zoned(date, to, tz))}`, location: calWhere(ev), details: `Dynamic Sports Training · ${APP_URL}` })}`;
 };
 const icsUrl = (ev, date, slot) => `${APP_URL}/api/scout-day?action=ics&e=${encodeURIComponent(ev.id)}&d=${date}${slot ? `&t=${slot}` : ""}`;
+// every upcoming date of these scout days, in date order, each with both links (and its place when there's more
+// than one scout day)
+const calendarAllHtml = (evs) => {
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = evs.flatMap((e) => (e.data.dates || []).filter((x) => x.date >= today).map((x) => ({ e, d: x.date }))).sort((a, b) => a.d.localeCompare(b.d));
+  if (!rows.length) return "";
+  return `<p style="margin:18px 0;padding:12px 14px;background:#f5f5f5;border-radius:8px;font-size:14px"><b>Add to your calendar</b><br>${rows.map(({ e, d }) =>
+    `${esc(longDay(d))}${evs.length > 1 ? ` (${esc(String(e.data.location || e.data.name || "").split("(")[0].trim())})` : ""}: <a href="${esc(gcalUrl(e, d))}">Google Calendar</a> · <a href="${esc(icsUrl(e, d))}">Apple / Outlook</a>`).join("<br>")}</p>`;
+};
 // the dates (YYYY-MM-DD) still to come, each with both links
 const calendarHtml = (ev, dates) => {
   const today = new Date().toISOString().slice(0, 10);
@@ -599,9 +612,14 @@ module.exports = async (req, res) => {
       const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       const people = (Array.isArray(body.recipients) ? body.recipients : []).slice(0, 10)
         .map((p) => ({ email: clean(p && p.email, 200).toLowerCase(), name: clean(p && p.name, 120) })).filter((p) => emailRe.test(p.email));
-      const key = encodeURIComponent(ev.data.slug || ev.id); // this scout day's own page, not the pick-a-location one
-      const link = `${APP_URL}/${list === "scouts" ? "scoutrsvp" : "scoutday"}/${key}`;
+      // this scout day's own page; or, for the all-locations announcement ("all"), the page with every scout day and
+      // calendar links for every upcoming date
+      const all = !!body.all, today = new Date().toISOString().slice(0, 10);
+      const key = encodeURIComponent(ev.data.slug || ev.id);
+      const link = `${APP_URL}/${list === "scouts" ? "scoutrsvp" : "scoutday"}${all ? "" : `/${key}`}`;
       const button = list === "scouts" ? "RSVP" : "Apply now";
+      const evs = all ? (await sb("scout_events?select=id,data")).filter((e) => e.id !== "sd_lists" && e.data && (e.data.dates || []).some((x) => x.date >= today)) : [ev];
+      const cal = calendarAllHtml(evs);
       // which email this is, for its own sent list: the scouts' Friday updates and day-before order each have a key
       // (friday-2026-12-11, final-2027-01-13); the announcement and the players' application have none
       const camp = /^[a-z]+-\d{4}-\d{2}-\d{2}$/.test(String(body.key || "")) ? body.key : "";
@@ -613,7 +631,7 @@ module.exports = async (req, res) => {
           .replace(/https?:\/\/[^\s<"]+[^\s<".,;:!?)]/g, (u) => `<a href="${u}">${u}</a>`); // a link typed in the message works
         try {
           await sendMail({ to: p.email, replyTo: INFO, subject: subject.replace(/\{first\}/g, first),
-            html: `${body1}<p style="margin:22px 0"><a href="${link}" style="background:#c8102e;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px;display:inline-block">${button}</a></p>${calendarHtml(ev, (ev.data.dates || []).map((x) => x.date))}
+            html: `${body1}<p style="margin:22px 0"><a href="${link}" style="background:#c8102e;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px;display:inline-block">${button}</a></p>${cal}
               <p style="font-size:13px;color:#666">Or open ${esc(link)}</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
           sent.push(p.email);
         } catch (e) { failed.push({ email: p.email, error: e.message }); }
