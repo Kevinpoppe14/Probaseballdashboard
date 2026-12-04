@@ -295,7 +295,7 @@ const tellSlot = (ev, app, date, slot, was) => {
     subject: was ? `Your time slot changed: ${day}, now ${ampm(slot)}` : `Your time slot: ${day}, ${ampm(slot)}`,
     html: `<p>Hi ${esc(first)},</p>
       ${was ? `<p><b>Your time slot has changed.</b> On <b>${esc(day)}</b> you're now on the mound at <b>${ampm(slot)}</b> (it was ${ampm(was)}).</p>`
-        : `<p>Here's your time slot for the ${esc((ev && ev.data.name) || "Pro Scout Day")}: on <b>${esc(day)}</b> you're on the mound at <b>${ampm(slot)}</b>.</p>`}
+        : `<p>Here's your time slot for the ${esc((ev && ev.data.name) || "Pro Scout Day")}: on <b>${esc(day)}</b> you're on the mound at <b>${ampm(slot)}</b></p>`}
       <p><b>That's your time on the mound, not your arrival time.</b> Please arrive with enough time to stretch, throw and get fully warmed up before then. Warm-up pitches are thrown on a second mound, so you'll be ready to go when it's your turn.</p>
       <p>Time slots can still change before the scout day. If yours does, we'll email you right away, so keep an eye on your inbox (and spam folder).</p>
       <p>Where: ${where}</p>
