@@ -159,11 +159,14 @@ const utcStamp = (dt) => dt.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/
 const dayOf = (ev, date) => ((ev && ev.data.dates) || []).find((x) => x.date === date) || { date, start: "10:00", end: "13:00" };
 const calTitle = (ev) => `${(ev && ev.data.name) || "Pro Scout Day"} (DST)`;
 const calWhere = (ev) => [ev && ev.data.location, ev && ev.data.address].filter(Boolean).join(", ");
-const gcalUrl = (ev, date) => {
-  const x = dayOf(ev, date), tz = tzOf(ev);
-  return `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: "TEMPLATE", text: calTitle(ev), dates: `${utcStamp(zoned(date, x.start, tz))}/${utcStamp(zoned(date, x.end || "13:00", tz))}`, location: calWhere(ev), details: `Dynamic Sports Training · ${APP_URL}` })}`;
+// a player's own time on the mound (slot), instead of the whole day, when one is given
+const plusMin = (hm, n) => { const [h, m] = hm.split(":").map(Number), t = h * 60 + m + n; return `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+const slotSpan = (ev, date, slot) => { const x = dayOf(ev, date); return slot ? [slot, plusMin(slot, Number(x.slotMinutes) || 15)] : [x.start, x.end || "13:00"]; };
+const gcalUrl = (ev, date, slot) => {
+  const tz = tzOf(ev), [from, to] = slotSpan(ev, date, slot);
+  return `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: "TEMPLATE", text: `${calTitle(ev)}${slot ? ": my time on the mound" : ""}`, dates: `${utcStamp(zoned(date, from, tz))}/${utcStamp(zoned(date, to, tz))}`, location: calWhere(ev), details: `Dynamic Sports Training · ${APP_URL}` })}`;
 };
-const icsUrl = (ev, date) => `${APP_URL}/api/scout-day?action=ics&e=${encodeURIComponent(ev.id)}&d=${date}`;
+const icsUrl = (ev, date, slot) => `${APP_URL}/api/scout-day?action=ics&e=${encodeURIComponent(ev.id)}&d=${date}${slot ? `&t=${slot}` : ""}`;
 // the dates (YYYY-MM-DD) still to come, each with both links
 const calendarHtml = (ev, dates) => {
   const today = new Date().toISOString().slice(0, 10);
@@ -223,7 +226,25 @@ const tellAccepted = (ev, app, fee, chargeAt, token) => {
     to: d.email, replyTo: INFO,
     subject: `You're accepted: ${(ev && ev.data.name) || "Pro Scout Day"}`,
     html: `<p>Hi ${esc(first)},</p><p>You're accepted for the ${esc((ev && ev.data.name) || "Pro Scout Day")} at ${where} on <b>${esc(dayList(d.dates))}</b>.</p>${pay}${calendarHtml(ev, d.dates)}
-      <p>We'll send your time before the scout day. Time slots aren't guaranteed, but we take your preferences into account${/Live|Half/.test(d.pitchType || "") ? ", and live at-bats depend on hitters being available that day" : ""}.</p>
+      <p><b>This confirms that you're participating. It doesn't lock in a time slot.</b> Your time slot comes in a separate email once the schedule is set, and it can still change before the scout day, so keep an eye on your inbox. We take the times you asked for into account${/Live|Half/.test(d.pitchType || "") ? ", and live at-bats depend on hitters being available that day" : ""}.</p>
+      <p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>`,
+  });
+};
+// to the player: their time on the mound for a date, or that it changed (was: the time they'd been sent before)
+const ampm = (hm) => { const [h, m] = hm.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "a.m." : "p.m."}`; };
+const tellSlot = (ev, app, date, slot, was) => {
+  const d = app.data, first = (d.fullName || "").split(" ")[0], day = longDay(date);
+  const where = `${esc(place(ev))}${ev && ev.data.address ? `, ${esc(ev.data.address)}` : ""}`;
+  return notify({
+    to: d.email, replyTo: INFO,
+    subject: was ? `Your time slot changed: ${day}, now ${ampm(slot)}` : `Your time slot: ${day}, ${ampm(slot)}`,
+    html: `<p>Hi ${esc(first)},</p>
+      ${was ? `<p><b>Your time slot has changed.</b> On <b>${esc(day)}</b> you're now on the mound at <b>${ampm(slot)}</b> (it was ${ampm(was)}).</p>`
+        : `<p>Here's your time slot for the ${esc((ev && ev.data.name) || "Pro Scout Day")}: on <b>${esc(day)}</b> you're on the mound at <b>${ampm(slot)}</b>.</p>`}
+      <p><b>That's your time on the mound, not your arrival time.</b> Please arrive with enough time to stretch, throw and get fully warmed up before then. Warm-up pitches are thrown on a second mound, so you'll be ready to go when it's your turn.</p>
+      <p>Time slots can still change before the scout day. If yours does, we'll email you right away, so keep an eye on your inbox (and spam folder).</p>
+      <p>Where: ${where}</p>
+      <p style="margin:18px 0;padding:12px 14px;background:#f5f5f5;border-radius:8px;font-size:14px"><b>Add your time to your calendar</b><br><a href="${esc(gcalUrl(ev, date, slot))}">Google Calendar</a> · <a href="${esc(icsUrl(ev, date, slot))}">Apple / Outlook</a></p>
       <p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>`,
   });
 };
@@ -300,12 +321,13 @@ module.exports = async (req, res) => {
       const ev = await getEvent(clean(req.query.e, 60));
       const date = clean(req.query.d, 10);
       if (!ev || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !(ev.data.dates || []).some((x) => x.date === date)) { res.status(404).send("Not found"); return; }
-      const x = dayOf(ev, date), tz = tzOf(ev);
+      const tz = tzOf(ev), slot = /^\d{2}:\d{2}$/.test(String(req.query.t || "")) ? req.query.t : "";
+      const [from, to] = slotSpan(ev, date, slot);
       const t = (s) => String(s || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
       const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Dynamic Sports Training//Pro Scout Day//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
-        "BEGIN:VEVENT", `UID:${ev.id}-${date}@dynamicsportstraining.com`, `DTSTAMP:${utcStamp(new Date())}`,
-        `DTSTART:${utcStamp(zoned(date, x.start, tz))}`, `DTEND:${utcStamp(zoned(date, x.end || "13:00", tz))}`,
-        `SUMMARY:${t(calTitle(ev))}`, `LOCATION:${t(calWhere(ev))}`, `DESCRIPTION:${t(`Dynamic Sports Training · ${APP_URL}`)}`,
+        "BEGIN:VEVENT", `UID:${ev.id}-${date}${slot ? `-${slot.replace(":", "")}` : ""}@dynamicsportstraining.com`, `DTSTAMP:${utcStamp(new Date())}`,
+        `DTSTART:${utcStamp(zoned(date, from, tz))}`, `DTEND:${utcStamp(zoned(date, to, tz))}`,
+        `SUMMARY:${t(`${calTitle(ev)}${slot ? ": my time on the mound" : ""}`)}`, `LOCATION:${t(calWhere(ev))}`, `DESCRIPTION:${t(`Dynamic Sports Training · ${APP_URL}`)}`,
         "BEGIN:VALARM", "TRIGGER:-P1D", "ACTION:DISPLAY", `DESCRIPTION:${t(`Tomorrow: ${calTitle(ev)}`)}`, "END:VALARM",
         "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
       res.setHeader("Content-Type", "text/calendar; charset=utf-8");
@@ -571,6 +593,10 @@ module.exports = async (req, res) => {
       const key = encodeURIComponent(ev.data.slug || ev.id); // this scout day's own page, not the pick-a-location one
       const link = `${APP_URL}/${list === "scouts" ? "scoutrsvp" : "scoutday"}/${key}`;
       const button = list === "scouts" ? "RSVP" : "Apply now";
+      // which email this is, for its own sent list: the scouts' Friday updates and day-before order each have a key
+      // (friday-2026-12-11, final-2027-01-13); the announcement and the players' application have none
+      const camp = /^[a-z]+-\d{4}-\d{2}-\d{2}$/.test(String(body.key || "")) ? body.key : "";
+      const logKey = camp ? `${list}:${camp}` : list;
       const sent = [], failed = [];
       for (const p of people) {
         const first = (p.name || "").trim().split(/\s+/)[0] || "there";
@@ -586,11 +612,36 @@ module.exports = async (req, res) => {
       if (sent.length) {
         // re-read the scout day so this doesn't undo a change saved in the dashboard meanwhile
         const fresh = (await getEvent(ev.id)) || ev;
-        const at = new Date().toISOString(), log = { ...((fresh.data.sent || {})[list] || {}) };
+        const at = new Date().toISOString(), log = { ...((fresh.data.sent || {})[logKey] || {}) };
         sent.forEach((e) => { log[e] = at; });
-        await sb(`scout_events?id=eq.${encodeURIComponent(ev.id)}`, { method: "PATCH", body: { data: { ...fresh.data, sent: { ...(fresh.data.sent || {}), [list]: log }, inviteText: { ...(fresh.data.inviteText || {}), [list]: { subject, message } } } } });
+        await sb(`scout_events?id=eq.${encodeURIComponent(ev.id)}`, { method: "PATCH", body: { data: { ...fresh.data, sent: { ...(fresh.data.sent || {}), [logKey]: log }, inviteText: { ...(fresh.data.inviteText || {}), [logKey]: { subject, message } } } } });
       }
       res.status(200).json({ sent, failed });
+      return;
+    }
+
+    // ---- from the Schedule tab, after a player is put in a slot: email them their time on the mound for each date
+    // whose slot is new or different from the last one they were sent (kept in data.slotSent). Upcoming dates only,
+    // accepted players only. Taken out of a slot: nothing until they get the next one. ----
+    if (action === "slot-notice") {
+      const coach = await coachEmail(req);
+      if (!coach) { res.status(401).json({ error: "Sign in with a DST account." }); return; }
+      const app = await getApp(clean(body.id, 60));
+      if (!app) { res.status(404).json({ error: "Application not found." }); return; }
+      const ev = await getEvent(app.event_id), d = app.data || {};
+      const today = new Date().toISOString().slice(0, 10), told = {}, sent = [];
+      if (ev && ["accepted", "payment_due"].includes(app.status) && d.email) {
+        for (const [date, slot] of Object.entries(d.slots || {})) {
+          const was = (d.slotSent || {})[date] || "";
+          if (!/^\d{2}:\d{2}$/.test(slot || "") || slot === was || date < today || !(d.dates || []).includes(date)) continue;
+          if (await tellSlot(ev, app, date, slot, was)) { told[date] = slot; sent.push({ date, slot, was }); }
+        }
+      }
+      if (sent.length) {
+        const fresh = (await getApp(app.id)) || app; // re-read, so this doesn't undo a change saved meanwhile
+        await sb(`scout_applications?id=eq.${encodeURIComponent(app.id)}`, { method: "PATCH", body: { data: { ...fresh.data, slotSent: { ...((fresh.data || {}).slotSent || {}), ...told } } } });
+      }
+      res.status(200).json({ sent, name: d.fullName || "" });
       return;
     }
 

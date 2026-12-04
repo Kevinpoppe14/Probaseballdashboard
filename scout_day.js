@@ -376,6 +376,7 @@
     const [date, setDate] = useState(dates[0] ? dates[0].date : "");
     const [copied, setCopied] = useState(false);
     const [newSlot, setNewSlot] = useState("");
+    const [told, setTold] = useState(""); // who was just emailed their time
     const day = dates.find((d) => d.date === date);
     if (!day) return <div className="empty-state">Add the dates in Setup first.</div>;
     const slots = slotsOf(day);
@@ -398,24 +399,41 @@
       const data = { ...a.data, slots: { ...(a.data.slots || {}), [date]: slot }, ...(extra || {}) };
       await db().from("scout_applications").update({ data, updated_at: new Date().toISOString() }).eq("id", a.id);
     };
+    // a player given a time, or a new one, is emailed it right away (api/scout-day.js "slot-notice" sends only when
+    // their time is new or different from the last one they were sent). Someone taken out of a slot hears nothing
+    // until they're given their next one.
+    const tellSlots = async (ids) => {
+      const names = [];
+      for (const id of [...new Set(ids)]) {
+        try {
+          const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeader()) }, body: JSON.stringify({ action: "slot-notice", id }) });
+          const j = await r.json();
+          if (r.ok && j.sent && j.sent.length) names.push(`${j.name} (${j.sent.map((x) => `${x.was ? "changed to " : ""}${clock(x.slot)}`).join(", ")})`);
+          else if (!r.ok) names.push(`couldn't email ${j.name || "one player"}: ${j.error || "error"}`);
+        } catch (e) { names.push(`couldn't email: ${e.message}`); }
+      }
+      setTold(names.length ? `Emailed their time: ${names.join("; ")}` : "");
+    };
     const assign = async (slot, appId) => {
       const cur = bySlot[slot];
       if (cur && cur.id !== appId) await put(cur, "");
       const a = going.find((x) => x.id === appId);
-      if (a) await put(a, slot);
+      if (a) { await put(a, slot); await tellSlots([a.id]); }
       reload();
     };
     const setCatcher = async (a, v) => { await put(a, slotOf(a), { catcher: { ...(a.data.catcher || {}), [date]: v } }); reload(); };
     // the unplaced players into open slots: each one's preferred times first (in the order they applied), then the
     // first open slot
     const autoFill = async () => {
-      const used = new Set(Object.keys(bySlot));
+      const used = new Set(Object.keys(bySlot)), placed = [];
       for (const a of unplaced) {
         const pick = (a.data.preferredSlots || []).find((s) => slots.includes(s) && !used.has(s)) || slots.find((s) => !used.has(s));
         if (!pick) break;
         used.add(pick);
         await put(a, pick);
+        placed.push(a.id);
       }
+      await tellSlots(placed);
       reload();
     };
     const emailText = () => {
@@ -433,6 +451,7 @@
           </span>
           {unplaced.length > 0 && <button className="btn" onClick={autoFill}>Fill {unplaced.length} into open slots</button>}
           <button className="btn btn-secondary" onClick={() => { navigator.clipboard.writeText(emailText()); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy schedule email"}</button>
+          <span className="sd-dim" style={{ flexBasis: "100%" }}>{told || "Players are emailed their time as soon as they're put in a slot, and again if it changes."}</span>
         </div>
         <table className="sd-table">
           <thead><tr><th>Time</th><th>Player</th><th>Pos</th><th>Level</th><th>Type</th><th>Catcher</th><th>Phone</th></tr></thead>
@@ -574,9 +593,17 @@
   // The emails start from Kevin's own announcement (the one sent to scouts on Dec 29, 2024, "DST Free Agent Pro
   // Scout Day 2025"), filled in with this scout day's dates, times, place and links; the player version follows it.
   // {first} becomes each person's first name, {players} the players accepted so far (see playerList).
-  const defaultText = (ev, list) => {
+  const defaultText = (ev, list, kind, date) => {
     const d = ev.data, dates = d.dates || [], n = dates.length;
     const name = d.name || "Free Agent Pro Scout Day";
+    // the scouts' Friday updates and day-before order: informative, not selling ({count}, {players}, {schedule} fill in)
+    const spot = [d.location, d.address].filter(Boolean).join(", ");
+    if (list === "scouts" && kind === "friday") return { subject: `${name}: update ({count} pitchers registered)`, message: `Hello All-\n\nA quick update on the ${name} on ${dates.map((x) => dayNth(x.date)).join(" and ") || "the dates coming soon"}${spot ? ` at ${spot}` : ""}.\n\n{count} pitchers are registered so far:\n\n{players}\n\n[Add this week's notes here: new names, anyone throwing well, schedule news. Or delete this line.]\n\nEvery pitch will be on TrackMan, and each pitcher gets a pitch repertoire video that we'll send out after the day. The official order and time slots go out the day before.\n\nIf you haven't RSVP'd yet, the link is below. Please let me know if there are any questions!` };
+    if (list === "scouts" && kind === "final") {
+      const x = dates.find((y) => y.date === date) || dates[0] || {};
+      const hrs = x.start ? `${ampm(x.start)}-${ampm(x.end || "13:00")}` : "10:00am-1:00pm";
+      return { subject: `${name}: order and times for ${dayNth(date)}`, message: `Hello All-\n\nHere is the official order and time slots for tomorrow, ${dayNth(date)}${d.location ? `, at ${d.location}` : ""}:\n\n${String(d.address || "").replace(/,\s*/, "\n")}\n\n{schedule}\n\nWe'll run ${hrs}: bullpens and some live AB's, with every pitch on TrackMan. Food will be provided for all scouts in attendance. Times can shift a little on the day.\n\nIf you have any questions at all, please let me know!` };
+    }
     const each = dates.map((x, i) => `Day ${i + 1} will be on ${dayNth(x.date)}`);
     const days = n > 1 ? `${each.slice(0, -1).join(", ")}${n > 2 ? "," : ""} and ${each[n - 1]}` : n ? `It will be on ${dayNth(dates[0].date)}` : "The dates are coming soon";
     const first = dates[0] || {};
@@ -591,13 +618,49 @@
     const cap = Math.max(0, ...dates.map((x) => Number(x.capacity) || 0));
     return { subject: `DST ${name}`, message: `Hello {first}-\n\nI would like to announce that we will have ${count} as we have done the past couple of years. ${days}. ${n > 1 ? "Each day runs" : "It runs"} ${hours}. ${at}\n\nThe days will follow the normal structure of bullpens and some live AB's while we collect video, TrackMan data, etc. Every pitcher gets a pitch repertoire video, which goes to all 30 MLB teams with your data, and you get a copy to keep and share.\n\n${fee}\n\n${cap ? `Spots are limited (${cap} per day), so please apply soon. ` : ""}Please let me know if there are any questions!`.replace(/ {2,}/g, " ") };
   };
-  // the players accepted so far for this scout day, by date when there's more than one (for {players})
+  // the players accepted so far for this scout day, by date when there's more than one (for {players}), each with
+  // what a scout wants at a glance: "Jake Smith (RHP, 24, Frontier League)"
+  const goingOf = (ev, apps) => apps.filter((a) => a.event_id === ev.id && ["accepted", "payment_due"].includes(a.status));
+  const who = (a) => {
+    const d = a.data, pos = /hp\b/i.test(d.position || "") || !d.throws ? d.position : `${d.throws}HP`;
+    const bits = [pos, d.age, d.recentLevel || d.highestLevel].filter(Boolean);
+    return `${d.fullName}${bits.length ? ` (${bits.join(", ")})` : ""}`;
+  };
   const playerList = (ev, apps) => {
-    const going = apps.filter((a) => a.event_id === ev.id && ["accepted", "payment_due"].includes(a.status));
+    const going = goingOf(ev, apps);
     const dates = ev.data.dates || [];
     if (!going.length) return "(more to come)";
-    if (dates.length < 2) return going.map((a) => a.data.fullName).join("\n");
-    return dates.map((d) => { const on = going.filter((a) => (a.data.dates || []).includes(d.date)); return on.length ? `${dayNth(d.date)}\n${on.map((a) => a.data.fullName).join("\n")}` : ""; }).filter(Boolean).join("\n\n");
+    if (dates.length < 2) return going.map(who).join("\n");
+    return dates.map((d) => { const on = going.filter((a) => (a.data.dates || []).includes(d.date)); return on.length ? `${dayNth(d.date)}\n${on.map(who).join("\n")}` : ""; }).filter(Boolean).join("\n\n");
+  };
+  // the order and times (for {schedule}): one date's, or every date's under its day
+  const ampm = (hm) => clock(hm, true).replace(/a$/, "am").replace(/p$/, "pm");
+  const scheduleList = (ev, apps, only) => {
+    const going = goingOf(ev, apps);
+    const days = (ev.data.dates || []).filter((d) => !only || d.date === only);
+    const one = (d) => going.map((a) => ({ a, s: (a.data.slots || {})[d.date] })).filter((x) => x.s && (x.a.data.dates || []).includes(d.date))
+      .sort((x, y) => x.s.localeCompare(y.s)).map((x) => `${ampm(x.s)} - ${who(x.a)}`).join("\n") || "(times coming soon)";
+    return days.length === 1 ? one(days[0]) : days.map((d) => `${dayNth(d.date)}\n${one(d)}`).join("\n\n");
+  };
+  // The scouts' emails for a scout day: the announcement, an update each Friday until the first date, and the order and
+  // times the day before each date. Each keeps its own sent list, so no one gets the same one twice. The Fridays start
+  // from the week the announcement first went out (or this week, before it has).
+  const isoDay = (dt) => new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const scoutEmails = (ev) => {
+    const dates = (ev.data.dates || []).map((d) => d.date).sort();
+    const out = [{ key: "", kind: "announcement", label: "Announcement" }];
+    if (!dates.length) return out;
+    const firstSent = Object.values((ev.data.sent || {}).scouts || {}).sort()[0];
+    const from = firstSent ? firstSent.slice(0, 10) : isoDay(new Date());
+    const f = new Date(`${from}T12:00:00`);
+    f.setDate(f.getDate() + ((5 - f.getDay() + 7) % 7)); // the Friday on or after
+    for (; isoDay(f) < dates[0]; f.setDate(f.getDate() + 7)) out.push({ key: `friday-${isoDay(f)}`, kind: "friday", label: `Friday update · ${shortDate(isoDay(f))}` });
+    dates.forEach((d) => {
+      const b = new Date(`${d}T12:00:00`);
+      b.setDate(b.getDate() - 1);
+      out.push({ key: `final-${d}`, kind: "final", date: d, label: `Order & times · ${shortDate(isoDay(b))}${dates.length > 1 ? ` (for ${shortDate(d)})` : ""}` });
+    });
+    return out;
   };
   function Send({ ev, apps, events, scouts, lists, reload }) {
     const [list, setList] = useState("athletes");
@@ -606,6 +669,7 @@
     const [text, setText] = useState({});
     const [q, setQ] = useState("");
     const [scoutLists, setScoutLists] = useState([]); // none picked: every list
+    const [camp, setCamp] = useState(""); // which scout email: "" the announcement, else friday-<date> / final-<date>
     const [preview, setPreview] = useState(false);
     const [resend, setResend] = useState(false);
     const [add, setAdd] = useState("");
@@ -638,23 +702,34 @@
         : scouts.filter((s) => !inactive(s) && emailOk(s.data.email) && (!scoutLists.length || scoutLists.includes(listOf(s)))).map((s) => ({ email: s.data.email.trim().toLowerCase(), name: s.data.name || "", info: [s.data.organization, listOf(s)].filter(Boolean).join(" · ") }));
     const seen = new Set();
     const people = [...base, ...(list === "scouts" ? [] : (mine.extra || []).map((p) => ({ ...p, info: p.info || "Added", extra: true })))].filter((p) => !seen.has(p.email) && seen.add(p.email));
-    // already sent this scout day's link (by either player list, for the application)
-    const sentLog = (ev.data.sent || {})[list] || {};
+    // which email: the players' lists have the one; scouts pick from the announcement, the Friday updates and the
+    // day-before order. Each is logged (and its text kept) under its own key: "scouts" for the announcement,
+    // "scouts:friday-2026-12-11" and so on for the rest.
+    const emails = list === "scouts" ? scoutEmails(ev) : [{ key: "", kind: "announcement", label: "" }];
+    const cur = emails.find((e) => e.key === camp) || emails[0];
+    const logKey = cur.key ? `${list}:${cur.key}` : list;
+    // already sent this email (the application, by either player list)
+    const sentLog = (ev.data.sent || {})[logKey] || {};
     const otherLog = list === "scouts" ? {} : (ev.data.sent || {})[list === "athletes" ? "past" : "athletes"] || {};
     const sentOn = (e) => sentLog[e] || otherLog[e] || "";
     const shown = people.filter((p) => !q || `${p.name} ${p.email} ${p.info}`.toLowerCase().includes(q.toLowerCase()));
     const going = people.filter((p) => ticked(p) && (resend || !sentOn(p.email)));
     // the message: what's being edited, else the template saved for this list, else what went out last for this
     // scout day, else the announcement built from last year's
-    const saved = (store.templates || {})[list];
-    const t = text[list] || saved || (ev.data.inviteText || {})[list] || defaultText(ev, list);
-    const setT = (k, v) => setText({ ...text, [list]: { ...t, [k]: v } });
-    const fill = (s, name) => s.replace(/\{players\}/g, playerList(ev, apps)).replace(/\{first\}/g, (name || "").trim().split(/\s+/)[0] || "there");
+    // (the announcement's template is the list's; each Friday / day-before draft is its own, for this scout day)
+    const tplKey = cur.key ? `${logKey}@${ev.id}` : list;
+    const saved = (store.templates || {})[tplKey];
+    const t = text[logKey] || saved || (ev.data.inviteText || {})[logKey] || defaultText(ev, list, cur.kind, cur.date);
+    const setT = (k, v) => setText({ ...text, [logKey]: { ...t, [k]: v } });
+    // {players}, {count} and {schedule} are filled in here, from the dashboard, when it's sent; {first} by the server
+    const count = String(goingOf(ev, apps).length);
+    const fillOut = (s) => s.replace(/\{players\}/g, playerList(ev, apps)).replace(/\{count\}/g, count).replace(/\{schedule\}/g, scheduleList(ev, apps, cur.date));
+    const fill = (s, name) => fillOut(s).replace(/\{first\}/g, (name || "").trim().split(/\s+/)[0] || "there");
     const saveTemplate = async () => {
-      const next = { ...store, templates: { ...(store.templates || {}), [list]: { subject: t.subject, message: t.message } } };
+      const next = { ...store, templates: { ...(store.templates || {}), [tplKey]: { subject: t.subject, message: t.message } } };
       setStore(next);
       const { error } = await db().from("scout_events").upsert({ id: LISTS_ID, data: next });
-      setMsg(error ? error.message : "Saved as this list's template.");
+      setMsg(error ? error.message : cur.key ? "Draft saved." : "Saved as this list's template.");
     };
     // tick / untick a list of people: a hand-made choice goes in "on" or "off", and going back to how they start clears it
     const setTicks = (ps, yes) => {
@@ -693,14 +768,15 @@
       if (!going.length || !t.subject.trim() || !t.message.trim()) return;
       if (list !== "scouts" && !ev.data.open && !window.confirm("Applications are closed for this scout day (Setup), so the link won't take applications yet. Send anyway?")) return;
       if (list === "scouts" && ev.data.rsvpOpen === false && !window.confirm("Scout RSVPs are off for this scout day (Setup). Send anyway?")) return;
-      if (!window.confirm(`Email the ${label[2]} link to ${going.length} ${label[1].toLowerCase()}? Each gets their own email from Kevin.`)) return;
+      if (/\[Add /.test(t.message) && !window.confirm("The message still has the [Add this week's notes…] line in it. Send anyway?")) return;
+      if (!window.confirm(cur.key ? `Email "${cur.label}" to ${going.length} scouts? Each gets their own email from Kevin.` : `Email the ${label[2]} link to ${going.length} ${label[1].toLowerCase()}? Each gets their own email from Kevin.`)) return;
       setMsg("");
       let sent = 0;
       const failed = [];
       for (let i = 0; i < going.length; i += 8) {
         setBusy(`Sending… ${sent} of ${going.length}`);
         try {
-          const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeader()) }, body: JSON.stringify({ action: "invite", eventId: ev.id, list, subject: t.subject.replace(/\{players\}/g, ""), message: t.message.replace(/\{players\}/g, playerList(ev, apps)), recipients: going.slice(i, i + 8).map((p) => ({ email: p.email, name: p.name })) }) });
+          const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeader()) }, body: JSON.stringify({ action: "invite", eventId: ev.id, list, key: cur.key, subject: fillOut(t.subject.replace(/\{players\}|\{schedule\}/g, "")), message: fillOut(t.message), recipients: going.slice(i, i + 8).map((p) => ({ email: p.email, name: p.name })) }) });
           const j = await r.json();
           if (!r.ok) throw new Error(j.error || "That didn't work");
           sent += j.sent.length;
@@ -723,6 +799,15 @@
             {LISTS.filter((l) => scouts.some((s) => listOf(s) === l)).map((l) => <button key={l} className={`sd-pill ${scoutLists.includes(l) ? "on" : ""}`} title="Pick as many as you like" onClick={() => setScoutLists(scoutLists.includes(l) ? scoutLists.filter((x) => x !== l) : [...scoutLists, l])}>{l} ({scouts.filter((s) => listOf(s) === l && !inactive(s) && emailOk(s.data.email)).length})</button>)}
           </div>
         )}
+        {list === "scouts" && (
+          <div className="sd-summary">
+            <span className="sd-dim">Email:</span>
+            {emails.map((e) => {
+              const n = Object.keys((ev.data.sent || {})[e.key ? `scouts:${e.key}` : "scouts"] || {}).length;
+              return <button key={e.key || "announce"} className={`sd-pill ${cur.key === e.key ? "on" : ""}`} onClick={() => { setCamp(e.key); setMsg(""); setPreview(false); }}>{e.label}<span className="sd-dim"> · {n ? `sent to ${n}` : "ready"}</span></button>;
+            })}
+          </div>
+        )}
         <div className="sd-send">
           <div>
             <div className="sd-summary">
@@ -730,7 +815,8 @@
               <button className="btn-link" onClick={() => setAll(true)}>Tick all</button>
               <button className="btn-link" onClick={() => setAll(false)}>Untick all</button>
               {list === "athletes" && <button className="btn-link" title="Tick just the free agents and Mexico (LMB) players, as the list starts" onClick={resetTicks}>Free agents + Mexico only</button>}
-              <label className="sd-dim"><input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} /> Include people already sent</label>
+              <label className="sd-dim"><input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} /> Include people already sent this email</label>
+              {!resend && people.some((p) => ticked(p) && sentOn(p.email)) && <span className="sd-dim">{people.filter((p) => ticked(p) && sentOn(p.email)).length} ticked already got this email, so they're skipped</span>}
             </div>
             {list === "athletes" && !athletes ? <div className="empty-state">Loading the roster…</div> : (
               <table className="sd-table">
@@ -757,12 +843,12 @@
           </div>
           <div className="sd-compose">
             <label className="facility-field wide"><span>Subject</span><input value={t.subject} onChange={(e) => setT("subject", e.target.value)} /></label>
-            <label className="facility-field wide"><span>Message <small className="sd-dim">({"{first}"} becomes their first name, {"{players}"} the players accepted so far)</small></span><textarea rows={16} value={t.message} onChange={(e) => setT("message", e.target.value)} /></label>
+            <label className="facility-field wide"><span>Message <small className="sd-dim">({"{first}"} becomes their first name, {"{players}"} the players accepted so far, {"{count}"} how many, {"{schedule}"} the order and times)</small></span><textarea rows={16} value={t.message} onChange={(e) => setT("message", e.target.value)} /></label>
             <div className="sd-dim">Under the message: a <b>{list === "scouts" ? "RSVP" : "Apply now"}</b> button to <a href={link} target="_blank" rel="noreferrer">{link.replace(/^https?:\/\//, "")}</a>, "Add to your calendar" links for each date, then "Kevin Poppe, Dynamic Sports Training".</div>
             <div className="sd-summary" style={{ marginTop: 6 }}>
               <button className="btn btn-secondary" onClick={() => setPreview(!preview)}>{preview ? "Hide preview" : "Preview"}</button>
-              <button className="btn btn-secondary" onClick={saveTemplate} title="Use this subject and message for this list from now on">Save as template</button>
-              <button className="btn-link" onClick={() => setText({ ...text, [list]: defaultText(ev, list) })} title="Back to the announcement built from last year's">Start over from last year's</button>
+              <button className="btn btn-secondary" onClick={saveTemplate} title={cur.key ? "Keep this draft for this email" : "Use this subject and message for this list from now on"}>{cur.key ? "Save draft" : "Save as template"}</button>
+              <button className="btn-link" onClick={() => setText({ ...text, [logKey]: defaultText(ev, list, cur.kind, cur.date) })} title={cur.key ? "Back to the prepared draft" : "Back to the announcement built from last year's"}>{cur.key ? "Start over" : "Start over from last year's"}</button>
             </div>
             {preview && (
               <div className="sd-preview">

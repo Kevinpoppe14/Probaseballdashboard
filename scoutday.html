@@ -454,7 +454,7 @@
         const j = await api({ action: "apply", eventId: ev.id, answers, dates: vals("dates"), website: f.website.value });
         if (j.url) { location.href = j.url; return; }
         window.scrollTo({ top: 0 });
-        if (j.accepted) message("You're on the list", `Thanks, ${esc(answers.fullName.split(" ")[0])}. You're registered for ${vals("dates").map(shortDate).join(" and ")}, and a confirmation is on its way to your email. We'll send your time before the scout day.`);
+        if (j.accepted) message("You're on the list", `Thanks, ${esc(answers.fullName.split(" ")[0])}. You're registered for ${vals("dates").map(shortDate).join(" and ")}, and a confirmation is on its way to your email. Your time slot comes in a separate email once the schedule is set.`);
         else message("Application received", "Thanks. We'll be in touch by email.");
       } catch (x) { err.textContent = x.message; go.disabled = false; }
     });
