@@ -5142,6 +5142,7 @@ function FilterControls({ positionFilter, setPositionFilter, statusFilter, setSt
       <select value={locationFilter} onChange={(e) => setLocationFilter(e.target.value)}>
         <option value="All">All Locations</option>
         {DST_LOCATIONS.map((l) => <option key={l} value={l}>{l}</option>)}
+        <option value={NO_LOCATION_LABEL}>{NO_LOCATION_LABEL}</option>
       </select>
       <select value={rangeDays} onChange={(e) => setRangeDays(Number(e.target.value))}>
         <option value={7}>Last 7 days</option>
@@ -6069,6 +6070,8 @@ function BulkActionsBar({ selectedIds, roster, onApplied, onClear }) {
 // default/All view and every DST location's count, shown only when this button is picked)
 // without being a real DST training location.
 const CUBS_LOCATION_LABEL = "Chicago Cubs";
+// the roster's "No Location Set" tile: athletes with no DST location yet (a filter value, not a real location)
+const NO_LOCATION_LABEL = "No Location Set";
 // The Coaches tile sits with the location buttons the same way: its own bucket, never part of "All".
 const COACHES_LABEL = "Coaches";
 // A coach's name for their record: the known display name, or one made from the email ("jane.doe@" -> "Jane Doe").
@@ -6353,7 +6356,7 @@ function TeamOverview({ positionFilter, statusFilter, leagueFilter, locationFilt
         const matchesCoach = coachFilter === "All" || (coachFilter === "none" ? !CUBS_COACHES.some((c) => c.name === a.cubsCoach) : a.cubsCoach === coachFilter);
         return isCubs(a) && matchesPos && matchesStatus && matchesLeague && matchesSearch && matchesCoach;
       }
-      const matchesLocation = locationFilter === "All" || (a.dstLocation || "") === locationFilter;
+      const matchesLocation = locationFilter === "All" || (locationFilter === NO_LOCATION_LABEL ? !a.dstLocation : (a.dstLocation || "") === locationFilter);
       return (hsView ? isHsYouth(a) : onDstRoster(a) && !isHsYouth(a)) && matchesPos && matchesStatus && matchesLeague && matchesLocation && matchesSearch;
     });
     // eslint-disable-next-line
@@ -6481,7 +6484,14 @@ function TeamOverview({ positionFilter, statusFilter, leagueFilter, locationFilt
               onClick={() => setLocationFilter(locationFilter === location ? "All" : location)}
             />
           ))}
-          {noLocationCount > 0 && <KpiCard label="No Location Set" value={noLocationCount} tone="warn" />}
+          {/* athletes with no DST location yet; it stays up while selected, even after the last one gets a location */}
+          {(noLocationCount > 0 || locationFilter === NO_LOCATION_LABEL) && <KpiCard
+            label={NO_LOCATION_LABEL}
+            value={noLocationCount}
+            tone="warn"
+            active={locationFilter === NO_LOCATION_LABEL}
+            onClick={() => setLocationFilter(locationFilter === NO_LOCATION_LABEL ? "All" : NO_LOCATION_LABEL)}
+          />}
           {!hsView && <KpiCard
             label={CUBS_LOCATION_LABEL}
             value={cubsCount}
