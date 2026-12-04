@@ -251,7 +251,7 @@
           <div class="mid"><b class="name">${esc((x.location || "").split("(")[0].trim() || cityOf(x) || x.name)}</b>
             <span class="when">${dayName(d.date)}${d.start ? ` · ${clock(d.start)} to ${clock(d.end)}` : ""}${d.full ? " · full" : ""}</span>
             ${x.address ? `<b class="addr">${esc(x.address)}</b>` : ""}</div>
-          <b class="day">${esc(shortDate(d.date))}</b>
+          <b class="day">${new Date(`${d.date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</b>
         </a>`).join("")}</div>`;
       return;
     }
