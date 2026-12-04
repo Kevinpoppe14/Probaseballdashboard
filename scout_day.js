@@ -52,6 +52,7 @@
   const rsvpUrl = (ev) => `${location.origin}/scoutrsvp/${keyOf(ev)}`;
   const ALL = "all";
   const LISTS_ID = "sd_lists"; // the scout_events row that holds the Send tab's lists, not a scout day
+  const HISTORY_ID = "sd_history"; // the scout_events row with the email history (written by api/scout-day.js), not a scout day
   const CHARGE_DAYS = 2; // api/scout-day.js CHARGE_AFTER_DAYS: an accepted player's card is charged this long after the email
   const chargeDay = (iso) => new Date(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
   const DST_LOCATIONS = ["DST North", "DST West", "DST South", "DST Arizona", "DST Remote Training"];
@@ -101,7 +102,7 @@
     const load = async () => {
       setErr("");
       const [e, a, s] = await Promise.all([
-        db().from("scout_events").select("*").order("created_at", { ascending: false }),
+        db().from("scout_events").select("*").neq("id", HISTORY_ID).order("created_at", { ascending: false }),
         db().from("scout_applications").select("*").order("created_at", { ascending: true }),
         db().from("scouts").select("*").order("created_at", { ascending: true }),
       ]);
@@ -128,13 +129,13 @@
       await load();
       return true;
     };
-    const tabs = [["apps", `Applications${evApps.length ? ` (${evApps.length})` : ""}`], ["schedule", "Schedule"], ["scouts", `Scouts${scouts.length ? ` (${scouts.length})` : ""}`], ["send", "Send links"], ["setup", "Setup"]];
+    const tabs = [["apps", `Applications${evApps.length ? ` (${evApps.length})` : ""}`], ["schedule", "Schedule"], ["scouts", `Scouts${scouts.length ? ` (${scouts.length})` : ""}`], ["send", "Send links"], ["history", "Email history"], ["setup", "Setup"]];
     return (
       <div className="panel scout-day">
         <div className="sd-top">
           <h2>Pro Scout Day</h2>
           {events.length > 0 && (
-            <select value={all ? ALL : evId} onChange={(e) => { setEvId(e.target.value); if (e.target.value === ALL && !["apps", "scouts"].includes(tab)) setTab("apps"); }}>
+            <select value={all ? ALL : evId} onChange={(e) => { setEvId(e.target.value); if (e.target.value === ALL && !["apps", "scouts", "history"].includes(tab)) setTab("apps"); }}>
               {events.length > 1 && <option value={ALL}>All locations</option>}
               {events.map((x) => <option key={x.id} value={x.id}>{x.data.name || "Scout day"}{x.data.location ? ` · ${x.data.location.split("(")[0].trim()}` : ""}{(x.data.dates || [])[0] ? ` · ${shortDate(x.data.dates[0].date)}` : ""}</option>)}
             </select>
@@ -152,7 +153,7 @@
         {all && (
           <React.Fragment>
             <div className="sd-tabs">
-              {[["apps", `Applications (${apps.length})`], ["scouts", `Scouts (${scouts.length})`]].map(([k, l]) => <button key={k} className={`btn btn-small-grey ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>)}
+              {[["apps", `Applications (${apps.length})`], ["scouts", `Scouts (${scouts.length})`], ["history", "Email history"]].map(([k, l]) => <button key={k} className={`btn btn-small-grey ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>)}
               {tab === "apps" && <button className="btn btn-secondary" style={{ marginLeft: "auto" }} onClick={() => downloadCsv(groups, "scout-day-applicants-all-locations")}>Download all (CSV)</button>}
             </div>
             {tab === "apps" && groups.map((g) => (
@@ -162,6 +163,7 @@
                 <Applications key={g.ev.id} ev={g.ev} apps={g.apps} reload={load} />
               </div>
             ))}
+            {tab === "history" && <EmailHistory events={events} />}
             {tab === "scouts" && <Scouts scouts={scouts} events={events} reload={load} />}
           </React.Fragment>
         )}
@@ -170,6 +172,7 @@
             <div className="sd-tabs">{tabs.map(([k, l]) => <button key={k} className={`btn btn-small-grey ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>)}</div>
             {tab === "apps" && <Applications key={ev.id} ev={ev} apps={evApps} reload={load} />}
             {tab === "schedule" && <Schedule key={ev.id} ev={ev} apps={evApps} scouts={scouts} reload={load} saveEvent={saveEvent} />}
+            {tab === "history" && <EmailHistory events={events} />}
             {tab === "scouts" && <Scouts scouts={scouts} events={events} reload={load} />}
             {tab === "send" && <Send key={ev.id} ev={ev} apps={apps} events={events} scouts={scouts} lists={lists} reload={load} />}
             {tab === "setup" && <Setup key={ev.id} ev={ev} events={events} onSave={saveEvent} onNew={() => saveEvent(BLANK_EVENT(ev.data))} />}
@@ -673,6 +676,67 @@
     });
     return out;
   };
+  // Every Scout Day email, newest first (api/scout-day.js records them): each send from the Send tab (to agents,
+  // scouts or players) as one entry with everyone it went to and the message, and every automatic email
+  // (acceptances, time slots, payments, RSVP confirmations, the notes to staff) on its own. Click one for the details.
+  const HISTORY_KINDS = [["all", "All"], ["agents", "Agents"], ["scouts", "Scouts"], ["players", "Players"], ["auto", "Automatic to players & scouts"], ["staff", "To staff"]];
+  const historyGroup = (m) => (m.list === "agents" ? "agents" : m.list === "scouts" ? "scouts" : m.list ? "players" : /^To staff/.test(m.kind || "") ? "staff" : "auto");
+  const whenSent = (iso) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+  function EmailHistory({ events }) {
+    const [rows, setRows] = useState(null);
+    const [f, setF] = useState("all");
+    const [q, setQ] = useState("");
+    const [open, setOpen] = useState("");
+    const load = async () => {
+      const { data, error } = await db().from("scout_events").select("data").eq("id", HISTORY_ID).maybeSingle();
+      setRows(error ? [] : (data && data.data && data.data.entries) || []);
+    };
+    useEffect(() => { load(); }, []);
+    if (!rows) return <div className="empty-state">Loading the email history…</div>;
+    const evName = (id) => { const e = events.find((x) => x.id === id); return e ? placeOf(e) : ""; };
+    const shown = rows.filter((m) => (f === "all" || historyGroup(m) === f) && (!q || `${m.kind} ${m.subject} ${(m.to || []).join(" ")} ${(m.failed || []).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
+    return (
+      <div>
+        <div className="sd-summary">
+          {HISTORY_KINDS.map(([k, l]) => <button key={k} className={`sd-pill ${f === k ? "on" : ""}`} onClick={() => setF(k)}>{l} ({k === "all" ? rows.length : rows.filter((m) => historyGroup(m) === k).length})</button>)}
+          <input className="facility-search" value={q} placeholder="Search a name, email or subject" onChange={(e) => setQ(e.target.value)} />
+          <button className="btn-link" onClick={load}>Refresh</button>
+        </div>
+        <table className="sd-table">
+          <thead><tr><th>Sent</th><th>Email</th><th>Subject</th><th>To</th><th>Scout day</th><th>By</th></tr></thead>
+          <tbody>
+            {shown.map((m) => {
+              const to = m.to || [], failed = m.failed || [];
+              return (
+                <React.Fragment key={m.id}>
+                  <tr style={{ cursor: "pointer" }} title="Click for the details" onClick={() => setOpen(open === m.id ? "" : m.id)}>
+                    <td className="sd-dim" style={{ whiteSpace: "nowrap" }}>{whenSent(m.at)}</td>
+                    <td>{m.kind}</td>
+                    <td>{m.subject}</td>
+                    <td>{to.length === 1 ? to[0] : `${to.length} people`}{failed.length ? <span style={{ color: "#c8102e" }}> · {failed.length} didn't send</span> : ""}</td>
+                    <td className="sd-dim">{m.eventId ? evName(m.eventId) : m.list ? "All locations" : ""}</td>
+                    <td className="sd-dim">{m.by ? m.by.split("@")[0] : "Automatic"}</td>
+                  </tr>
+                  {open === m.id && (
+                    <tr><td colSpan={6}>
+                      <div className="sd-preview">
+                        <div className="sd-dim">{whenSent(m.at)}{m.via ? ` · from ${m.via}` : ""}{m.link ? <> · button to <a href={m.link} target="_blank" rel="noreferrer">{m.link.replace(/^https?:\/\//, "")}</a></> : ""}{m.note ? ` · ${m.note}` : ""}</div>
+                        <b>{m.subject}</b>
+                        {m.text && <div className="sd-previewbody">{m.text}</div>}
+                        <div><b>Sent to ({to.length}):</b> {to.join(", ") || "no one"}</div>
+                        {failed.length > 0 && <div style={{ color: "#c8102e" }}><b>Didn't send ({failed.length}):</b> {failed.join(", ")}{m.error ? ` (${m.error})` : ""}</div>}
+                      </div>
+                    </td></tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+            {!shown.length && <tr><td colSpan={6} className="sd-dim">{rows.length ? "Nothing matches." : "No emails recorded yet. Every Scout Day email is recorded here from now on."}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
   function Send({ ev, apps, events, scouts, lists, reload }) {
     const [list, setList] = useState("athletes");
     const [store, setStore] = useState(lists);
@@ -793,12 +857,13 @@
       if (/\[Add /.test(t.message) && !window.confirm("The message still has the [Add this week's notes…] line in it. Send anyway?")) return;
       if (!window.confirm(cur.key ? `Email "${cur.label}" to ${going.length} scouts? Each gets their own email from info@dynamicsportstraining.com.` : `Email the ${label[2]} link to ${going.length} ${label[1].toLowerCase()}? Each gets their own email from info@dynamicsportstraining.com.`)) return;
       setMsg("");
+      const batch = newId("b"); // this send, as one entry in the email history
       let sent = 0;
       const failed = [];
       for (let i = 0; i < going.length; i += 8) {
         setBusy(`Sending… ${sent} of ${going.length}`);
         try {
-          const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeader()) }, body: JSON.stringify({ action: "invite", eventId: ev.id, list, key: cur.key, all: announce && upcoming.length > 1, subject: fillOut(t.subject.replace(/\{players\}|\{schedule\}/g, "")), message: fillOut(t.message), recipients: going.slice(i, i + 8).map((p) => ({ email: p.email, name: p.name })) }) });
+          const r = await fetch("/api/scout-day", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeader()) }, body: JSON.stringify({ action: "invite", batch, eventId: ev.id, list, key: cur.key, all: announce && upcoming.length > 1, subject: fillOut(t.subject.replace(/\{players\}|\{schedule\}/g, "")), message: fillOut(t.message), recipients: going.slice(i, i + 8).map((p) => ({ email: p.email, name: p.name })) }) });
           const j = await r.json();
           if (!r.ok) throw new Error(j.error || "That didn't work");
           sent += j.sent.length;

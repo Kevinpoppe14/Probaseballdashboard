@@ -129,7 +129,31 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": 
 const CONTACT_HTML = `<p style="margin-top:18px;font-size:13px;color:#666">Questions? Email <a href="mailto:${INFO}">${INFO}</a> or call <a href="tel:+17138992114,3">(713) 899-2114, extension 3</a> (DST North).</p>`;
 // Every email comes from info@ (Gmail as info@, by the same delegation), replies to info@. If Google won't send as
 // info@, it goes out from Kevin's mailbox instead, so no email is lost. Returns the address it went from.
-const sendMail = async ({ to, subject, html, replyTo }) => {
+// The email history (the dashboard's Scout Day tab, Email history): one scout_events row of its own holding every
+// Scout Day email, newest first, the last 1,500. A send from the Send tab is one entry, with everyone it went to (the
+// page's batch id gathers its calls into it); every other email is its own entry. Writes go one at a time.
+const HISTORY_ID = "sd_history";
+let historyChain = Promise.resolve();
+const textOf = (html) => String(html || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|li|tr|div)>/gi, "\n").replace(/<[^>]+>/g, "")
+  .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/[ \t]+/g, " ").replace(/\n\s*\n\s*/g, "\n\n").trim();
+const logMail = (entry) => (historyChain = historyChain.then(async () => {
+  try {
+    const row = (await sb(`scout_events?id=eq.${HISTORY_ID}&select=data`))[0];
+    const list = (row && row.data && row.data.entries) || [];
+    const i = entry.batch ? list.findIndex((x) => x.batch === entry.batch) : -1;
+    const next = i >= 0 ? list.map((x, j) => (j === i ? { ...x, to: [...x.to, ...entry.to], failed: [...(x.failed || []), ...(entry.failed || [])] } : x))
+      : [{ id: `m_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, ...entry }, ...list].slice(0, 1500);
+    if (row) await sb(`scout_events?id=eq.${HISTORY_ID}`, { method: "PATCH", body: { data: { entries: next } } });
+    else await sb("scout_events", { method: "POST", body: { id: HISTORY_ID, data: { entries: next } } });
+  } catch (e) { console.error("scout-day: email history", e.message); }
+}));
+// sends, then records it in the history (unless log is false: the Send tab's emails are recorded together, per send)
+const sendMail = async (mail) => {
+  const via = await sendRaw(mail);
+  if (mail.log !== false) await logMail({ at: new Date().toISOString(), kind: mail.kind || "Email", to: [].concat(mail.to), subject: mail.subject, text: textOf(mail.html).slice(0, 3000), via, eventId: mail.eventId || "" });
+  return via;
+};
+const sendRaw = async ({ to, subject, html, replyTo }) => {
   const { google } = require("googleapis");
   const creds = JSON.parse(process.env.GMAIL_SERVICE_ACCOUNT_JSON || "{}");
   const head = (s) => `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
@@ -149,7 +173,13 @@ const sendMail = async ({ to, subject, html, replyTo }) => {
   }
 };
 // an email that mustn't stop what it's about (an application saved, a card charged) if it fails
-const notify = async (mail) => { try { await sendMail(mail); return true; } catch (e) { console.error("scout-day email failed:", mail.subject, e.message); return false; } };
+const notify = async (mail) => {
+  try { await sendMail(mail); return true; } catch (e) {
+    console.error("scout-day email failed:", mail.subject, e.message);
+    await logMail({ at: new Date().toISOString(), kind: mail.kind || "Email", to: [], failed: [].concat(mail.to), error: e.message, subject: mail.subject, eventId: mail.eventId || "" });
+    return false;
+  }
+};
 
 const place = (ev) => (ev && (ev.data.location || ev.data.name)) || "Pro Scout Day";
 const longDay = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
@@ -229,6 +259,7 @@ const row = (k, v) => (v ? `<tr><td style="padding:3px 12px 3px 0;color:#666;ver
 const tellStaff = async (ev, app, headline) => {
   const d = app.data;
   return notify({
+    kind: "To staff: new application", eventId: ev && ev.id,
     to: await staffFor(ev),
     subject: `Scout Day application: ${d.fullName} (${place(ev)}, ${(d.dates || []).map((x) => longDay(x).replace(/^\w+, /, "")).join(" & ")})`,
     html: `<p><b>${esc(d.fullName)}</b> applied for ${esc(place(ev))}: ${esc(dayList(d.dates))}.</p><p>${esc(headline)}</p>
@@ -245,6 +276,7 @@ const tellAccepted = (ev, app, fee, chargeAt, token) => {
   const pay = !fee ? "" : `<p>The card you saved with your application will be charged <b>${money(fee)}</b> on <b>${chargeDay(chargeAt)}</b>.</p>
     <p>If there's a reason you don't want your card charged (for example, you'd rather pay cash), <a href="${APP_URL}/scoutday.html?waive=${app.id}&t=${token}">tell us here</a> before then. Your card won't be charged while we look at it.</p>`;
   return notify({
+    kind: "Acceptance", eventId: ev && ev.id,
     to: d.email, replyTo: INFO,
     subject: `You're accepted: ${(ev && ev.data.name) || "Pro Scout Day"}`,
     html: `<p>Hi ${esc(first)},</p><p>You're accepted for the ${esc((ev && ev.data.name) || "Pro Scout Day")} at ${where} on <b>${esc(dayList(d.dates))}</b>.</p>${pay}${calendarHtml(ev, d.dates)}
@@ -258,6 +290,7 @@ const tellSlot = (ev, app, date, slot, was) => {
   const d = app.data, first = (d.fullName || "").split(" ")[0], day = longDay(date);
   const where = `${esc(place(ev))}${ev && ev.data.address ? `, ${esc(ev.data.address)}` : ""}`;
   return notify({
+    kind: was ? "Time slot changed" : "Time slot", eventId: ev && ev.id,
     to: d.email, replyTo: INFO,
     subject: was ? `Your time slot changed: ${day}, now ${ampm(slot)}` : `Your time slot: ${day}, ${ampm(slot)}`,
     html: `<p>Hi ${esc(first)},</p>
@@ -271,6 +304,7 @@ const tellSlot = (ev, app, date, slot, was) => {
   });
 };
 const tellPayLink = (ev, app, fee, url) => notify({
+  kind: "Payment link", eventId: ev && ev.id,
   to: app.data.email, replyTo: INFO,
   subject: `Payment for the ${(ev && ev.data.name) || "Pro Scout Day"}`,
   html: `<p>Hi ${esc((app.data.fullName || "").split(" ")[0])},</p><p>We couldn't charge the card saved with your application. To hold your spot at ${esc(place(ev))} (${esc(dayList(app.data.dates))}), please pay the <b>${money(fee)}</b> registration here:</p>
@@ -415,9 +449,9 @@ module.exports = async (req, res) => {
       }
       const lines = evs.map((e) => `<li><b>${esc(place(e))}</b>: ${esc(dayList(e.picked))}${e.data.address ? `<br><span style="color:#666">${esc(e.data.address)}</span>` : ""}</li>`).join("");
       await Promise.all([
-        notify({ to: s.email, subject: `You're on the list: ${(evs[0].data.name) || "Pro Scout Day"}`,
+        notify({ kind: "Scout RSVP confirmation", eventId: evs[0].id, to: s.email, subject: `You're on the list: ${(evs[0].data.name) || "Pro Scout Day"}`,
           html: `<p>Hi ${esc(s.name.split(" ")[0])},</p><p>Thanks for letting us know you're coming. We have you down for:</p><ul>${lines}</ul>${evs.map((e) => calendarHtml(e, e.picked)).join("")}<p>We'll send the player schedule before the scout day. Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` }),
-        notify({ to: KEVIN, subject: `Scout RSVP: ${s.name} (${s.organization})`,
+        notify({ kind: "To staff: scout RSVP", eventId: evs[0].id, to: KEVIN, subject: `Scout RSVP: ${s.name} (${s.organization})`,
           html: `<p><b>${esc(s.name)}</b>${s.title ? `, ${esc(s.title)}` : ""}, ${esc(s.organization)} is coming${attendees > 1 ? ` (${attendees} people)` : ""}:</p><ul>${lines}</ul>
             <table style="font-size:14px">${row("Email", s.email)}${row("Phone", s.phone)}${row("Notes", s.notes)}</table><p>${found ? "They were already on the scout list (updated)." : "Added to the scout list."} <a href="${APP_URL}">Open the dashboard</a> (Scout Day tab).</p>` }),
       ]);
@@ -578,6 +612,7 @@ module.exports = async (req, res) => {
       const ev = await getEvent(app.event_id);
       await saveApp(app.id, app.status, { ...app.data, charge: { ...c, state: "requested", reason, requestedAt: new Date().toISOString() } });
       await notify({
+        kind: "To staff: asks not to be charged", eventId: app.event_id,
         to: KEVIN,
         subject: `Scout Day: ${app.data.fullName} asks not to be charged`,
         html: `<p><b>${esc(app.data.fullName)}</b> (${esc(place(ev))}, ${esc(dayList(app.data.dates))}) asks not to have their card charged the <b>${money(c.fee || app.data.fee || 0)}</b>.</p>
@@ -597,13 +632,13 @@ module.exports = async (req, res) => {
       const fee = app.data.charge.fee || app.data.fee || 0, first = esc((app.data.fullName || "").split(" ")[0]);
       if (body.approve) {
         await saveApp(app.id, "accepted", { ...app.data, charge: { ...app.data.charge, state: "waived", decidedBy: coach, decidedAt: new Date().toISOString() } });
-        const emailed = await notify({ to: app.data.email, replyTo: INFO, subject: `Your card won't be charged: ${(ev && ev.data.name) || "Pro Scout Day"}`,
+        const emailed = await notify({ kind: "Card not charged", eventId: app.event_id, to: app.data.email, replyTo: INFO, subject: `Your card won't be charged: ${(ev && ev.data.name) || "Pro Scout Day"}`,
           html: `<p>Hi ${first},</p><p>That's fine: we won't charge your card. The ${money(fee)} registration is still due, so please pay it the way you mentioned before or at the scout day.</p><p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
         res.status(200).json({ status: "accepted", waived: true, emailed });
         return;
       }
       const r = await chargeApp({ ...app, data: { ...app.data, charge: { ...app.data.charge, decidedBy: coach, decidedAt: new Date().toISOString(), denied: true } } }, ev, coach);
-      const emailed = r.status !== "accepted" ? r.emailed : await notify({ to: app.data.email, replyTo: INFO, subject: `Your registration: ${(ev && ev.data.name) || "Pro Scout Day"}`,
+      const emailed = r.status !== "accepted" ? r.emailed : await notify({ kind: "Card charged", eventId: app.event_id, to: app.data.email, replyTo: INFO, subject: `Your registration: ${(ev && ev.data.name) || "Pro Scout Day"}`,
         html: `<p>Hi ${first},</p><p>We weren't able to set up another way to pay, so the card you saved has been charged the ${money(fee)} registration. You'll get a receipt from Stripe.</p><p>Questions? Just reply to this email.</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
       res.status(200).json({ ...r, emailed });
       return;
@@ -640,7 +675,7 @@ module.exports = async (req, res) => {
         const body1 = esc(message.replace(/\{first\}/g, first)).split(/\n\s*\n/).map((x) => `<p>${x.replace(/\n/g, "<br>")}</p>`).join("")
           .replace(/https?:\/\/[^\s<"]+[^\s<".,;:!?)]/g, (u) => `<a href="${u}">${u}</a>`); // a link typed in the message works
         try {
-          await sendMail({ to: p.email, replyTo: INFO, subject: subject.replace(/\{first\}/g, first),
+          await sendMail({ log: false, to: p.email, replyTo: INFO, subject: subject.replace(/\{first\}/g, first),
             html: `${body1}<p style="margin:22px 0"><a href="${link}" style="background:#c8102e;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px;display:inline-block">${button}</a></p>${cal}
               <p style="font-size:13px;color:#666">Or open ${esc(link)}</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
           sent.push(p.email);
@@ -653,6 +688,13 @@ module.exports = async (req, res) => {
         sent.forEach((e) => { log[e] = at; });
         await sb(`scout_events?id=eq.${encodeURIComponent(ev.id)}`, { method: "PATCH", body: { data: { ...fresh.data, sent: { ...(fresh.data.sent || {}), [logKey]: log }, inviteText: { ...(fresh.data.inviteText || {}), [logKey]: { subject, message } } } } });
       }
+      // the history: this send is one entry (the page's batch id gathers the rest of its calls into it)
+      if (sent.length || failed.length) {
+        const names = { scouts: "Scouts", athletes: "Current DST athletes", past: "Past participants", agents: "Agents" };
+        const what = camp ? (/^friday/.test(camp) ? "Friday update" : "Order & times") : "Announcement";
+        await logMail({ at: new Date().toISOString(), batch: clean(body.batch, 40) || "", kind: `${what} to ${names[list]}`, list, key: camp, to: sent, failed: failed.map((f) => f.email),
+          subject, text: message.slice(0, 5000), link, by: coach, eventId: all ? "" : ev.id });
+      }
       res.status(200).json({ sent, failed });
       return;
     }
@@ -661,7 +703,7 @@ module.exports = async (req, res) => {
     if (action === "mail-test") {
       const coach = await coachEmail(req);
       if (!coach) { res.status(401).json({ error: "Sign in with a DST account." }); return; }
-      const via = await sendMail({ to: coach, subject: "Test: Scout Day emails from info@", html: "<p>A test from the dashboard. If this shows as from info@dynamicsportstraining.com, the Scout Day emails now come from info@.</p>" });
+      const via = await sendMail({ log: false, to: coach, subject: "Test: Scout Day emails from info@", html: "<p>A test from the dashboard. If this shows as from info@dynamicsportstraining.com, the Scout Day emails now come from info@.</p>" });
       res.status(200).json({ via });
       return;
     }
