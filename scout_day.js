@@ -131,13 +131,13 @@
       await load();
       return true;
     };
-    const tabs = [["apps", `Applications${evApps.length ? ` (${evApps.length})` : ""}`], ["schedule", "Schedule"], ["scouts", `Scouts${scouts.length ? ` (${scouts.length})` : ""}`], ["send", "Send links"], ["history", "Email history"], ["setup", "Setup"]];
+    const tabs = [["apps", `Applications${evApps.length ? ` (${evApps.length})` : ""}`], ["schedule", "Schedule"], ["coming", "Scouts coming"], ["scouts", `Scouts${scouts.length ? ` (${scouts.length})` : ""}`], ["send", "Send links"], ["history", "Email history"], ["setup", "Setup"]];
     return (
       <div className="panel scout-day">
         <div className="sd-top">
           <h2>Pro Scout Day</h2>
           {events.length > 0 && (
-            <select value={all ? ALL : evId} onChange={(e) => { setEvId(e.target.value); if (e.target.value === ALL && !["apps", "scouts", "send", "history"].includes(tab)) setTab("apps"); }}>
+            <select value={all ? ALL : evId} onChange={(e) => { setEvId(e.target.value); if (e.target.value === ALL && !["apps", "coming", "scouts", "send", "history"].includes(tab)) setTab("apps"); }}>
               {events.length > 1 && <option value={ALL}>All locations</option>}
               {events.map((x) => <option key={x.id} value={x.id}>{x.data.name || "Scout day"}{x.data.location ? ` · ${x.data.location.split("(")[0].trim()}` : ""}{(x.data.dates || [])[0] ? ` · ${shortDate(x.data.dates[0].date)}` : ""}</option>)}
             </select>
@@ -166,6 +166,7 @@
               </div>
             ))}
             {tab === "send" && soonest && <Send key="all" ev={soonest} allView apps={apps} events={events} scouts={scouts} lists={lists} reload={load} />}
+            {tab === "coming" && <ScoutsComing events={all ? events : [ev]} scouts={scouts} />}
             {tab === "history" && <EmailHistory events={events} />}
             {tab === "scouts" && <Scouts scouts={scouts} events={events} reload={load} />}
           </React.Fragment>
@@ -175,6 +176,7 @@
             <div className="sd-tabs">{tabs.map(([k, l]) => <button key={k} className={`btn btn-small-grey ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>)}</div>
             {tab === "apps" && <Applications key={ev.id} ev={ev} apps={evApps} reload={load} />}
             {tab === "schedule" && <Schedule key={ev.id} ev={ev} apps={evApps} scouts={scouts} reload={load} saveEvent={saveEvent} />}
+            {tab === "coming" && <ScoutsComing events={all ? events : [ev]} scouts={scouts} />}
             {tab === "history" && <EmailHistory events={events} />}
             {tab === "scouts" && <Scouts scouts={scouts} events={events} reload={load} />}
             {tab === "send" && <Send key={ev.id} ev={ev} apps={apps} events={events} scouts={scouts} lists={lists} reload={load} />}
@@ -502,6 +504,53 @@
             </div>
           );
         })()}
+      </div>
+    );
+  }
+
+  // ---- Scouts coming ---------------------------------------------------------------------------------------------
+  // Who has RSVP'd (/scoutrsvp) for each date, one location or all of them, for when an agent or a player asks which
+  // clubs will be there: each date with its clubs and scouts, and a Copy button for a line naming just the clubs
+  // (no scouts' names or emails) to paste into a reply. Dates still to come; past ones behind "Show past dates".
+  function ScoutsComing({ events, scouts }) {
+    const [past, setPast] = useState(false);
+    const [copied, setCopied] = useState("");
+    const today = new Date().toISOString().slice(0, 10);
+    const days = [];
+    (events || []).forEach((ev) => (ev.data.dates || []).forEach((d) => { if (d.date && (past || d.date >= today)) days.push({ ev, date: d.date }); }));
+    days.sort((a, b) => a.date.localeCompare(b.date));
+    const hasPast = (events || []).some((ev) => (ev.data.dates || []).some((d) => d.date && d.date < today));
+    const orgOf = (s) => (s.data.organization || "").trim() || "No club given";
+    const copy = (key, text) => { navigator.clipboard.writeText(text); setCopied(key); setTimeout(() => setCopied(""), 1500); };
+    return (
+      <div>
+        <div className="sd-dim" style={{ marginBottom: 8 }}>Scouts who have RSVP'd for each date. Copy clubs gives a line with just the clubs, to paste into a reply to an agent or a player.</div>
+        {hasPast && <label className="sd-dim"><input type="checkbox" checked={past} onChange={(e) => setPast(e.target.checked)} /> Show past dates</label>}
+        {!days.length && <div className="sd-dim" style={{ marginTop: 10 }}>No scout day dates {past ? "" : "coming up "}yet.</div>}
+        {days.map(({ ev, date }) => {
+          const coming = (scouts || []).map((s) => ({ s, r: (s.data.rsvps || []).find((r) => r.eventId === ev.id && (r.dates || []).includes(date)) })).filter((x) => x.r);
+          const heads = coming.reduce((n, x) => n + (Number(x.r.attendees) || 1), 0);
+          const clubs = {};
+          coming.forEach((x) => { (clubs[orgOf(x.s)] = clubs[orgOf(x.s)] || []).push(x); });
+          const names = Object.keys(clubs).sort((a, b) => a.localeCompare(b));
+          const real = names.filter((n) => n !== "No club given");
+          const key = `${ev.id}|${date}`;
+          const line = `Scouts committed for ${longDate(date)} (${placeOf(ev)}): ${real.length ? real.join(", ") : "none yet"}${real.length ? ` (${real.length} club${real.length === 1 ? "" : "s"})` : ""}.`;
+          return (
+            <div key={key} className={`sd-group ${date < today ? "sd-faded" : ""}`}>
+              <h3>{longDate(date)} · {placeOf(ev)} <span className="sd-dim">{coming.length ? `${coming.length} scout${coming.length === 1 ? "" : "s"}${heads > coming.length ? ` (${heads} people)` : ""} from ${real.length} club${real.length === 1 ? "" : "s"}` : "no RSVPs yet"}</span>
+                {coming.length > 0 && <button className="btn btn-secondary" style={{ marginLeft: 10 }} title={line} onClick={() => copy(key, line)}>{copied === key ? "Copied" : "Copy clubs"}</button>}</h3>
+              {coming.length > 0 && (
+                <table className="sd-table">
+                  <thead><tr><th>Club</th><th>Scout</th><th>Group</th><th>Email / phone</th><th>Notes</th></tr></thead>
+                  <tbody>{names.flatMap((n) => clubs[n].map(({ s, r }, i) => (
+                    <tr key={s.id}><td>{i === 0 ? <b>{n}</b> : ""}</td><td>{s.data.name || s.data.email}{s.data.title ? <div className="sd-dim">{s.data.title}</div> : null}</td><td>{r.attendees || 1}</td><td>{s.data.email}{s.data.phone ? <div className="sd-dim">{s.data.phone}</div> : null}</td><td className="sd-dim">{r.notes}</td></tr>
+                  )))}</tbody>
+                </table>
+              )}
+            </div>
+          );
+        })}
       </div>
     );
   }
