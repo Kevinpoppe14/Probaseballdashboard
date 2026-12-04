@@ -125,15 +125,24 @@ const INFO = "info@dynamicsportstraining.com"; // the address players see and re
 const APP_URL = "https://probaseballdashboard.vercel.app";
 const CHARGE_AFTER_DAYS = 2; // an accepted player's card is charged this long after the acceptance email
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// Every email comes from info@ (Gmail as info@, by the same delegation), replies to info@. If Google won't send as
+// info@, it goes out from Kevin's mailbox instead, so no email is lost. Returns the address it went from.
 const sendMail = async ({ to, subject, html, replyTo }) => {
   const { google } = require("googleapis");
   const creds = JSON.parse(process.env.GMAIL_SERVICE_ACCOUNT_JSON || "{}");
-  const auth = new google.auth.JWT({ email: creds.client_email, key: creds.private_key, scopes: ["https://www.googleapis.com/auth/gmail.send"], subject: KEVIN });
   const head = (s) => `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
-  const mime = [`From: Dynamic Sports Training <${KEVIN}>`, `To: ${[].concat(to).join(", ")}`, `Reply-To: ${replyTo || KEVIN}`, `Subject: ${head(subject)}`, "MIME-Version: 1.0", 'Content-Type: text/html; charset="UTF-8"', "",
-    `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#222;max-width:600px">${html}</div>`].join("\r\n");
-  const raw = Buffer.from(mime, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  await google.gmail({ version: "v1", auth }).users.messages.send({ userId: "me", requestBody: { raw } });
+  const go = async (as) => {
+    const auth = new google.auth.JWT({ email: creds.client_email, key: creds.private_key, scopes: ["https://www.googleapis.com/auth/gmail.send"], subject: as });
+    const mime = [`From: Dynamic Sports Training <${as}>`, `To: ${[].concat(to).join(", ")}`, `Reply-To: ${replyTo || INFO}`, `Subject: ${head(subject)}`, "MIME-Version: 1.0", 'Content-Type: text/html; charset="UTF-8"', "",
+      `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#222;max-width:600px">${html}</div>`].join("\r\n");
+    const raw = Buffer.from(mime, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    await google.gmail({ version: "v1", auth }).users.messages.send({ userId: "me", requestBody: { raw } });
+    return as;
+  };
+  try { return await go(INFO); } catch (e) {
+    console.error("scout-day: couldn't send as info@, sending from Kevin's mailbox:", e.message);
+    return go(KEVIN);
+  }
 };
 // an email that mustn't stop what it's about (an application saved, a card charged) if it fails
 const notify = async (mail) => { try { await sendMail(mail); return true; } catch (e) { console.error("scout-day email failed:", mail.subject, e.message); return false; } };
@@ -603,7 +612,7 @@ module.exports = async (req, res) => {
         const body1 = esc(message.replace(/\{first\}/g, first)).split(/\n\s*\n/).map((x) => `<p>${x.replace(/\n/g, "<br>")}</p>`).join("")
           .replace(/https?:\/\/[^\s<"]+[^\s<".,;:!?)]/g, (u) => `<a href="${u}">${u}</a>`); // a link typed in the message works
         try {
-          await sendMail({ to: p.email, replyTo: list === "scouts" ? KEVIN : INFO, subject: subject.replace(/\{first\}/g, first),
+          await sendMail({ to: p.email, replyTo: INFO, subject: subject.replace(/\{first\}/g, first),
             html: `${body1}<p style="margin:22px 0"><a href="${link}" style="background:#c8102e;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px;display:inline-block">${button}</a></p>${calendarHtml(ev, (ev.data.dates || []).map((x) => x.date))}
               <p style="font-size:13px;color:#666">Or open ${esc(link)}</p><p>Kevin Poppe<br>Dynamic Sports Training</p>` });
           sent.push(p.email);
@@ -617,6 +626,15 @@ module.exports = async (req, res) => {
         await sb(`scout_events?id=eq.${encodeURIComponent(ev.id)}`, { method: "PATCH", body: { data: { ...fresh.data, sent: { ...(fresh.data.sent || {}), [logKey]: log }, inviteText: { ...(fresh.data.inviteText || {}), [logKey]: { subject, message } } } } });
       }
       res.status(200).json({ sent, failed });
+      return;
+    }
+
+    // ---- a test email to the signed-in staff member, to see which address the Scout Day emails go out from ----
+    if (action === "mail-test") {
+      const coach = await coachEmail(req);
+      if (!coach) { res.status(401).json({ error: "Sign in with a DST account." }); return; }
+      const via = await sendMail({ to: coach, subject: "Test: Scout Day emails from info@", html: "<p>A test from the dashboard. If this shows as from info@dynamicsportstraining.com, the Scout Day emails now come from info@.</p>" });
+      res.status(200).json({ via });
       return;
     }
 

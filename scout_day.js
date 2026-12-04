@@ -769,7 +769,7 @@
       if (list !== "scouts" && !ev.data.open && !window.confirm("Applications are closed for this scout day (Setup), so the link won't take applications yet. Send anyway?")) return;
       if (list === "scouts" && ev.data.rsvpOpen === false && !window.confirm("Scout RSVPs are off for this scout day (Setup). Send anyway?")) return;
       if (/\[Add /.test(t.message) && !window.confirm("The message still has the [Add this week's notes…] line in it. Send anyway?")) return;
-      if (!window.confirm(cur.key ? `Email "${cur.label}" to ${going.length} scouts? Each gets their own email from Kevin.` : `Email the ${label[2]} link to ${going.length} ${label[1].toLowerCase()}? Each gets their own email from Kevin.`)) return;
+      if (!window.confirm(cur.key ? `Email "${cur.label}" to ${going.length} scouts? Each gets their own email from info@dynamicsportstraining.com.` : `Email the ${label[2]} link to ${going.length} ${label[1].toLowerCase()}? Each gets their own email from info@dynamicsportstraining.com.`)) return;
       setMsg("");
       let sent = 0;
       const failed = [];

@@ -63,7 +63,7 @@
   </div>
 </header>
 <main id="main"><div class="panel">Loading…</div></main>
-<footer>Dynamic Sports Training · <a href="mailto:kevin@dynamicsportstraining.com">kevin@dynamicsportstraining.com</a></footer>
+<footer>Dynamic Sports Training · <a href="mailto:info@dynamicsportstraining.com">info@dynamicsportstraining.com</a></footer>
 <script>
 (function () {
   const main = document.getElementById("main");
@@ -79,7 +79,7 @@
     const one = want && (all || []).find((x) => (x.slug || "").toLowerCase() === want || x.id.toLowerCase() === want);
     const events = one ? [one] : all;
     const others = one ? all.length - 1 : 0;
-    if (!events || !events.length) { message("No scout days coming up", "There's no scout day to RSVP for right now. We'll email you when the next one is set, or reach us at kevin@dynamicsportstraining.com."); return; }
+    if (!events || !events.length) { message("No scout days coming up", "There's no scout day to RSVP for right now. We'll email you when the next one is set, or reach us at info@dynamicsportstraining.com."); return; }
     if (one) document.querySelector(".kicker").textContent = `Free Agent Pro Scout Day · ${label(one)}`;
     main.innerHTML = `<form class="panel" id="f" novalidate>
       <h2>RSVP</h2>
@@ -123,7 +123,7 @@
         message("You're on the list", `Thanks, ${esc(g("name").split(" ")[0])}. ${(j.events || []).map((x) => `${esc(x.location)}: ${x.dates.map(longDate).join(" and ")}`).join("; ")}. A confirmation is on its way to your email, and we'll send the player schedule before the day.`);
       } catch (x) { err.textContent = x.message; go.disabled = false; }
     });
-  }).catch(() => message("Couldn't load", "The page didn't load. Please refresh, or email kevin@dynamicsportstraining.com."));
+  }).catch(() => message("Couldn't load", "The page didn't load. Please refresh, or email info@dynamicsportstraining.com."));
 })();
 </script>
 </body>
