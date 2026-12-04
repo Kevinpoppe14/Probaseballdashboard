@@ -141,6 +141,7 @@
           )}
         </div>
         {ev && <PublicLink ev={ev} othersOpen={events.filter((x) => x.id !== ev.id && x.data.open).length} />}
+        {all && <AllLinks events={groups.map((g) => g.ev)} />}
         {err && <div className="facility-note">{err}</div>}
         {!events.length && !err && (
           <div className="empty-state">
@@ -196,6 +197,38 @@
               <a href={url} target="_blank" rel="noreferrer">{url.replace(/^https?:\/\//, "")}</a>
               <button className="btn btn-small-grey" onClick={() => copy(k, url)}>{copied === k ? "Copied" : "Copy"}</button>
             </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  // All locations: every link in one place. The main link (players choose a scout day there, scouts see them all),
+  // then each location's own, led by its state (TX, AZ) like the players' choose-a-scout-day page.
+  function AllLinks({ events }) {
+    const [copied, setCopied] = useState("");
+    const copy = (k, url) => { navigator.clipboard.writeText(url); setCopied(k); setTimeout(() => setCopied(""), 1500); };
+    const stateOf = (x) => ((x.data.address || "").match(/,\s*([A-Z]{2})\s*\d{5}/) || [])[1] || "";
+    const where = (x) => (x.data.location || "").split("(")[0].trim() || ((x.data.address || "").match(/,\s*([^,]+),\s*[A-Z]{2}\b/) || [])[1] || x.data.name || "Scout day";
+    const cards = [
+      ["players", "For players", "Application", `${location.origin}/scoutday`, publicUrl, (x) => [x.data.open ? "Open" : "Closed", !!x.data.open]],
+      ["scouts", "For scouts", "RSVP", `${location.origin}/scoutrsvp`, rsvpUrl, (x) => [x.data.rsvpOpen === false ? "Off" : "On", x.data.rsvpOpen !== false]],
+    ];
+    const row = (k, label, url, state) => (
+      <div key={k} className="sd-linkrow">
+        <span className="sd-linkwhere">{label}</span>
+        <a href={url} target="_blank" rel="noreferrer">{url.replace(/^https?:\/\//, "")}</a>
+        {state && <span className={`sd-open ${state[1] ? "on" : ""}`}>{state[0]}</span>}
+        <button className="btn btn-small-grey" onClick={() => copy(k, url)}>{copied === k ? "Copied" : "Copy"}</button>
+      </div>
+    );
+    return (
+      <div className="sd-links">
+        {cards.map(([k, who, what, main, urlOf, statusOf]) => (
+          <div key={k} className={`sd-linkcard ${k}`}>
+            <div className="sd-linkhead"><b>{who}</b> · {what} links</div>
+            {row(`${k}-all`, <b>All locations</b>, main)}
+            {events.map((x) => row(`${k}-${x.id}`, <React.Fragment>{stateOf(x) && <b>{stateOf(x)}</b>} {where(x)}</React.Fragment>, urlOf(x), statusOf(x)))}
           </div>
         ))}
       </div>
@@ -835,6 +868,8 @@
 .scout-day .sd-linkcard.scouts .sd-linkhead b { color: #1d4ed8; }
 .scout-day .sd-linkrow { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 14px; }
 .scout-day .sd-linkrow a { font-weight: 600; overflow-wrap: anywhere; }
+.scout-day .sd-linkwhere { min-width: 150px; font-size: 13px; }
+.scout-day .sd-linkwhere b { color: inherit; }
 .scout-day .sd-send { display: grid; grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); gap: 18px; align-items: start; }
 @media (max-width: 900px) { .scout-day .sd-send { grid-template-columns: 1fr; } }
 .scout-day .sd-compose { position: sticky; top: 10px; display: flex; flex-direction: column; gap: 8px; }
