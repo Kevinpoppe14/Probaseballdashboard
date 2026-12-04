@@ -568,7 +568,8 @@ module.exports = async (req, res) => {
       const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       const people = (Array.isArray(body.recipients) ? body.recipients : []).slice(0, 10)
         .map((p) => ({ email: clean(p && p.email, 200).toLowerCase(), name: clean(p && p.name, 120) })).filter((p) => emailRe.test(p.email));
-      const link = list === "scouts" ? `${APP_URL}/scoutrsvp` : `${APP_URL}/scoutday${ev.data.slug ? `/${encodeURIComponent(ev.data.slug)}` : ""}`;
+      const key = encodeURIComponent(ev.data.slug || ev.id); // this scout day's own page, not the pick-a-location one
+      const link = `${APP_URL}/${list === "scouts" ? "scoutrsvp" : "scoutday"}/${key}`;
       const button = list === "scouts" ? "RSVP" : "Apply now";
       const sent = [], failed = [];
       for (const p of people) {

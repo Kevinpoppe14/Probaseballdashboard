@@ -45,7 +45,11 @@
     data: { name: "Free Agent Pro Scout Day", location: "", address: "", slug: "", feePerDate: from ? from.feePerDate : 500, open: false, intro: from ? from.intro : DEFAULT_INTRO, dates: [] },
   });
   const slugify = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  const publicUrl = (ev) => `${location.origin}/scoutday${ev.data.slug ? `/${ev.data.slug}` : ""}`;
+  // each scout day's own links: by its link name, or its id when it has none (the plain /scoutday and /scoutrsvp list
+  // every open scout day for the player or scout to pick)
+  const keyOf = (ev) => encodeURIComponent(ev.data.slug || ev.id);
+  const publicUrl = (ev) => `${location.origin}/scoutday/${keyOf(ev)}`;
+  const rsvpUrl = (ev) => `${location.origin}/scoutrsvp/${keyOf(ev)}`;
   const ALL = "all";
   const LISTS_ID = "sd_lists"; // the scout_events row that holds the Send tab's lists, not a scout day
   const CHARGE_DAYS = 2; // api/scout-day.js CHARGE_AFTER_DAYS: an accepted player's card is charged this long after the email
@@ -181,7 +185,7 @@
     const copy = (k, url) => { navigator.clipboard.writeText(url); setCopied(k); setTimeout(() => setCopied(""), 1500); };
     const links = [
       ["players", "For players", "Application", publicUrl(ev), ev.data.open ? "Open" : "Closed", ev.data.open, ev.data.open && othersOpen > 0 ? `+${othersOpen} other location open` : ""],
-      ["scouts", "For scouts", "RSVP", `${location.origin}/scoutrsvp`, ev.data.rsvpOpen === false ? "Off" : "On", ev.data.rsvpOpen !== false, ""],
+      ["scouts", "For scouts", "RSVP", rsvpUrl(ev), ev.data.rsvpOpen === false ? "Off" : "On", ev.data.rsvpOpen !== false, ""],
     ];
     return (
       <div className="sd-links">
@@ -425,7 +429,7 @@
           return (
             <div className="sd-group">
               <h3>Scouts coming: {coming.length}{heads > coming.length ? ` (${heads} people)` : ""}</h3>
-              {!coming.length && <div className="sd-dim">No RSVPs for this date yet. Scouts RSVP at {location.origin.replace(/^https?:\/\//, "")}/scoutrsvp.</div>}
+              {!coming.length && <div className="sd-dim">No RSVPs for this date yet. Scouts RSVP at {rsvpUrl(ev).replace(/^https?:\/\//, "")}.</div>}
               {coming.length > 0 && (
                 <table className="sd-table">
                   <thead><tr><th>Name</th><th>Organization</th><th>Email</th><th>Phone</th><th>Group</th><th>Notes</th></tr></thead>
@@ -631,7 +635,7 @@
     };
     const removeExtra = (e) => saveStore({ extra: (mine.extra || []).filter((p) => p.email !== e) });
     const label = SEND_LISTS.find((l) => l[0] === list);
-    const link = list === "scouts" ? `${location.origin}/scoutrsvp` : publicUrl(ev);
+    const link = list === "scouts" ? rsvpUrl(ev) : publicUrl(ev);
     const send = async () => {
       if (!going.length || !t.subject.trim() || !t.message.trim()) return;
       if (list !== "scouts" && !ev.data.open && !window.confirm("Applications are closed for this scout day (Setup), so the link won't take applications yet. Send anyway?")) return;

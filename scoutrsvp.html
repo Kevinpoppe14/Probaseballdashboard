@@ -71,8 +71,16 @@
   const longDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
   const clock = (hm) => { const [h, m] = hm.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")}${h < 12 ? "am" : "pm"}`; };
   const message = (t, x) => { main.innerHTML = `<div class="panel done"><h2>${esc(t)}</h2><p>${x}</p></div>`; };
-  fetch("/api/scout-day?action=rsvp-events").then((r) => r.json()).then(({ events }) => {
+  // a scout day's own link (/scoutrsvp/arizona, or ?e=) shows just that one; the plain /scoutrsvp lists them all
+  const want = decodeURIComponent(new URLSearchParams(location.search).get("e") || (location.pathname.match(/^\/scout-?rsvp\/([^/?#]+)/i) || [])[1] || "").toLowerCase();
+  // what a scout day is called on the page: where it is, or its name and link name until Setup has a place
+  const label = (e) => e.location ? e.location.split("(")[0].trim() : `${e.name}${e.slug ? ` (${e.slug.toUpperCase()})` : ""}`;
+  fetch("/api/scout-day?action=rsvp-events").then((r) => r.json()).then(({ events: all }) => {
+    const one = want && (all || []).find((x) => (x.slug || "").toLowerCase() === want || x.id.toLowerCase() === want);
+    const events = one ? [one] : all;
+    const others = one ? all.length - 1 : 0;
     if (!events || !events.length) { message("No scout days coming up", "There's no scout day to RSVP for right now. We'll email you when the next one is set, or reach us at kevin@dynamicsportstraining.com."); return; }
+    if (one) document.querySelector(".kicker").textContent = `Free Agent Pro Scout Day · ${label(one)}`;
     main.innerHTML = `<form class="panel" id="f" novalidate>
       <h2>RSVP</h2>
       <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" />
@@ -89,8 +97,9 @@
         <label class="f">Phone <small>(optional)</small><input type="tel" name="phone" autocomplete="tel" /></label>
       </div>
       <div class="sec-h">Which day(s) are you coming? <span class="req">*</span></div>
-      ${events.map((e) => `<div class="ev"><div class="loc">${esc(e.location || e.name)}</div>${e.address ? `<div class="addr">${esc(e.address)}</div>` : ""}
-        <div class="opts">${e.dates.map((d) => `<label><input type="checkbox" name="pick" value="${esc(e.id)}|${d.date}" /><b>${longDate(d.date)}</b><span>${d.start ? `${clock(d.start)} to ${clock(d.end)}` : ""}</span></label>`).join("")}</div></div>`).join("")}
+      ${events.map((e) => `<div class="ev"><div class="loc">${esc(label(e))}</div>${e.address ? `<div class="addr">${esc(e.address)}</div>` : ""}
+        <div class="opts">${e.dates.map((d) => `<label><input type="checkbox" name="pick" value="${esc(e.id)}|${d.date}" ${events.length === 1 && e.dates.length === 1 ? "checked" : ""} /><b>${longDate(d.date)}</b><span>${d.start ? `${clock(d.start)} to ${clock(d.end)}` : ""}</span></label>`).join("")}</div></div>`).join("")}
+      ${others > 0 ? `<div class="addr" style="margin-top:8px">Coming to another location too? <a href="/scoutrsvp">See all scout days</a></div>` : ""}
       <label class="f">Anything we should know? <small>(optional)</small><textarea name="notes" placeholder="Arriving late, players you want to see…"></textarea></label>
       <button class="go" type="submit" id="go">RSVP</button>
       <div class="err" id="err"></div>
