@@ -600,11 +600,11 @@ module.exports = async (req, res) => {
     }
 
     // ---- from the Send tab: a scout day's link to a list, one email per person (a few people a call; the page sends
-    // the rest in turn). Scouts get the RSVP link, players the application. Who got it is kept on the scout day. ----
+    // the rest in turn). Scouts get the RSVP link, players and agents the application. Who got it is kept on the scout day. ----
     if (action === "invite") {
       const coach = await coachEmail(req);
       if (!coach) { res.status(401).json({ error: "Sign in with a DST account." }); return; }
-      const list = ["scouts", "athletes", "past"].includes(body.list) ? body.list : "";
+      const list = ["scouts", "athletes", "past", "agents"].includes(body.list) ? body.list : "";
       const ev = await getEvent(clean(body.eventId, 60));
       if (!list || !ev) { res.status(400).json({ error: "Pick a scout day and a list." }); return; }
       const subject = clean(body.subject, 200), message = String(body.message || "").slice(0, 5000);
