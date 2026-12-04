@@ -611,7 +611,7 @@
     const rows = all.flatMap((e) => (e.data.dates || []).map((x) => ({ e, x }))).sort((a, b) => a.x.date.localeCompare(b.x.date));
     const hrs = (x) => (x.start ? `${ampm(x.start)}-${ampm(x.end || "13:00")}` : "10:00am-1:00pm");
     const where = (e) => [(e.data.location || "").split("(")[0].trim(), e.data.address].filter(Boolean).join(", ");
-    const lines = rows.map(({ e, x }) => `- ${dayNth(x.date)}, ${hrs(x)}: ${where(e)}`).join("\n") || "- Dates coming soon";
+    const lines = rows.map(({ e, x }) => `- ${new Date(`${x.date}T12:00:00`).toLocaleDateString("en-US", { weekday: "long" })}, ${dayNth(x.date)}, ${hrs(x)}: ${where(e)}`).join("\n") || "- Dates coming soon";
     const title = ((all.find((e) => /20\d\d/.test(e.data.name || "")) || ev).data.name) || name;
     const many = rows.length > 1;
     const nm = many ? title.replace(/Scout Day\b/, "Scout Days") : title;
