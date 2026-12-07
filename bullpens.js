@@ -2308,6 +2308,209 @@
     );
   }
 
+  // Pitch Design's video: an Edgertronic clip of the pitch (uploaded here, or one of his bullpens' clips of the same
+  // pitch type) played slowed down beside the designed ball, with a spin clock put on the ball in the video: the spin
+  // direction and axis as designed, where it is now, and (a bullpen clip) where TrackMan had that very pitch. The axis
+  // line is drawn as long as the axis lies flat (short: gyro), as the ball above shows it. Clips uploaded here go to
+  // Google Drive (or storage here) and are kept on his pitch design record: videos: [{ id, type, file, label, date,
+  // addedBy, mark }], mark being where the clock sits on the ball ({ x, y, r }, fractions of the picture's width/height).
+  function DesignVideo({ athlete, type, sessions, videos, onVideos, ballNow, ballNew, ctl, color }) {
+    const BC = window.BullpenCut;
+    const mine = (videos || []).filter((v) => v.type === type).slice().reverse();
+    const pen = [];
+    sessions.slice().reverse().forEach((s) => {
+      if (!s.video || !s.video.clips || !s.video.files || pen.length >= 60) return;
+      livePitches(s).filter((p) => p.type === type && s.video.clips[p.no] && s.video.files[s.video.clips[p.no].f]).forEach((p) => {
+        const c = s.video.clips[p.no];
+        pen.push({ key: `bp|${s.id}|${p.no}`, label: [`Bullpen ${shortDate(s.date)} · #${p.no}`, p.speed != null && `${p.speed} mph`, p.spin != null && `${p.spin} rpm`, p.tilt && `tilt ${p.tilt}`].filter(Boolean).join(" · "), file: s.video.files[c.f], start: c.start, end: c.end, tilt: tiltMinutes(p.tilt), eff: p.spinEff != null ? p.spinEff : null });
+      });
+    });
+    const clips = [...mine.map((v) => ({ key: `up|${v.id}`, id: v.id, label: `${v.label || (v.file && v.file.name) || "Video"} · ${shortDate(v.date)}`, file: v.file, mark: v.mark })), ...pen];
+    const [key, setKey] = useState("");
+    const sel = clips.find((c) => c.key === key) || clips[0] || null;
+    const fileId = sel && sel.file ? sel.file.drive || sel.file.path || sel.file.url : "";
+    const [src, setSrc] = useState({ id: "", url: "", err: "" });
+    useEffect(() => {
+      if (!fileId || !BC) return undefined;
+      let off = false;
+      setSrc({ id: fileId, url: "", err: "" });
+      BC.linkOf(sel.file).then((u) => { if (!off) setSrc({ id: fileId, url: u, err: "" }); }, (e) => { if (!off) setSrc({ id: fileId, url: "", err: e.message || String(e) }); });
+      return () => { off = true; };
+    }, [fileId]); // eslint-disable-line
+    // the player: its stretch of the file (a bullpen clip can be part of one long video), slowed, a frame at a time
+    const vref = useRef(null);
+    const [dims, setDims] = useState(null);
+    const [t, setT] = useState(0);
+    const [playing, setPlaying] = useState(false);
+    const [rate, setRate] = useState(1);
+    const [loop, setLoop] = useState(true);
+    const start = sel && sel.start != null ? sel.start : 0;
+    const end = sel && sel.end != null ? sel.end : dims ? dims.dur : null;
+    const toStart = () => { const v = vref.current; if (v && v.readyState >= 1) { v.currentTime = start; setT(start); } };
+    useEffect(() => { toStart(); }, [sel && sel.key]); // eslint-disable-line
+    useEffect(() => { if (vref.current) vref.current.playbackRate = rate; }, [rate, src.url]);
+    const onTime = () => {
+      const v = vref.current;
+      if (!v) return;
+      if (end != null && v.currentTime >= end - 0.02) { if (loop && !v.paused) v.currentTime = start; else { v.pause(); v.currentTime = Math.max(start, end - 0.02); } }
+      else if (v.currentTime < start - 0.05) v.currentTime = start;
+      setT(v.currentTime);
+    };
+    const playPause = () => { const v = vref.current; if (!v) return; if (v.paused) { if (end != null && v.currentTime >= end - 0.05) v.currentTime = start; v.play().catch(() => {}); } else v.pause(); };
+    const step = (n) => { const v = vref.current; if (!v) return; v.pause(); v.currentTime = Math.max(start, Math.min(end != null ? end : v.duration || 0, v.currentTime + n / 30)); setT(v.currentTime); };
+    // the spin clock on the ball: dragged onto it, sized to it, seen from behind the pitcher or facing him
+    const [marks, setMarks] = useState({});
+    const mark = marks[sel ? sel.key : ""] || (sel && sel.mark) || null;
+    const [view, setView] = useState(() => { try { return localStorage.getItem("pdVideoView") === "front" ? "front" : "behind"; } catch (e) { return "behind"; } });
+    const setViewKept = (v) => { setView(v); try { localStorage.setItem("pdVideoView", v); } catch (e) { /* not kept */ } };
+    const [showClock, setShowClock] = useState(true);
+    const saveTimer = useRef(null);
+    const putMark = (m) => {
+      if (!sel) return;
+      setMarks((x) => ({ ...x, [sel.key]: m }));
+      if (sel.id) { // an uploaded clip keeps where its clock sits
+        const id = sel.id;
+        clearTimeout(saveTimer.current);
+        saveTimer.current = setTimeout(() => onVideos((vs) => vs.map((v) => (v.id === id ? { ...v, mark: m } : v))), 800);
+      }
+    };
+    const svgRef = useRef(null);
+    const dragging = useRef(false);
+    const at = (ev) => { const b = svgRef.current.getBoundingClientRect(); return { x: Math.max(0, Math.min(1, (ev.clientX - b.left) / b.width)), y: Math.max(0, Math.min(1, (ev.clientY - b.top) / b.height)) }; };
+    const down = (ev) => { ev.preventDefault(); dragging.current = true; svgRef.current.setPointerCapture(ev.pointerId); putMark({ r: 0.08, ...(mark || {}), ...at(ev) }); };
+    const moveTo = (ev) => { if (dragging.current) putMark({ r: 0.08, ...(mark || {}), ...at(ev) }); };
+    const up = () => { dragging.current = false; };
+    // uploading: one or more clips, for this pitch type
+    const fileRef = useRef(null);
+    const [busy, setBusy] = useState("");
+    const [msg, setMsg] = useState("");
+    const pick = async (e) => {
+      const files = [...(e.target.files || [])].filter((f) => /^video\//i.test(f.type || "video/") || /\.(mov|mp4|m4v)$/i.test(f.name));
+      e.target.value = "";
+      setMsg("");
+      if (!files.length || !BC) return;
+      const added = [];
+      try {
+        const where = (await BC.useDrive()) ? " to Google Drive" : "";
+        for (let i = 0; i < files.length; i++) {
+          const label = `Uploading ${files.length > 1 ? `${i + 1} of ${files.length}` : BC.mb(files[i].size)}${where}`;
+          setBusy(`${label}…`);
+          const stored = await BC.upload(files[i], athlete, "pitch-design", (f) => setBusy(`${label}… ${Math.round(f * 100)}%`));
+          added.push({ id: uid(), type, file: stored, label: files[i].name.replace(/\.\w{2,4}$/, ""), date: new Date().toISOString().slice(0, 10), addedBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "" });
+        }
+      } catch (err) {
+        setMsg(err.message || String(err));
+      }
+      setBusy("");
+      if (added.length) {
+        onVideos((vs) => [...vs, ...added]);
+        setKey(`up|${added[added.length - 1].id}`);
+        setMsg(`Added ${added.length === 1 ? "the video" : `${added.length} videos`} to his ${type.toLowerCase()}. Drag the spin clock onto the ball to compare it with the design.`);
+      }
+    };
+    const remove = async () => {
+      if (!sel || !sel.id) return;
+      const ok = await window.askConfirm({ title: "Remove this video?", text: `${sel.label} comes off Pitch Design${sel.file && sel.file.drive ? " and goes to the Google Drive trash" : " and out of storage"}.`, ok: "Remove", danger: true });
+      if (!ok) return;
+      const v = (videos || []).find((x) => x.id === sel.id);
+      const gone = sel.id;
+      onVideos((vs) => vs.filter((x) => x.id !== gone));
+      setKey("");
+      if (v && BC) BC.removeFiles({ files: [v.file] });
+    };
+    // the clock's lines: a spin direction (clock minutes, the pitcher's view) as an angle on screen, clockwise from 12
+    const W = dims ? dims.w : 16, H = dims ? dims.h : 9;
+    const scr = (min) => { const a = clockRad(min); return view === "behind" ? a : -a; };
+    const lines = mark && showClock ? (() => {
+      const cx = mark.x * W, cy = mark.y * H, r = mark.r * W, sw = Math.max(1.5, W / 400);
+      const ray = (min, len) => { const a = scr(min); return [cx + len * Math.sin(a), cy - len * Math.cos(a)]; };
+      const axis = (min, eff) => { const a = scr(min), e = Math.max(0, Math.min(1, (eff != null ? eff : ASSUMED_EFF) / 100)), rho = e / (Math.hypot(e, 1 - e) || 1), l = r * 0.8 * rho; return [cx - l * Math.cos(a), cy - l * Math.sin(a), cx + l * Math.cos(a), cy + l * Math.sin(a)]; };
+      const out = [];
+      out.push(<circle key="ring" cx={cx} cy={cy} r={r} fill="none" stroke="rgba(255,255,255,0.7)" strokeWidth={sw} />);
+      for (let h = 0; h < 12; h++) { const [x1, y1] = ray(h * 60, r * 0.88), [x2, y2] = ray(h * 60, r); out.push(<line key={`h${h}`} x1={x1} y1={y1} x2={x2} y2={y2} stroke="rgba(255,255,255,0.8)" strokeWidth={h % 3 === 0 ? sw * 2 : sw} />); }
+      const arrow = (k, min, eff, stroke, dash, label) => {
+        if (min == null) return;
+        const [x, y] = ray(min, r * 1.18), [ax1, ay1, ax2, ay2] = axis(min, eff);
+        out.push(<g key={k}>
+          <line x1={cx} y1={cy} x2={x} y2={y} stroke={stroke} strokeWidth={sw * 2.2} strokeDasharray={dash ? `${sw * 4} ${sw * 3}` : undefined} />
+          <circle cx={x} cy={y} r={sw * 3} fill={stroke} />
+          <line x1={ax1} y1={ay1} x2={ax2} y2={ay2} stroke={stroke} strokeWidth={sw * 1.4} strokeDasharray={`${sw * 2} ${sw * 2}`} opacity="0.9" />
+          <text x={x} y={y - sw * 5} fill={stroke} fontSize={Math.max(11, W / 45)} fontWeight="700" textAnchor="middle" stroke="rgba(0,0,0,0.6)" strokeWidth={sw * 0.8} paintOrder="stroke">{label}</text>
+        </g>);
+      };
+      if (sel && sel.tilt != null) arrow("tm", sel.tilt, sel.eff, "#f5c518", false, "This pitch");
+      if (ballNow && ballNow.tilt != null) arrow("now", ballNow.tilt, ballNow.spinEff, "rgba(255,255,255,0.85)", true, "Now");
+      if (ballNew) arrow("new", ballNew.tilt, ballNew.spinEff, color, false, "Design");
+      out.push(<circle key="c" cx={cx} cy={cy} r={sw * 1.6} fill="#fff" />);
+      return out;
+    })() : null;
+    return (
+      <div className="pd-video">
+        <div className="pd-video-head">
+          <h3>Video <small>an Edgertronic clip of his {type.toLowerCase()} beside the design</small></h3>
+          <input ref={fileRef} type="file" accept="video/*,.mov,.mp4,.m4v" multiple hidden onChange={pick} />
+          {BC && <button type="button" className="btn btn-secondary" disabled={!!busy} onClick={() => fileRef.current && fileRef.current.click()}>⬆ Upload Edgertronic video</button>}
+          {clips.length > 0 && (
+            <select className="bp-tag pd-video-pick" value={sel ? sel.key : ""} aria-label="Video to compare" onChange={(e) => setKey(e.target.value)}>
+              {mine.length > 0 && <optgroup label="Uploaded to Pitch Design">{clips.filter((c) => c.id).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>}
+              {pen.length > 0 && <optgroup label="From his bullpens">{pen.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>}
+            </select>
+          )}
+          {sel && sel.id && <button type="button" className="bp-mod-btn" title="Remove this video" onClick={remove}>✕ Remove</button>}
+        </div>
+        {busy && <p className="assess-row-note" role="status">{busy}</p>}
+        {msg && <p className="assess-row-note" role="status">{msg}</p>}
+        {!clips.length && !busy && <p className="timestamp-note">Upload an Edgertronic clip (or a few) of his {type.toLowerCase()}, then drag the spin clock onto the ball: it shows the spin direction and axis as designed, and where they are now, to line up against the seams in the video. His bullpens' clips of the pitch show up here too.</p>}
+        {sel && (
+          <div className="pd-video-grid">
+            <div className="pd-video-main">
+              {src.err ? <p className="assess-row-note">{src.err}</p> : !src.url || src.id !== fileId ? <p className="assess-row-note">Loading the video…</p> : (
+                <div className="pd-video-stage">
+                  <video key={src.url} ref={vref} className="pd-video-el" src={src.url} muted playsInline preload="auto"
+                    onLoadedMetadata={(e) => { const v = e.currentTarget; setDims({ w: v.videoWidth || 16, h: v.videoHeight || 9, dur: v.duration || 0 }); v.playbackRate = rate; toStart(); }}
+                    onTimeUpdate={onTime} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
+                  {dims && (
+                    <svg ref={svgRef} className={`pd-video-svg${showClock ? " on" : ""}`} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" onPointerDown={showClock ? down : undefined} onPointerMove={moveTo} onPointerUp={up} onPointerCancel={up}>
+                      {lines}
+                    </svg>
+                  )}
+                </div>
+              )}
+              <div className="bp-video-ctl">
+                <button type="button" className="bp-mod-btn" onClick={playPause}>{playing ? "❚❚ Pause" : "▶ Play"}</button>
+                <button type="button" className="bp-mod-btn" onClick={() => step(-1)} title="Back a frame">◀ Frame</button>
+                <button type="button" className="bp-mod-btn" onClick={() => step(1)} title="Forward a frame">Frame ▶</button>
+                <select className="bp-tag" value={rate} aria-label="Playback speed" onChange={(e) => setRate(Number(e.target.value))}>
+                  <option value={0.1}>Speed 0.1×</option><option value={0.25}>Speed ¼×</option><option value={0.5}>Speed ½×</option><option value={1}>Speed 1×</option><option value={2}>Speed 2×</option>
+                </select>
+                <label className="bp-video-loop"><input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} /> Loop</label>
+                {end != null && end > start && <input type="range" className="pd-video-scrub" min={start} max={end} step={1 / 60} value={Math.max(start, Math.min(end, t))} aria-label="Scrub" onChange={(e) => { const v = vref.current; if (v) { v.pause(); v.currentTime = Number(e.target.value); setT(v.currentTime); } }} />}
+              </div>
+              <div className="bp-video-ctl">
+                <label className="bp-video-loop"><input type="checkbox" checked={showClock} onChange={(e) => setShowClock(e.target.checked)} /> Spin clock</label>
+                {showClock && (
+                  <React.Fragment>
+                    <span className="pill-tabs bp-scope" role="group" aria-label="The camera">
+                      <button type="button" className={`pill-tab ${view === "behind" ? "active" : ""}`} onClick={() => setViewKept("behind")}>Camera behind him</button>
+                      <button type="button" className={`pill-tab ${view === "front" ? "active" : ""}`} onClick={() => setViewKept("front")}>Camera facing him</button>
+                    </span>
+                    {mark && <label className="pd-video-size">Clock size <input type="range" min={0.02} max={0.4} step={0.005} value={mark.r} onChange={(e) => putMark({ ...mark, r: Number(e.target.value) })} /></label>}
+                    <span className="timestamp-note">{mark ? "Drag to move it onto the ball; pause on a frame where the seams show the axis." : "Click the ball in the video to put the spin clock on it."}</span>
+                  </React.Fragment>
+                )}
+              </div>
+              {showClock && mark && <p className="pd-video-key"><b style={{ color }}>●</b> Design ({tiltText(ballNew.tilt)}, {ballNew.spinEff}% eff.){ballNow && ballNow.tilt != null ? <React.Fragment> · <b className="pd-vk-now">●</b> Now ({tiltText(ballNow.tilt)})</React.Fragment> : null}{sel.tilt != null ? <React.Fragment> · <b className="pd-vk-tm">●</b> This pitch, TrackMan ({tiltText(sel.tilt)})</React.Fragment> : null}. The solid line is the spin direction, the dotted one the spin axis: the shorter it is, the more gyro.</p>}
+            </div>
+            <div className="pd-col">
+              <h3>Designed</h3>
+              <SpinBall key={`vid-${type}`} s={ballNew} ctl={ctl} size={200} />
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   function PitchDesignTab({ athlete, mlbId }) {
     const id = String(mlbId || mlbIdOf(athlete));
     const sessions = getBullpens(athlete.id);
@@ -2372,11 +2575,18 @@
     const store = window.AthleteStore;
     const [plan, setPlan] = useState(() => (store.getPitchDesign ? store.getPitchDesign(athlete.id) : null));
     const [goalMsg, setGoalMsg] = useState("");
-    const saveGoals = (goals) => {
-      const rec = plan ? { ...plan, goals } : { id: uid(), kind: "pitchdesign", athleteId: athlete.id, date: new Date().toISOString().slice(0, 10), goals };
+    const planNow = useRef(plan); // the record as last saved, for a save that lands after another (a video's spin clock)
+    planNow.current = plan;
+    const savePlan = (patch) => {
+      const cur = planNow.current;
+      const rec = cur ? { ...cur, ...patch } : { id: uid(), kind: "pitchdesign", athleteId: athlete.id, date: new Date().toISOString().slice(0, 10), goals: [], ...patch };
       store.saveAssessment(rec);
+      planNow.current = rec;
       setPlan(rec);
     };
+    const saveGoals = (goals) => savePlan({ goals });
+    // the Edgertronic clips uploaded to Pitch Design (DesignVideo): a new list, or a change to the latest one
+    const saveVideos = (next) => savePlan({ videos: typeof next === "function" ? next((planNow.current && planNow.current.videos) || []) : next });
     const putGoal = (g) => saveGoals([...((plan && plan.goals) || []).filter((x) => x.type !== g.type), g].sort((a, b) => byType(a.type, b.type)));
     const removeGoal = async (g) => {
       const ok = await window.askConfirm({ title: `Remove the ${g.type.toLowerCase()} goal?`, text: "It comes off the plan; the pitch itself isn't touched.", ok: "Remove", danger: true });
@@ -2563,6 +2773,8 @@
               </div>
               )}
             </div>
+            <DesignVideo athlete={athlete} type={base.type} sessions={sessions} videos={plan && plan.videos} onVideos={saveVideos}
+              ballNow={base.isNew ? null : ballNow} ballNew={ballNew} ctl={spinCtl} color={colorOf(base.type)} />
             <div className="pd-grid pd-results">
               <div className="bp-table-wrap">
                 <table className="assess-table bp-table pd-table">

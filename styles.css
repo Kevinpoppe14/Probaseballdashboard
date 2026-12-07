@@ -4808,3 +4808,24 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
 .news-kind.dst { background: var(--dst-red); color: #fff; text-transform: none; letter-spacing: 0; font-size: 11px; }
 .news-dst-banner { margin: 8px 0 4px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--dst-red); background: rgba(165, 42, 52, 0.15); font-size: 13px; }
 .news-dst-banner .btn-link { margin-left: 8px; }
+
+/* Pitch Design > Video (bullpens.js DesignVideo): an Edgertronic clip beside the designed ball, a spin clock on its ball */
+.pd-video { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+.pd-video-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 8px; }
+.pd-video-head h3 { margin: 0 auto 0 0; font-size: 15px; }
+.pd-video-head h3 small { font-weight: 400; color: var(--text-dim); margin-left: 4px; }
+.pd-video-pick { max-width: 100%; }
+.pd-video-grid { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(220px, 1fr); gap: 16px; align-items: start; }
+.pd-video-main { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.pd-video-stage { position: relative; display: inline-block; align-self: center; line-height: 0; max-width: 100%; }
+.pd-video-el { display: block; width: auto; height: auto; max-width: 100%; max-height: 68vh; border-radius: 10px; background: #000; }
+.pd-video-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; touch-action: none; }
+.pd-video-svg.on { pointer-events: auto; cursor: crosshair; }
+.pd-video-scrub { flex: 1 1 160px; min-width: 120px; accent-color: var(--dst-red); }
+.pd-video-size { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-dim); }
+.pd-video-size input { width: 110px; accent-color: var(--dst-red); }
+.pd-video-key { margin: 0; font-size: 12px; color: var(--text-dim); }
+.pd-video-key b { font-size: 14px; }
+.pd-vk-now { color: #bbb; }
+.pd-vk-tm { color: #f5c518; }
+@media (max-width: 900px) { .pd-video-grid { grid-template-columns: 1fr; } }
