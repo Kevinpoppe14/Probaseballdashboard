@@ -2340,6 +2340,14 @@
     // the player: its stretch of the file (a bullpen clip can be part of one long video), slowed, a frame at a time
     const vref = useRef(null);
     const [dims, setDims] = useState(null);
+    const [shownW, setShownW] = useState(0); // the picture's width on screen, so the clock's lines and labels read the same at any size
+    useEffect(() => {
+      const v = vref.current;
+      if (!v || !window.ResizeObserver) return undefined;
+      const ro = new ResizeObserver(() => setShownW(v.clientWidth));
+      ro.observe(v);
+      return () => ro.disconnect();
+    }, [src.url, !!dims]); // eslint-disable-line
     const [t, setT] = useState(0);
     const [playing, setPlaying] = useState(false);
     const [rate, setRate] = useState(1);
@@ -2422,7 +2430,7 @@
     const W = dims ? dims.w : 16, H = dims ? dims.h : 9;
     const scr = (min) => { const a = clockRad(min); return view === "behind" ? a : -a; };
     const lines = mark && showClock ? (() => {
-      const cx = mark.x * W, cy = mark.y * H, r = mark.r * W, sw = Math.max(1.5, W / 400);
+      const cx = mark.x * W, cy = mark.y * H, r = mark.r * W, k = shownW ? W / shownW : W / 400, sw = 1.5 * k;
       const ray = (min, len) => { const a = scr(min); return [cx + len * Math.sin(a), cy - len * Math.cos(a)]; };
       const axis = (min, eff) => { const a = scr(min), e = Math.max(0, Math.min(1, (eff != null ? eff : ASSUMED_EFF) / 100)), rho = e / (Math.hypot(e, 1 - e) || 1), l = r * 0.8 * rho; return [cx - l * Math.cos(a), cy - l * Math.sin(a), cx + l * Math.cos(a), cy + l * Math.sin(a)]; };
       const out = [];
@@ -2435,7 +2443,7 @@
           <line x1={cx} y1={cy} x2={x} y2={y} stroke={stroke} strokeWidth={sw * 2.2} strokeDasharray={dash ? `${sw * 4} ${sw * 3}` : undefined} />
           <circle cx={x} cy={y} r={sw * 3} fill={stroke} />
           <line x1={ax1} y1={ay1} x2={ax2} y2={ay2} stroke={stroke} strokeWidth={sw * 1.4} strokeDasharray={`${sw * 2} ${sw * 2}`} opacity="0.9" />
-          <text x={x} y={y - sw * 5} fill={stroke} fontSize={Math.max(11, W / 45)} fontWeight="700" textAnchor="middle" stroke="rgba(0,0,0,0.6)" strokeWidth={sw * 0.8} paintOrder="stroke">{label}</text>
+          <text x={x} y={y - sw * 5} fill={stroke} fontSize={12 * k} fontWeight="700" textAnchor="middle" stroke="rgba(0,0,0,0.6)" strokeWidth={sw * 0.8} paintOrder="stroke">{label}</text>
         </g>);
       };
       if (sel && sel.tilt != null) arrow("tm", sel.tilt, sel.eff, "#f5c518", false, "This pitch");
