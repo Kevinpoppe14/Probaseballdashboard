@@ -7,9 +7,9 @@
 //   compliance   sessions with anything logged ÷ sessions scheduled (weeks that have started only). A daily program
 //                (re-ed) counts days.
 //   strength     each lift's estimated 1RM (Epley, from the weight and reps logged on each set of 12 reps or fewer;
-//                the reps prescribed when none were written in) at its best in the first two weeks of the block and in
-//                the last two; the change, and the average change over the lifts logged in both. Blocks of 3 weeks or
-//                more only.
+//                the reps prescribed when none were written in) at its best in each week of the block; the change from
+//                the first week it was logged to the last, and the average change over the lifts logged in two weeks
+//                or more. Blocks of 2 weeks or more only.
 //   cmj          jump height, relative peak power and mRSI: the latest force plate test from 4 weeks before the block
 //                to the end of its first week, against the latest from its last two weeks to a week after it ends.
 //   bodyweight   the same, from the phone's pre-lift weigh-ins and the force plate's system weight.
@@ -65,12 +65,11 @@
       }
     }
     out.compliance = out.scheduled ? out.done / out.scheduled : null;
-    // ---- strength (a strength program): each lift's best estimated 1RM, first two weeks against the last two
-    if (kind === "strength" && !program.daily && len >= 3) {
-      const best = {}; // name -> { early, late }
+    // ---- strength (a strength program): each lift's best estimated 1RM week by week; the change is its first week
+    // with a weight logged against its last (owner, Dec 2026: week by week, not two-week groups)
+    if (kind === "strength" && !program.daily && len >= 2) {
+      const best = {}; // name -> { name, weeks: [best e1RM or null, one per week of the block] }
       for (let k = 0; k < len; k++) {
-        const phase = k < 2 ? "early" : k >= len - 2 ? "late" : null;
-        if (!phase) continue;
         (weeks[k % W].sessions || []).forEach((s) => (s.exercises || []).forEach((e) => {
           const name = liftName(e);
           if (!name) return;
@@ -78,12 +77,19 @@
             const w = parseFloat(log[`${e.id}|${gi}`]), r = leadInt(log[`${e.id}|${gi}|r`]) || leadInt(g.reps);
             const est = epley(w, r);
             if (est == null) return;
-            const b = (best[name] = best[name] || { name: e.name.trim(), early: null, late: null });
-            if (b[phase] == null || est > b[phase]) b[phase] = est;
+            const b = (best[name] = best[name] || { name: e.name.trim(), weeks: Array(len).fill(null) });
+            if (b.weeks[k] == null || est > b.weeks[k]) b.weeks[k] = est;
           });
         }));
       }
-      out.lifts = Object.values(best).filter((b) => b.early && b.late).map((b) => ({ name: b.name, early: Math.round(b.early), late: Math.round(b.late), pct: b.late / b.early - 1 }))
+      out.lifts = Object.values(best)
+        .map((b) => {
+          const logged = b.weeks.map((v, k) => (v == null ? null : k)).filter((k) => k != null);
+          if (logged.length < 2) return null;
+          const first = logged[0], last = logged[logged.length - 1];
+          return { name: b.name, weeks: b.weeks.map((v) => (v == null ? null : Math.round(v))), firstWeek: first + 1, lastWeek: last + 1, early: Math.round(b.weeks[first]), late: Math.round(b.weeks[last]), pct: b.weeks[last] / b.weeks[first] - 1 };
+        })
+        .filter(Boolean)
         .sort((a, b) => b.early - a.early);
       out.strength = out.lifts.length ? mean(out.lifts.map((l) => l.pct)) : null;
     }
