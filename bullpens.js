@@ -2436,19 +2436,19 @@
       const out = [];
       out.push(<circle key="ring" cx={cx} cy={cy} r={r} fill="none" stroke="rgba(255,255,255,0.7)" strokeWidth={sw} />);
       for (let h = 0; h < 12; h++) { const [x1, y1] = ray(h * 60, r * 0.88), [x2, y2] = ray(h * 60, r); out.push(<line key={`h${h}`} x1={x1} y1={y1} x2={x2} y2={y2} stroke="rgba(255,255,255,0.8)" strokeWidth={h % 3 === 0 ? sw * 2 : sw} />); }
-      const arrow = (k, min, eff, stroke, dash, label) => {
+      const arrow = (k, min, eff, stroke, dash, label, lr) => { // lr: how far out its label sits (staggered, so close ones don't overlap)
         if (min == null) return;
-        const [x, y] = ray(min, r * 1.18), [ax1, ay1, ax2, ay2] = axis(min, eff);
+        const [x, y] = ray(min, r * 1.18), [tx, ty] = ray(min, r * lr), [ax1, ay1, ax2, ay2] = axis(min, eff);
         out.push(<g key={k}>
           <line x1={cx} y1={cy} x2={x} y2={y} stroke={stroke} strokeWidth={sw * 2.2} strokeDasharray={dash ? `${sw * 4} ${sw * 3}` : undefined} />
           <circle cx={x} cy={y} r={sw * 3} fill={stroke} />
           <line x1={ax1} y1={ay1} x2={ax2} y2={ay2} stroke={stroke} strokeWidth={sw * 1.4} strokeDasharray={`${sw * 2} ${sw * 2}`} opacity="0.9" />
-          <text x={x} y={y - sw * 5} fill={stroke} fontSize={12 * px} fontWeight="700" textAnchor="middle" stroke="rgba(0,0,0,0.6)" strokeWidth={sw * 0.8} paintOrder="stroke">{label}</text>
+          <text x={tx} y={ty + 4 * px} fill={stroke} fontSize={12 * px} fontWeight="700" textAnchor="middle" stroke="rgba(0,0,0,0.6)" strokeWidth={sw * 0.8} paintOrder="stroke">{label}</text>
         </g>);
       };
-      if (sel && sel.tilt != null) arrow("tm", sel.tilt, sel.eff, "#f5c518", false, "This pitch");
-      if (ballNow && ballNow.tilt != null) arrow("now", ballNow.tilt, ballNow.spinEff, "rgba(255,255,255,0.85)", true, "Now");
-      if (ballNew) arrow("new", ballNew.tilt, ballNew.spinEff, color, false, "Design");
+      if (sel && sel.tilt != null) arrow("tm", sel.tilt, sel.eff, "#f5c518", false, "This pitch", 1.55);
+      if (ballNow && ballNow.tilt != null) arrow("now", ballNow.tilt, ballNow.spinEff, "rgba(255,255,255,0.85)", true, "Now", 1.8);
+      if (ballNew) arrow("new", ballNew.tilt, ballNew.spinEff, color, false, "Design", 1.3);
       out.push(<circle key="c" cx={cx} cy={cy} r={sw * 1.6} fill="#fff" />);
       return out;
     })() : null;
