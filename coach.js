@@ -1519,6 +1519,15 @@
     else $("password").value = "";
   });
   $("signout").addEventListener("click", () => sb.auth.signOut());
+  // Sign in with Google (@dynamicsportstraining.com), shown once it's turned on in Supabase (supabase-client.js)
+  if (window.DSTGoogleLogin) {
+    window.DSTGoogleLogin.available().then((on) => { $("google-btn").hidden = !on; $("google-or").hidden = !on; });
+    $("google-btn").addEventListener("click", async () => {
+      $("login-err").textContent = "";
+      const { error } = await window.DSTGoogleLogin.signIn();
+      if (error) $("login-err").textContent = error.message || "Google sign-in failed.";
+    });
+  }
   // the Coach Mode switch: flipping it off slides the knob back, then returns to the dashboard, or, for a coach
   // who came here from their own phone app (?from=app), back to their program
   const modeSwitch = document.querySelector(".mode-switch");
@@ -1564,9 +1573,20 @@
   // (a result just tapped has already been taken out of the list, so it is no longer inside .add: leave the list alone then)
   document.addEventListener("click", (e) => { if (e.target.isConnected && !e.target.closest(".add")) $("results").hidden = true; });
 
-  sb.auth.getSession().then(({ data }) => { if (data && data.session) open(data.session); else close(); });
+  // a Google sign-in from outside @dynamicsportstraining.com is signed back out (supabase-client.js), and the login says why
+  const G = window.DSTGoogleLogin;
+  let opening = false; // (the page load and the sign-in event can both bring the same session)
+  const openIf = async (session) => {
+    if (opening || user) return;
+    opening = true;
+    try {
+      if (G && !(await G.allowed(session))) { close(); const m = G.deniedMessage(); if (m) $("login-err").textContent = m; return; }
+      open(session);
+    } finally { opening = false; }
+  };
+  sb.auth.getSession().then(({ data }) => { if (data && data.session) openIf(data.session); else close(); });
   sb.auth.onAuthStateChange((event, session) => {
     if (event === "SIGNED_OUT") close();
-    else if (event === "SIGNED_IN" && session && !user) open(session);
+    else if (event === "SIGNED_IN" && session && !user) openIf(session);
   });
 })();
