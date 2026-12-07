@@ -6,6 +6,8 @@
 // One block's result (blockResult), over the block's dates (its plan's start date + its weeks):
 //   compliance   sessions with anything logged ÷ sessions scheduled (weeks that have started only). A daily program
 //                (re-ed) counts days.
+//   topLifts     (the program-complete email) each lift's heaviest weight logged each week, its BM / TF set's reps
+//                when it had one, and the change in the heaviest weight from its first week to its last
 //   strength     each lift's estimated 1RM (Epley, from the weight and reps logged on each set of 12 reps or fewer;
 //                the reps prescribed when none were written in) at its best in each week of the block; the change from
 //                the first week it was logged to the last, and the average change over the lifts logged in two weeks
@@ -44,7 +46,7 @@
     const { from, to } = blockDates(plan, block);
     const weeks = (program && program.weeks) || [];
     const W = weeks.length, len = block.len || 1;
-    const out = { from, to, complete: to < today, weeks: len, scheduled: 0, done: 0, compliance: null, strength: null, lifts: [], cmj: {}, bodyweight: null, kind, sprint: null, sprints: [], shoulder: null, shoulderTests: [] };
+    const out = { from, to, complete: to < today, weeks: len, scheduled: 0, done: 0, compliance: null, strength: null, lifts: [], topStrength: null, topLifts: [], cmj: {}, bodyweight: null, kind, sprint: null, sprints: [], shoulder: null, shoulderTests: [] };
     if (!W) return out;
     const keys = Object.keys(log || {}).filter((k) => filled(log[k]));
     // ---- compliance
@@ -69,12 +71,22 @@
     // with a weight logged against its last (owner, Dec 2026: week by week, not two-week groups)
     if (kind === "strength" && !program.daily && len >= 2) {
       const best = {}; // name -> { name, weeks: [best e1RM or null, one per week of the block] }
+      // and what was actually lifted (the program-complete email: owner, Dec 2026): the heaviest weight logged each
+      // week, and its Beast Mode / Technical Failure set's weight and reps, when the week had one
+      const tops = {}; // name -> { name, top: [lb or null per week], bm: [{ w, r, tag } or null per week] }
       for (let k = 0; k < len; k++) {
         (weeks[k % W].sessions || []).forEach((s) => (s.exercises || []).forEach((e) => {
           const name = liftName(e);
           if (!name) return;
           groupsOf(e).forEach((g, gi) => {
-            const w = parseFloat(log[`${e.id}|${gi}`]), r = leadInt(log[`${e.id}|${gi}|r`]) || leadInt(g.reps);
+            const w = parseFloat(log[`${e.id}|${gi}`]), loggedR = leadInt(log[`${e.id}|${gi}|r`]), r = loggedR || leadInt(g.reps);
+            const fail = /\b(BM|TF)(\s*-\s*E)?\b/i.exec(`${(g && g.reps) || ""}`);
+            const t = (tops[name] = tops[name] || { name: e.name.trim(), top: Array(len).fill(null), bm: Array(len).fill(null) });
+            if (w > 0 && (t.top[k] == null || w > t.top[k])) t.top[k] = w;
+            if (fail && loggedR) { // a set to failure: the reps he got (a bodyweight one has no weight)
+              const was = t.bm[k], wt = w > 0 ? w : 0;
+              if (!was || wt > was.w || (wt === was.w && loggedR > was.r)) t.bm[k] = { w: wt, r: loggedR, tag: fail[1].toUpperCase() };
+            }
             const est = epley(w, r);
             if (est == null) return;
             const b = (best[name] = best[name] || { name: e.name.trim(), weeks: Array(len).fill(null) });
@@ -82,6 +94,20 @@
           });
         }));
       }
+      // the change: the heaviest weight its first week logged against its last; a lift only ever done for reps to
+      // failure (bodyweight), its reps
+      out.topLifts = Object.values(tops)
+        .map((t) => {
+          const wk = t.top.map((v, k) => (v == null ? null : k)).filter((k) => k != null);
+          const rk = t.bm.map((v, k) => (v && !v.w ? k : null)).filter((k) => k != null);
+          const any = t.top.map((v, k) => (v != null || t.bm[k] ? k : null)).filter((k) => k != null);
+          if (any.length < 2) return null;
+          const pct = wk.length >= 2 ? t.top[wk[wk.length - 1]] / t.top[wk[0]] - 1 : !wk.length && rk.length >= 2 ? t.bm[rk[rk.length - 1]].r / t.bm[rk[0]].r - 1 : null;
+          return { name: t.name, top: t.top.map((v) => (v == null ? null : r1(v))), bm: t.bm, pct, unit: wk.length >= 2 ? "lb" : "reps", early: wk.length >= 2 ? r1(t.top[wk[0]]) : rk.length >= 2 ? t.bm[rk[0]].r : null, late: wk.length >= 2 ? r1(t.top[wk[wk.length - 1]]) : rk.length >= 2 ? t.bm[rk[rk.length - 1]].r : null, heaviest: Math.max(0, ...t.top.filter((v) => v != null)) };
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.heaviest - a.heaviest);
+      out.topStrength = mean(out.topLifts.map((l) => l.pct));
       out.lifts = Object.values(best)
         .map((b) => {
           const logged = b.weeks.map((v, k) => (v == null ? null : k)).filter((k) => k != null);

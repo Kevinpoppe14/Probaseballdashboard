@@ -1,6 +1,6 @@
 // Program complete: on the Friday of the last week of an athlete's block of a program, at 7:30 pm Central, the coach
 // who assigned it (the block's assignedBy) gets an email with how it went: compliance (sessions logged out of those
-// scheduled), strength (each lift's estimated 1RM week by week), force plate jump changes and body weight change, all
+// scheduled), strength (each lift's heaviest weight week by week, with its BM sets' reps), force plate jump changes and body weight change, all
 // worked out by program_results.js, the same as the program builder's Results panel and Kevin's Program Results page.
 // The email has a "Send to <athlete>" button: a page where the coach writes a note of encouragement and sends the
 // athlete his results with it (FORWARD below).
@@ -66,15 +66,23 @@ function escapeHtml(s) {
 }
 const fmtDay = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const coachName = (email) => String(email || "").split("@")[0].split(/[._-]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
-// The lift table: one column per week of the block (its best estimated 1RM that week), then the change from the first
+// The lift table: one column per week of the block (the heaviest weight logged that week, and its BM / TF set's reps), then the change from the first
 // week it was logged to the last.
 function liftsTable(r, td, th) {
-  if (!r.lifts.length) return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#777;">No lift was logged with weights in two different weeks${r.weeks < 2 ? " (the block was one week)" : ""}.</div>`;
+  const lifts = r.topLifts || [];
+  if (!lifts.length) return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#777;">No lift was logged with weights in two different weeks${r.weeks < 2 ? " (the block was one week)" : ""}.</div>`;
   const small = (s) => s.replace("font-size:14px", "font-size:12px").replace("padding:7px 10px", "padding:6px 5px");
   const tdS = small(td), thS = small(th);
   const head = `<tr><th ${thS}>Lift</th>${Array.from({ length: r.weeks }, (_, k) => `<th ${thS}>Wk ${k + 1}</th>`).join("")}<th ${thS}>Change</th></tr>`;
-  const rows = r.lifts.map((l) => `<tr><td ${tdS}>${escapeHtml(l.name)}</td>${l.weeks.map((v) => `<td ${tdS}>${v == null ? '<span style="color:#bbb">–</span>' : v}</td>`).join("")}<td ${tdS}><b>${PR.pctText(l.pct)}</b></td></tr>`).join("");
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:6px;">${head}${rows}</table><div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#888;margin-top:6px;">Best estimated 1RM each week, in lb. Change: the first week it was logged against the last.</div>`;
+  // a week's cell: the heaviest weight logged, and under it the BM / TF set's reps (its weight too, when it wasn't the top one)
+  const cell = (l, k) => {
+    const w = l.top[k], f = l.bm[k];
+    if (w == null && !f) return '<span style="color:#bbb">–</span>';
+    const fail = f ? `<div style="font-size:11px;color:#9b1c1c;white-space:nowrap;">${f.tag} ${f.w && f.w !== w ? `${f.w}×` : "×"}${f.r}</div>` : "";
+    return `${w != null ? w : "BW"}${fail}`;
+  };
+  const rows = lifts.map((l) => `<tr><td ${tdS}>${escapeHtml(l.name)}</td>${l.top.map((_, k) => `<td ${tdS}>${cell(l, k)}</td>`).join("")}<td ${tdS}><b>${PR.pctText(l.pct)}</b>${l.unit === "reps" && l.pct != null ? '<div style="font-size:11px;color:#888;">reps</div>' : ""}</td></tr>`).join("");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:6px;">${head}${rows}</table><div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#888;margin-top:6px;">Heaviest weight logged each week, in lb; BM / TF: the reps on the set taken to failure that week (×reps, with its weight when it wasn't the heaviest). Change: the heaviest weight its first week logged against its last (a bodyweight lift done only to failure: its reps).</div>`;
 }
 
 // forward: { url } adds the coach's "Send to the athlete" button; athleteView: { note, coach } is the copy the athlete
@@ -106,7 +114,7 @@ function buildHtml({ athlete, program, assignedBy, r, forward, athleteView }) {
       <tr><td style="padding:18px 28px 4px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
           ${row("Compliance", `${pct} (${r.done} of ${r.scheduled} sessions)`, "sessions with anything logged")}
-          ${k === "strength" ? row("Strength", r.strength == null ? "–" : `${PR.pctText(r.strength)} average`, r.lifts.length ? `estimated 1RM, ${r.lifts.length} lift${r.lifts.length === 1 ? "" : "s"}` : "") : ""}
+          ${k === "strength" ? row("Strength", r.topStrength == null ? "–" : `${PR.pctText(r.topStrength)} average`, (r.topLifts || []).length ? `heaviest weight, ${r.topLifts.length} lift${r.topLifts.length === 1 ? "" : "s"}` : "") : ""}
           ${jumps ? row("Jump height", pairText(c.jumpHeight, "in", 1), c.beforeDate && c.afterDate ? `${fmtDay(c.beforeDate)} → ${fmtDay(c.afterDate)}` : "") : ""}
           ${jumps ? row("Relative peak power", pairText(c.relativePeakPower, "W/kg", 1), "") : ""}
           ${jumps ? row("mRSI", pairText(c.mRSI, "", 2), "") : ""}
@@ -121,7 +129,7 @@ function buildHtml({ athlete, program, assignedBy, r, forward, athleteView }) {
       <tr><td style="padding:20px 28px 26px;">
         ${athleteView ? "" : `<a href="${APP_BASE_URL}/?athlete=${enc(athlete.id)}&tab=programming" style="display:inline-block;background:#a52a34;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:700;text-decoration:none;padding:11px 20px;border-radius:6px;margin:0 8px 8px 0;">Open ${escapeHtml(athlete.name)}'s plan</a>`}
         ${forward ? `<a href="${forward.url}" style="display:inline-block;background:#ffffff;color:#a52a34;border:2px solid #a52a34;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:700;text-decoration:none;padding:9px 18px;border-radius:6px;margin:0 8px 8px 0;">Send to ${escapeHtml(athlete.name.split(" ")[0])} with a note</a>` : ""}
-        <div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#888;margin-top:14px;">Each number compares the test or weigh-in nearest the start of the block with the last one at its end. Strength is each lift's best estimated 1RM (from the weight and reps logged) week by week.${!athleteView && r.to > todayCentral().date ? ` Sent on the Friday of the block's last week, so anything logged after that isn't in it.` : ""}</div>
+        <div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#888;margin-top:14px;">Each number compares the test or weigh-in nearest the start of the block with the last one at its end. Strength is each lift's heaviest weight logged week by week, with the reps on its BM sets.${!athleteView && r.to > todayCentral().date ? ` Sent on the Friday of the block's last week, so anything logged after that isn't in it.` : ""}</div>
       </td></tr>
     </table>
   </td></tr></table>
@@ -188,8 +196,8 @@ const firstName = (n) => String(n || "").trim().split(/\s+/)[0] || "";
 function defaultNote({ athlete, program, r }) {
   const parts = [`${firstName(athlete.name)}, great work finishing ${program.name}!`];
   if (r.compliance != null) parts.push(`You got in ${r.done} of ${r.scheduled} sessions.`);
-  const top = r.lifts.filter((l) => l.pct > 0).sort((a, b) => b.pct - a.pct)[0];
-  if (top) parts.push(`Your ${top.name} went from ${top.early} to ${top.late} lb (estimated 1RM) — that's real progress.`);
+  const top = (r.topLifts || []).filter((l) => l.pct > 0).sort((a, b) => b.pct - a.pct)[0];
+  if (top) parts.push(`Your ${top.name} went from ${top.early} to ${top.late} ${top.unit} — that's real progress.`);
   parts.push("Keep it up.");
   return parts.join(" ");
 }
