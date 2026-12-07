@@ -4506,7 +4506,7 @@
     document.title = data.athlete.name ? `${data.athlete.name} · Program` : "My Program";
     // No program yet: the app still opens (Progress, Plan and, for a coach, their coach tools), with a note where the
     // program goes. Coach Mode keeps its one-line message for an athlete with nothing on their plan.
-    if (coachId && !(data.plan && (data.plan.blocks || []).some((b) => b.programId))) { app.replaceChildren(el("div", { class: "empty" }, "No program is on this athlete's plan yet.", seriesDrop() ? el("div", { class: "swap-actions" }, seriesDrop()) : null)); return; }
+    if (coachId && view !== "velo" && !(data.plan && (data.plan.blocks || []).some((b) => b.programId))) { app.replaceChildren(el("div", { class: "empty" }, "No program is on this athlete's plan yet.", seriesDrop() ? el("div", { class: "swap-actions" }, seriesDrop()) : null, VL ? el("div", { class: "swap-actions" }, el("button", { class: "program-change", onclick: () => { view = "velo"; start(); } }, "Velocity Log")) : null)); return; } // (the Velocity Log needs no program: Velocity Log opens it)
     const given = data.plan || {};
     plan = { ...given, blocks: given.blocks || [], lanes: given.lanes || [], startDate: given.startDate || localDay(), weeks: Number(given.weeks) || 1, programLog: {} };
     // what's been logged: the older entries kept on the plan, then the log table laid over them
