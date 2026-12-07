@@ -108,7 +108,7 @@
   .vl-who input { width: 150px; height: 30px; padding: 0 8px; border: 1px solid var(--vl-line); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
   .vl-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
   .vl-tools input[type=date] { height: 36px; padding: 0 8px; border: 1px solid var(--vl-line); border-radius: 8px; background: transparent; color: inherit; font: inherit; color-scheme: dark light; }
-  .vl-btn { height: 36px; padding: 0 14px; border: 1px solid var(--vl-line); border-radius: 8px; background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+  .vl-btn { flex: 0 0 auto; width: auto; margin: 0; height: 36px; padding: 0 14px; border: 1px solid var(--vl-line); border-radius: 8px; background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
   .vl-btn.main { background: var(--accent, #c8102e); border-color: var(--accent, #c8102e); color: #fff; }
   .vl-status { font-size: 12px; opacity: 0.75; }
   .vl-status.bad { color: #e5484d; opacity: 1; }
@@ -124,7 +124,7 @@
   .vl-table select option { color: #111; background: #fff; }
   .vl-table input[type=date] { height: 32px; padding: 0 4px; font-size: 12px; color-scheme: dark light; }
   .vl-table textarea { min-height: 58px; padding: 4px 6px; resize: vertical; font-size: 12.5px; }
-  .vl-date { width: 118px; } .vl-type { width: 112px; } .vl-int { width: 88px; } .vl-sore { width: 66px; } .vl-notes { min-width: 160px; } .vl-x { width: 30px; }
+  .vl-date { min-width: 122px; } .vl-type { min-width: 132px; } .vl-int { min-width: 98px; } .vl-sore { min-width: 66px; } .vl-notes { min-width: 160px; } .vl-x { width: 30px; }
   .vl-ball { min-width: 150px; }
   .vl-ball select { height: 28px; font-size: 11.5px; font-weight: 600; margin-bottom: 4px; }
   .vl-reps { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 4px; }
@@ -222,9 +222,10 @@
         const reps = [];
         for (let n = 1; n <= MAX_REPS; n += 1) reps.push(log()[K.rep(s.sid, b, n)] || null);
         const x = stats(reps);
-        sum.replaceChildren(...(x ? [h("b", null, nice(x.peak)), " / ", h("b", null, nice(x.avg)), " mph", x.peak >= best && x.n ? h("span", { class: "pr", title: "Best peak with this ball" }, "PR") : null] : ["– / – mph"]));
+        sum.replaceChildren(...(x ? [h("b", null, nice(x.peak)), " / ", h("b", null, nice(x.avg)), " mph", x.peak >= best && x.n ? h("span", { class: "pr", title: "Best peak with this ball" }, "PR") : null].filter(Boolean) : ["– / – mph"]));
       };
       const opts2 = [["", "Pull Down"], ...drills().filter((d) => d.name.trim().toLowerCase() !== "pull down").map((d) => [d.key, d.name])];
+      if (one.drill && !opts2.some(([v]) => v === one.drill)) opts2.push([one.drill, "Drill (loading…)"]); // the drill list still on its way
       if (opts.addDrill) opts2.push(["+", "+ Drill…"]);
       const pick = select(opts2, one.drill, (v, el) => {
         if (v === "+") { el.value = one.drill; opts.addDrill((d) => { if (d) { put(K.drill(s.sid, b), /^pull ?down$/i.test(d.name) ? "" : d.key); draw(); } }); return; }
