@@ -237,7 +237,10 @@
       if (cur) {
         const log = {}; b.logs.filter((r) => String(r.program_id) === String(cur.p.id)).forEach((r) => { if (r.value) log[r.key] = r.value; });
         const res = PR.blockResult({ plan, block: cur.bl, program: cur.p, kind: "throwing", log, forceTests: [], weighins: [], assessments: [], kpis: [], today });
-        throwProgram = { name: cur.p.name, week: wkNow - cur.bl.start + 1, weeks: cur.bl.len, compliance: res.compliance, done: res.done, scheduled: res.scheduled };
+        // a throwing day is often just marked done (no exercise written in): those count as logged too
+        const marked = new Set(Object.keys(log).map((k) => /^session-(\d+)-(\d+)/.exec(k)).filter((m) => m && log[m.input] === "done" && Number(m[1]) < wkNow - cur.bl.start + 1).map((m) => `${m[1]}-${m[2]}`)).size;
+        const done = Math.min(res.scheduled, Math.max(res.done, marked));
+        throwProgram = { name: cur.p.name, week: wkNow - cur.bl.start + 1, weeks: cur.bl.len, compliance: res.scheduled ? done / res.scheduled : null, done, scheduled: res.scheduled };
       }
     }
     const throwing = { bullpens, veloLog, throwsSeries, throws: throwsSeries.reduce((s, x) => s + x.v, 0), program: throwProgram };
