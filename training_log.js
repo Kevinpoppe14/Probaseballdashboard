@@ -100,7 +100,7 @@
       VL.sessions(L).forEach((s) => {
         let at = null, source = "";
         Object.keys(meta).forEach((k) => { if (k.startsWith(`${s.sid}|`) && meta[k].at && (!at || meta[k].at > at)) { at = meta[k].at; source = meta[k].source || ""; } });
-        const rows = Object.keys(s.balls).filter((b) => s.balls[b].stats).map((b) => {
+        const rows = Object.keys(s.balls).sort((p, q) => parseFloat(q) - parseFloat(p)).filter((b) => s.balls[b].stats).map((b) => {
           const one = s.balls[b], text = `${one.reps.filter(Boolean).join(" / ")} mph (peak ${VL.nice(one.stats.peak)}, avg ${VL.nice(one.stats.avg)})`;
           return { label: "", name: `${b} oz ${drillName(one.drill)}`, coach: null, done: true, groups: [{ rx: `${b} oz`, fail: false, weight: "mph", reps: "", at, source, est: null, text }] };
         });
