@@ -1281,21 +1281,24 @@
       ...groups.filter((g) => (g.members || []).length).map((g) => el("option", { value: g.id }, `${g.name} (${g.members.length})`)),
       el("option", { value: "__save__" }, "Save these athletes as a group…"));
   }
-  async function saveGroup() {
-    if (!picked.length) { window.alert("Add the group's athletes to the board first, then save them as a group."); return; }
+  // (ids: the athletes ticked in the search list; otherwise whoever is on the board.) Returns the name it was saved as.
+  async function saveGroup(ids) {
+    const members = ids || picked;
+    if (!members.length) { window.alert(ids ? "Tick the athletes for the group first." : "Add the group's athletes to the board first, then save them as a group."); return null; }
     const current = (speedGroups || []).find((g) => g.id === speedGroupId);
-    const typed = window.prompt(`Save these ${picked.length} athletes as which group?\nUse an existing name to replace who is in it${(speedGroups || []).length ? ` (${speedGroups.map((g) => g.name).join(", ")})` : ""}, or type a new name.`, current ? current.name : "");
-    if (typed == null || !typed.trim()) return;
+    const typed = window.prompt(`Save these ${members.length} athletes as which group?\nUse an existing name to replace who is in it${(speedGroups || []).length ? ` (${speedGroups.map((g) => g.name).join(", ")})` : ""}, or type a new name.`, current && !ids ? current.name : "");
+    if (typed == null || !typed.trim()) return null;
     const name = typed.trim();
     try {
       await loadSpeedGroups(); // someone else may have changed the groups since this page loaded
       let g = speedGroups.find((x) => x.name.toLowerCase() === name.toLowerCase());
       if (!g) { g = { id: `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-${Date.now().toString(36)}`, name }; speedGroups.push(g); speedGroups.sort((a, b) => a.name.localeCompare(b.name)); }
-      g.members = picked.slice();
+      g.members = members.slice();
       const { error } = await sb.from("app_meta").upsert({ key: "speedGroups", value: speedGroups });
       if (error) throw error;
-    } catch (e) { window.alert("Could not save the group. Check your connection and try again."); }
+    } catch (e) { window.alert("Could not save the group. Check your connection and try again."); fillGroups(); return null; }
     fillGroups();
+    return name;
   }
   function loadGroup(id) {
     const g = (speedGroups || []).find((x) => x.id === id);
@@ -1320,24 +1323,183 @@
     if (!places.includes(locFilter)) locFilter = "";
     $("loc").replaceChildren(el("option", { value: "" }, "All locations"), ...places.map((p) => el("option", { value: p, selected: p === locFilter }, `${p} (${athletes.filter((a) => a.wheres.includes(p)).length})`)));
   }
+  // The list stays open while athletes are ticked (typing more, or another location, keeps the ticks), then "Add"
+  // puts everyone ticked on the board in one go, and "Save as a group" saves them as a group without needing them
+  // on the board first. Enter adds whoever is ticked, or the first match when nobody is.
+  const checked = new Set(); // ids ticked in the list
   function search() {
     const q = $("search").value.trim().toLowerCase();
     const box = $("results");
     if (!q && !locFilter) { box.hidden = true; return; }
+    picked.forEach((id) => checked.delete(id));
     const pool = athletes.filter((a) => !locFilter || a.wheres.includes(locFilter));
-    const hits = pool.filter((a) => !picked.includes(a.id) && (!q || `${a.name} ${a.sub}`.toLowerCase().includes(q))).slice(0, q ? 12 : 200);
+    const hits = pool.filter((a) => !picked.includes(a.id) && (!q || `${a.name} ${a.sub}`.toLowerCase().includes(q))).slice(0, q ? 30 : 200);
     const none = pool.some((a) => picked.includes(a.id) && (!q || a.name.toLowerCase().includes(q)))
       ? (q ? "Already on the board." : "Everyone here is already on the board.")
       : `No active athlete matches that${locFilter ? ` at ${locFilter}` : ""}.`;
-    // "Add all": everyone listed (a whole location, or every match for what's typed) onto the board in one go; anyone
-    // not there today comes off with their ✕ on the board
-    const all = hits.length > 1
-      ? el("button", { class: "result result-all", onclick: () => addAll(hits.map((a) => a.id)) }, `+ Add all ${hits.length}`, el("small", null, q ? `everyone matching “${$("search").value.trim()}”${locFilter ? ` at ${locFilter}` : ""}` : `everyone at ${locFilter} not on the board yet`))
-      : null;
-    box.replaceChildren(...(hits.length
-      ? [all, ...hits.map((a) => el("button", { class: "result", onclick: () => add(a.id) }, lastFirst(a.name), el("small", null, a.sub)))].filter(Boolean)
-      : [el("div", { class: "result none" }, none)]));
+    const typed = $("search").value.trim();
+    const addBtn = el("button", { class: "rb-add", type: "button", onclick: addChecked });
+    const grpBtn = el("button", { class: "rb-grp", type: "button", onclick: async () => {
+      const ids = [...checked];
+      const name = await saveGroup(ids);
+      if (name && window.confirm(`Saved the group “${name}” (${ids.length}). Put ${ids.length === 1 ? "them" : `all ${ids.length}`} on the board now?`)) addChecked();
+      else search();
+    } }, "Save as a group");
+    const allBtn = hits.length > 1 ? el("button", { class: "rb-all", type: "button", onclick: () => { const on = !hits.every((a) => checked.has(a.id)); hits.forEach((a) => (on ? checked.add(a.id) : checked.delete(a.id))); search(); } }) : null;
+    const paintBar = () => {
+      addBtn.textContent = checked.size ? `Add ${checked.size} to the board` : "Tick athletes to add";
+      addBtn.disabled = !checked.size;
+      grpBtn.disabled = !checked.size;
+      if (allBtn) allBtn.textContent = hits.every((a) => checked.has(a.id)) ? "Untick all" : `Tick all ${hits.length}`;
+    };
+    const row = (a) => {
+      const cb = el("input", { type: "checkbox", checked: checked.has(a.id) });
+      cb.addEventListener("change", () => { if (cb.checked) checked.add(a.id); else checked.delete(a.id); paintBar(); });
+      return el("label", { class: "result result-check", "data-id": a.id }, cb, el("span", null, lastFirst(a.name), el("small", null, a.sub)));
+    };
+    const create = el("button", { class: "result result-new", type: "button", onclick: () => newAthlete(hits.length ? "" : typed) },
+      !hits.length && typed ? `+ New athlete: “${typed}”` : "+ New athlete", el("small", null, "Someone not on file yet: a single session (just a name) or a full profile"));
+    paintBar();
+    box.replaceChildren(el("div", { class: "result-bar" }, addBtn, grpBtn, allBtn),
+      ...(hits.length ? hits.map(row) : [el("div", { class: "result none" }, none)]), create);
     box.hidden = false;
+  }
+  function addChecked() {
+    const ids = [...checked].filter((id) => byId(id) && !picked.includes(id));
+    checked.clear();
+    if (ids.length === 1) add(ids[0]);
+    else if (ids.length) addAll(ids);
+  }
+
+  // ---- a new athlete, made right here ------------------------------------------------------------------
+  // "+ New athlete" (under the search, and at the foot of its list) adds someone who isn't on file yet:
+  //   - a single-session athlete needs only a name. They're marked singleSession, and the dashboard's roster shows
+  //     them with a "Single session" tag until someone makes them a full profile.
+  //   - a full profile has to say which roster (Pro Baseball, or High School & Youth: rosterGroup "hs-youth"), and
+  //     takes location, position, throws/bats, height, weight, birth date, school or team, email and phone.
+  // The record goes in the athletes table the dashboard reads, numbered after the highest id there, as the dashboard's
+  // Add Athlete numbers them (inserted, not upserted, so two people adding at once can't overwrite each other). The
+  // weight goes in as today's weigh-in (athlete_logs "bw-YYYYMMDD|0"), so Body Comp and the nutrition plan have it.
+  // They go straight onto the board, where "+ Assign a program" on their page puts a program on their plan.
+  const DST_LOCATIONS = ["DST North", "DST West", "DST South", "DST Arizona", "DST Remote Training"];
+  const POSITIONS = ["Pitcher", "Catcher", "Infield", "Outfield"];
+  async function nextAthleteId() {
+    let max = 0;
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await sb.from("athletes").select("id").range(from, from + 999);
+      if (error) throw error;
+      data.forEach((r) => { const n = Number(r.id); if (n > max) max = n; });
+      if (data.length < 1000) break;
+    }
+    return max + 1;
+  }
+  function newAthlete(typedName) {
+    $("results").hidden = true;
+    $("search").blur();
+    let kind = "single", roster = "";
+    const inp = (attrs) => el("input", { class: "na-in", autocomplete: "off", ...attrs });
+    const sel = (opts, value) => el("select", { class: "na-in" }, ...opts.map(([v, t]) => el("option", { value: v, selected: v === value }, t)));
+    const f = {
+      name: inp({ type: "text", placeholder: "First and last name", value: typedName || "", autocapitalize: "words" }),
+      loc: sel([["", "No location"], ...DST_LOCATIONS.map((l) => [l, l])], DST_LOCATIONS.includes(locFilter) ? locFilter : ""),
+      position: sel([["Unassigned", "–"], ...POSITIONS.map((p) => [p, p])], "Unassigned"),
+      throws: sel([["", "–"], ["R", "Right"], ["L", "Left"]], ""),
+      bats: sel([["", "–"], ["R", "Right"], ["L", "Left"], ["S", "Switch"]], ""),
+      ft: inp({ type: "number", inputmode: "numeric", min: 3, max: 7, placeholder: "ft", "aria-label": "Height, feet" }),
+      inch: inp({ type: "number", inputmode: "decimal", min: 0, max: 11.5, step: 0.5, placeholder: "in", "aria-label": "Height, inches" }),
+      lb: inp({ type: "number", inputmode: "decimal", min: 50, max: 400, step: 0.1, placeholder: "lb" }),
+      dob: inp({ type: "date" }),
+      team: inp({ type: "text", placeholder: "Optional" }),
+      email: inp({ type: "email", placeholder: "name@example.com" }),
+      phone: inp({ type: "tel", placeholder: "Mobile number" }),
+    };
+    const field = (label, ...kids) => el("label", { class: "na-field" }, el("span", null, label), ...kids);
+    const seg = (opts, get, set) => el("div", { class: "na-seg", role: "group" }, ...opts.map(([v, t, sub]) =>
+      el("button", { type: "button", class: get() === v ? "on" : "", "aria-pressed": String(get() === v), onclick: () => { set(v); msg.textContent = ""; draw(); } }, t, sub ? el("small", null, sub) : null)));
+    const msg = el("div", { class: "na-msg", role: "alert" });
+    const go = el("button", { type: "submit", class: "na-go" }, "Create and add to the board");
+    const body = el("div", { class: "na-body" });
+    const draw = () => {
+      const profile = kind === "profile";
+      body.replaceChildren(
+        seg([["single", "Single session", "Just a name"], ["profile", "Full profile", "Roster, details, contact"]], () => kind, (v) => { kind = v; }),
+        field("Name", f.name),
+        profile ? el("div", { class: "na-field" }, el("span", null, "Roster ", el("b", { class: "na-req" }, "(required)")),
+          seg([["pro", "Pro baseball"], ["hs", "High school / youth"]], () => roster, (v) => { roster = v; })) : null,
+        field("Location", f.loc),
+        profile ? el("div", { class: "na-grid" },
+          field("Position", f.position), field(roster === "hs" ? "School / team" : "Team", f.team),
+          field("Throws", f.throws), field("Bats", f.bats),
+          field("Height", el("div", { class: "na-pair" }, f.ft, f.inch)), field("Weight (lb)", f.lb),
+          field("Date of birth", f.dob), field("Phone", f.phone),
+          el("label", { class: "na-field na-wide" }, el("span", null, "Email"), f.email))
+          : el("div", { class: "na-hint" }, "For someone in for one session. They show on the dashboard tagged “Single session”, and can be made a full profile there any time."),
+        msg);
+    };
+    let wrap = null;
+    const onKey = (e) => { if (e.key === "Escape") close(); };
+    const close = () => { if (wrap) wrap.remove(); document.removeEventListener("keydown", onKey); };
+    async function submit(e) {
+      e.preventDefault();
+      const name = f.name.value.trim().replace(/\s+/g, " ");
+      if (!name) { msg.textContent = "Type their name."; f.name.focus(); return; }
+      const profile = kind === "profile";
+      if (profile && !roster) { msg.textContent = "Pick the roster: Pro baseball or High school / youth."; return; }
+      let heightIn = null, lb = null;
+      if (profile && (f.ft.value || f.inch.value)) {
+        heightIn = Math.round(((parseFloat(f.ft.value) || 0) * 12 + (parseFloat(f.inch.value) || 0)) * 2) / 2;
+        if (!(heightIn >= 40 && heightIn <= 96)) { msg.textContent = "Check the height (feet, then inches)."; return; }
+      }
+      if (profile && f.lb.value) {
+        lb = Math.round(parseFloat(f.lb.value) * 10) / 10;
+        if (!(lb >= 50 && lb <= 400)) { msg.textContent = "Check the weight (pounds)."; return; }
+      }
+      const same = athletes.find((a) => a.name.toLowerCase() === name.toLowerCase());
+      if (same && !window.confirm(`${same.name} is already on file${same.sub ? ` (${same.sub})` : ""}. Make a second athlete with the same name?\n\nCancel to put the one on file on the board instead.`)) { close(); add(same.id); return; }
+      const data = { name, position: profile ? f.position.value : "Unassigned", jersey: "--", status: "active", league: "", team: profile ? f.team.value.trim() : "", photoUrl: "", dstLocation: f.loc.value, wellness: [], load: [], isCustom: true, addedInCoachMode: true };
+      if (profile) {
+        if (roster === "hs") data.rosterGroup = "hs-youth";
+        if (f.throws.value) data.throws = f.throws.value;
+        if (f.bats.value) data.bats = f.bats.value;
+        if (heightIn) data.heightIn = heightIn;
+        if (f.dob.value) data.dob = f.dob.value;
+        if (f.email.value.trim()) data.email = f.email.value.trim();
+        if (f.phone.value.trim()) data.phone = f.phone.value.trim();
+      } else data.singleSession = true;
+      go.disabled = true;
+      msg.textContent = "Saving…";
+      try {
+        let id = null;
+        for (let tries = 0; tries < 3 && !id; tries += 1) {
+          const n = await nextAthleteId();
+          const { error } = await sb.from("athletes").insert({ id: String(n), data: { id: n, ...data } });
+          if (!error) id = String(n);
+          else if (error.code !== "23505") throw error; // (23505: that number was taken a moment ago; take the next)
+        }
+        if (!id) throw new Error("couldn't number the new athlete");
+        if (lb) {
+          const t = new Date(), key = `bw-${t.getFullYear()}${String(t.getMonth() + 1).padStart(2, "0")}${String(t.getDate()).padStart(2, "0")}|0`;
+          const { error } = await sb.from("athlete_logs").upsert({ athlete_id: id, program_id: "profile", key, value: String(lb), source: "coach", updated_at: t.toISOString() });
+          if (error) window.alert(`${name} was added, but their weight didn't save. Add it on their Body Comp on the dashboard.`);
+        }
+        await loadAthletes();
+        close();
+        add(id);
+      } catch (err) {
+        go.disabled = false;
+        msg.textContent = `Couldn't save ${name}: ${(err && err.message) || "check your connection and try again"}.`;
+      }
+    }
+    draw();
+    wrap = el("div", { class: "na-wrap", onclick: (e) => { if (e.target === wrap) close(); } },
+      el("form", { class: "na-card", role: "dialog", "aria-modal": "true", "aria-labelledby": "na-title", onsubmit: submit, novalidate: true },
+        el("button", { type: "button", class: "na-x", "aria-label": "Close", onclick: close }, "×"),
+        el("h2", { id: "na-title" }, "New athlete"),
+        body,
+        el("div", { class: "na-actions" }, el("button", { type: "button", class: "na-cancel", onclick: close }, "Cancel"), go)));
+    document.body.append(wrap);
+    document.addEventListener("keydown", onKey);
+    f.name.focus();
   }
 
   async function loadAthletes() {
@@ -1375,7 +1537,7 @@
   // does. The ? beside the switch plays it again.
   const TOUR = [
     { title: "Welcome to Coach Mode", text: "Run a session for a whole group from a tablet, a phone or a computer: everyone's program in one place, logged as you go. Here's a quick look around." },
-    { sel: ".add", title: "Add your athletes", text: "Search for anyone active (athletes and coaches), or pick a location to list everyone there. Groups loads a saved group in one tap, and saves whoever is on the board as a group." },
+    { sel: ".add", title: "Add your athletes", text: "Search for anyone active (athletes and coaches), or pick a location to list everyone there. Tick as many as you like, then add them all at once or save them as a group. Groups loads a saved group in one tap. + New adds someone not on file yet: a single session (just a name) or a full profile." },
     { sel: "#list", title: "Your board", text: "Tap a name to open their program. A name turns green once they finish a workout today, and × takes them off. The board is remembered on this device." },
     { sel: "#stage", title: "Their program", text: "The same program the athlete sees on their phone. Log weights and reps as they go, and tap an exercise's name for its video. On a wide screen the whole day shows as text beside it." },
     // these two point at a button on the program that's open, or at the program area when there isn't one
@@ -1563,12 +1725,13 @@
   $("side-open").addEventListener("click", () => { panes.side = false; drawPanes(); });
   $("pv-toggle").addEventListener("click", () => { panes.pv = !panes.pv; drawPanes(); });
   drawPanes();
+  $("new-athlete").addEventListener("click", () => newAthlete(""));
   $("search").addEventListener("input", search);
   $("search").addEventListener("focus", search);
   $("search").addEventListener("click", search);
   $("search").addEventListener("keydown", (e) => {
     if (e.key === "Escape") { $("results").hidden = true; e.target.blur(); }
-    if (e.key === "Enter") { const first = $("results").querySelector("button.result"); if (first) first.click(); }
+    if (e.key === "Enter") { if (checked.size) addChecked(); else { const first = $("results").querySelector(".result-check"); if (first) add(first.dataset.id); } }
   });
   // (a result just tapped has already been taken out of the list, so it is no longer inside .add: leave the list alone then)
   document.addEventListener("click", (e) => { if (e.target.isConnected && !e.target.closest(".add")) $("results").hidden = true; });

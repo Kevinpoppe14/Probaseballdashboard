@@ -5989,6 +5989,7 @@ function AthleteRow({ athlete, onSelect, onOpenTab, onDataChange, checked, onTog
         {/* edit sits at the left of the row, ahead of the name */}
         <button className="row-edit" onClick={startEdit} title={`Edit ${athlete.name}`} aria-label={`Edit ${athlete.name}`}>&#9998;</button>
         <Avatar athlete={athlete} />{displayName(athlete)}
+        {athlete.singleSession && <button className="single-chip no-print" title="Added in Coach Mode for a single session (just a name). Click to make them a full profile." onClick={(e) => { e.stopPropagation(); if (window.confirm(`Make ${athlete.name} a full profile? The Single session tag comes off; fill in their details on their profile.`)) { window.AthleteStore.updateAthlete(athlete.id, { singleSession: false }); onDataChange(); } }}>Single session</button>}
         {/* click to switch between active and inactive */}
         <span className="row-status">{showFacility ? <CubsCoachBadge athlete={athlete} onChanged={onDataChange} /> : <StatusBadge athlete={athlete} onChanged={onDataChange} />}</span>
         <SeenNote athleteId={athlete.id} />

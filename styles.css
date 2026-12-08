@@ -4867,3 +4867,6 @@ table.roster-with-plans > tbody > tr:not(.roster-plan-row) > td { border-bottom:
 .tp-overview-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; }
 .tp-overview-head small { color: var(--text-dim); flex: 1 1 320px; }
 .tp-overview-actions { display: inline-flex; gap: 10px; align-items: center; }
+/* a single-session athlete added in Coach Mode (just a name); click to make them a full profile */
+.single-chip { margin-left: 6px; padding: 1px 8px; font-size: 11px; font-weight: 700; border-radius: 999px; border: 1px solid var(--border); background: none; color: var(--text-dim); cursor: pointer; vertical-align: middle; }
+.single-chip:hover { border-color: var(--accent); color: var(--text); }

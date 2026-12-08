@@ -263,6 +263,8 @@
       if (ctx.manage) { const id = ctx.manage; ctx.manage = null; if (ctx.me) { manage(ctx.me, id); return; } }
       if (ctx.mode === "build") { ctx.mode = null; build(); }
       else if (ctx.mode === "series") { ctx.mode = null; seriesPick(); }
+      // opened from Coach Mode for the athlete being looked at: straight to the programs for them
+      else if (ctx.person) pickProgram(ctx.people.find((p) => String(p.id) === String(ctx.person.id)) || ctx.person);
       else home();
     } catch (e) { sheet(el("h2", null, "Assign Existing Program"), note(errorText(e))); }
   }
@@ -662,7 +664,9 @@
     }
     const mine = person === ctx.me;
     if (mine) selfChanged = true; // closing the sheet any way (×, a tap outside) reloads the app so it shows
-    const done = () => { if (mine && ctx.onAssignedSelf) ctx.onAssignedSelf(); else home(); }; // a coach's own app reloads to show it
+    const here = !mine && ctx.person && String(person.id) === String(ctx.person.id); // the athlete open in Coach Mode: their page reloads to show it too
+    if (here) selfChanged = true;
+    const done = () => { if ((mine || here) && ctx.onAssignedSelf) ctx.onAssignedSelf(); else home(); }; // a coach's own app reloads to show it
     const msg = el("div", { class: "swap-note" });
     const undo = el("button", { onclick: async () => {
       undo.disabled = true;

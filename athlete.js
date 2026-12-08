@@ -1798,6 +1798,8 @@
   // Coach Mode: a saved series (Programs › Series on the dashboard) onto this athlete's plan for a date, as a card of
   // its own (quick_assign.js); the page reloads to show it
   const seriesDrop = () => (coachId && window.QuickAssign ? el("button", { class: "program-change", title: "Put a saved series (Core Stability 1…) on this athlete's plan for a date", onclick: () => window.QuickAssign.open({ overlay, close: closeVideo, status: showStatus, mode: "series", person: { id: String(coachId), name: (data && data.athlete && data.athlete.name) || "this athlete" }, onAssignedSelf: () => setTimeout(() => window.location.reload(), 600) }) }, "+ Series") : null);
+  // Coach Mode, nothing on the plan yet (someone just added from Coach Mode): a saved program onto their plan, from here
+  const assignHere = () => (coachId && window.QuickAssign ? el("button", { class: "program-change", title: "Put a saved program on this athlete's plan", onclick: () => window.QuickAssign.open({ overlay, close: closeVideo, status: showStatus, person: { id: String(coachId), name: (data && data.athlete && data.athlete.name) || "this athlete" }, onAssignedSelf: () => setTimeout(() => window.location.reload(), 600) }) }, "+ Assign a program") : null);
   function openCoachMenu() {
     const to = (href) => () => { window.location.href = href; };
     // grouped: where to go (Coach Mode, the dashboard), putting programs on people, and video; a group with
@@ -4589,7 +4591,7 @@
     document.title = data.athlete.name ? `${data.athlete.name} · Program` : "My Program";
     // No program yet: the app still opens (Progress, Plan and, for a coach, their coach tools), with a note where the
     // program goes. Coach Mode keeps its one-line message for an athlete with nothing on their plan.
-    if (coachId && view !== "velo" && !(data.plan && (data.plan.blocks || []).some((b) => b.programId))) { app.replaceChildren(el("div", { class: "empty" }, "No program is on this athlete's plan yet.", seriesDrop() ? el("div", { class: "swap-actions" }, seriesDrop()) : null, VL ? el("div", { class: "swap-actions" }, el("button", { class: "program-change", onclick: () => { view = "velo"; start(); } }, "Velocity Log")) : null)); return; } // (the Velocity Log needs no program: Velocity Log opens it)
+    if (coachId && view !== "velo" && !(data.plan && (data.plan.blocks || []).some((b) => b.programId))) { app.replaceChildren(el("div", { class: "empty" }, "No program is on this athlete's plan yet.", seriesDrop() ? el("div", { class: "swap-actions" }, assignHere(), seriesDrop()) : null, VL ? el("div", { class: "swap-actions" }, el("button", { class: "program-change", onclick: () => { view = "velo"; start(); } }, "Velocity Log")) : null)); return; } // (the Velocity Log needs no program: Velocity Log opens it)
     const given = data.plan || {};
     plan = { ...given, blocks: given.blocks || [], lanes: given.lanes || [], startDate: given.startDate || localDay(), weeks: Number(given.weeks) || 1, programLog: {} };
     // what's been logged: the older entries kept on the plan, then the log table laid over them
