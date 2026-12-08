@@ -6961,6 +6961,115 @@ function MiniTrendChart({ title, unit, data, dataKey, color, showTrend = true, s
   );
 }
 
+// ---- the Team Report's off-seasons: each September 1 to March 1 ----------------------------------------
+// An off-season is named by the year it starts (2026: Sep 1, 2026 - Mar 1, 2027). The report picks one or more;
+// each one picked is its own line on a player's graphs, laid over the others by day of the off-season.
+const SEASON_COLORS = ["#3b82f6", "#f59e0b", "#10b981", "#a855f7", "#ec4899", "#14b8a6", "#6b7280"];
+function seasonOf(dateKey) { // the off-season a YYYY-MM-DD date falls in, or null (March 2 - August 31)
+  const y = Number(String(dateKey).slice(0, 4)), md = String(dateKey).slice(5, 10);
+  if (md >= "09-01") return y;
+  if (md <= "03-01") return y - 1;
+  return null;
+}
+const currentSeasonYear = () => Number(offseasonStartKey().slice(0, 4));
+const seasonLabel = (y) => `${String(y).slice(2)}-${String(y + 1).slice(2)}`;
+const seasonSpan = (y) => `Sep 1, ${y} – Mar 1, ${y + 1}`;
+const seasonDay = (dateKey, y) => Math.round((localDateMs(dateKey) - localDateMs(`${y}-09-01`)) / 86400000);
+const seasonDayLabel = (x) => new Date(2001, 8, 1 + x).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+// this off-season in the athlete's own chart color, each one before it in the next of SEASON_COLORS
+const seasonColor = (y, own) => (y === currentSeasonYear() ? own : SEASON_COLORS[(currentSeasonYear() - y - 1) % SEASON_COLORS.length]);
+// "26-27 off-season (Sep 1, 2026 – Mar 1, 2027)", or "Off-seasons 26-27, 25-26 (Sep 1 – Mar 1 each)"
+const seasonsText = (ys) => (ys.length === 1 ? `${seasonLabel(ys[0])} off-season (${seasonSpan(ys[0])})` : `Off-seasons ${ys.map(seasonLabel).join(", ")} (Sep 1 – Mar 1 each)`);
+
+// The off-season buttons at the top of the Team Report: this off-season to start; click another to add it to the
+// graphs (and again to take it off); All-time picks every off-season there's data for.
+function SeasonPicker({ options, picked, onChange }) {
+  const cur = currentSeasonYear();
+  const all = options.length > 1 && options.every((y) => picked.includes(y));
+  const toggle = (y) => {
+    const on = picked.includes(y);
+    if (on && picked.length === 1) return; // one stays picked
+    onChange((on ? picked.filter((x) => x !== y) : [...picked, y]).sort((a, b) => b - a));
+  };
+  return (
+    <div className="no-print" style={{ marginBottom: 14 }}>
+      <div className="pill-tabs tr-seasons" role="group" aria-label="Off-seasons on the graphs">
+        {options.map((y) => (
+          <button key={y} type="button" className={`pill-tab ${picked.includes(y) ? "active" : ""}`} aria-pressed={picked.includes(y)} title={seasonSpan(y)} onClick={() => toggle(y)}>
+            {y === cur ? `This off-season (${seasonLabel(y)})` : seasonLabel(y)}
+          </button>
+        ))}
+        {options.length > 1 && <button type="button" className={`pill-tab ${all ? "active" : ""}`} aria-pressed={all} onClick={() => onChange(all ? [cur] : options.slice())}>All-time</button>}
+      </div>
+      <p className="timestamp-note" style={{ marginTop: 6 }}>Each off-season runs September 1 to March 1. Click one to add it to the graphs (each off-season is its own line), again to take it off. Each player's graphs cover only the off-seasons he has tests in.</p>
+    </div>
+  );
+}
+
+// One metric's graph over the off-seasons picked: a line per off-season, by day of the off-season, scaled to
+// this athlete's own data. With one off-season, its trend line too.
+function SeasonTrendChart({ title, unit, rows, mkey, seasons, own }) {
+  const { grid, axis } = useChartColors();
+  const theme = useTheme();
+  const keyOf = (y) => `${mkey}__${y}`;
+  const ys = seasons.filter((y) => rows.some((r) => typeof r[keyOf(y)] === "number" && isFinite(r[keyOf(y)])));
+  if (!ys.length) return null;
+  const one = ys.length === 1;
+  let data = rows.filter((r) => ys.some((y) => typeof r[keyOf(y)] === "number"));
+  if (one) { const tr = computeLinearTrend(data, keyOf(ys[0])); data = data.map((d, i) => ({ ...d, __trend: tr[i] })); }
+  const domain = paddedDomain(data, one ? [keyOf(ys[0]), "__trend"] : ys.map(keyOf));
+  return (
+    <div className="panel">
+      <h2>{title} {unit ? <small>({unit})</small> : null}</h2>
+      {!one && <div className="tr-season-key">{ys.map((y) => <span key={y}><i style={{ background: seasonColor(y, own) }} />{seasonLabel(y)}</span>)}</div>}
+      <ResponsiveContainer width="100%" height={160}>
+        <LineChart data={data}>
+          <CartesianGrid strokeDasharray="3 3" stroke={grid} />
+          <XAxis dataKey="x" type="number" domain={["dataMin", "dataMax"]} tickFormatter={seasonDayLabel} stroke={axis} fontSize={10} />
+          <YAxis stroke={axis} fontSize={10} width={40} domain={domain} />
+          <Tooltip contentStyle={theme === "light" ? { background: "#ffffff", border: "1px solid #c7cbd1", color: "#1a1a1a" } : { background: "#141414", border: "1px solid #3a3a3a" }} labelFormatter={seasonDayLabel} formatter={(v, name) => [typeof v === "number" ? Math.round(v * 100) / 100 : v, name]} />
+          {ys.map((y) => <Line key={y} name={seasonLabel(y)} type="monotone" dataKey={keyOf(y)} stroke={seasonColor(y, own)} strokeWidth={2} dot={{ r: 2 }} connectNulls isAnimationActive={false} />)}
+          {one && <Line name="Trend" type="monotone" dataKey="__trend" stroke="#f59e0b" strokeWidth={1.5} strokeDasharray="6 3" dot={false} connectNulls isAnimationActive={false} />}
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+// The Team Report's performance graphs for one athlete over the off-seasons picked, with the off-seasons they
+// cover above them (only the ones he has tests in, so a newer player isn't stretched over seasons he wasn't here)
+function AthleteSeasonGraphs({ athleteId, seasons }) {
+  const own = isCubsOnlyAthlete(getPeople().find((a) => a.id === athleteId)) ? CUBS_CHART_COLOR : DST_CHART_COLOR;
+  const allTests = window.AthleteStore.getForceTests(athleteId);
+  if (!allTests.length) return <div className="empty-state">No force plate tests on file for this athlete yet.</div>;
+  const pick = new Set(seasons);
+  const tests = oneTestPerDay(allTests.filter((t) => pick.has(seasonOf(t.date)))).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const have = [...new Set(tests.map((t) => seasonOf(t.date)))].sort((a, b) => b - a);
+  const missing = seasons.filter((y) => !have.includes(y));
+  const head = (
+    <p className="tr-timeframe">
+      <b>{have.length ? seasonsText(have) : `No force plate tests in ${seasons.length === 1 ? `the ${seasonLabel(seasons[0])} off-season` : `off-seasons ${seasons.map(seasonLabel).join(", ")}`}`}</b>
+      {have.length && missing.length ? <span> · no tests in {missing.map(seasonLabel).join(", ")}</span> : null}
+    </p>
+  );
+  if (!tests.length) return <div>{head}<div className="empty-state">{allTests.length} force plate test{allTests.length === 1 ? "" : "s"} on file outside {seasons.length === 1 ? "this off-season" : "these off-seasons"}.</div></div>;
+  const rows = tests.map((t) => {
+    const y = seasonOf(t.date), p = { x: seasonDay(t.date, y), date: t.date };
+    FORCE_KPI_METRICS.forEach((m) => { p[`${m.key}__${y}`] = m.getValue(t); });
+    return p;
+  }).sort((a, b) => a.x - b.x);
+  const hasData = (m) => have.some((y) => rows.some((r) => typeof r[`${m.key}__${y}`] === "number" && isFinite(r[`${m.key}__${y}`])));
+  return (
+    <div>
+      {head}
+      <CmjSummary tests={tests} athleteId={athleteId} />
+      <div className="kpi-trend-grid">
+        {FORCE_KPI_METRICS.filter(hasData).map((m) => <SeasonTrendChart key={m.key} title={m.label} unit={m.unit} rows={rows} mkey={m.key} seasons={have} own={own} />)}
+      </div>
+    </div>
+  );
+}
+
 // Compact version of the profile's Performance tab for the Team Report: just the individual
 // KPI trend charts for one athlete, within the selected date range.
 function AthletePerformanceGraphs({ athleteId, range }) {
@@ -7707,7 +7816,7 @@ function GroupTestingPanel({ athleteId, range }) {
 // The Team Report's testing table: every Group Testing / VALD result (ForceFrame, DynaMo, sprints, jumps…) in the
 // report's date range, one row per test, a left and right test of the same name side by side, with the first and
 // latest result in the range and the change between them. Compact, so the sheet stays near one page.
-function TestingSummary({ athleteId, range }) {
+function TestingSummary({ athleteId, range, seasons }) { // seasons: the Team Report's off-seasons (instead of range)
   const S = window.AthleteStore;
   const [entries, setEntries] = useState(null);
   React.useEffect(() => {
@@ -7717,9 +7826,13 @@ function TestingSummary({ athleteId, range }) {
     return () => { live = false; };
   }, [athleteId]); // eslint-disable-line
   if (!entries) return null;
-  const from = rangeCutoffKey(range), to = rangeEndKey(range);
-  const shown = entries.filter((e) => e.kpiId && e.date && (!from || e.date >= from) && (!to || e.date <= to));
-  if (!shown.length) return <div className="empty-state">No testing results ({rangeLabel(range)}).</div>;
+  const from = seasons ? null : rangeCutoffKey(range), to = seasons ? null : rangeEndKey(range);
+  const pick = new Set(seasons || []);
+  const shown = entries.filter((e) => e.kpiId && e.date && (seasons ? pick.has(seasonOf(e.date)) : (!from || e.date >= from) && (!to || e.date <= to)));
+  // the off-seasons this athlete's results cover, above the table
+  const have = seasons ? [...new Set(shown.map((e) => seasonOf(e.date)))].sort((a, b) => b - a) : [];
+  const head = seasons && have.length ? <p className="tr-timeframe"><b>{seasonsText(have)}</b>{seasons.length > have.length ? <span> · no results in {seasons.filter((y) => !have.includes(y)).map(seasonLabel).join(", ")}</span> : null}</p> : null;
+  if (!shown.length) return <div className="empty-state">No testing results ({seasons ? (seasons.length === 1 ? `${seasonLabel(seasons[0])} off-season` : `off-seasons ${seasons.map(seasonLabel).join(", ")}`) : rangeLabel(range)}).</div>;
   const num = (v) => { const x = parseFloat(v); return Number.isFinite(x) ? x : null; };
   const valOf = (e) => { const b = num(e.best); if (b != null) return b; const t = (Array.isArray(e.trials) && e.trials.length ? e.trials : [e.value]).map(num).filter((x) => x != null); return t.length ? (e.better === "lower" ? Math.min(...t) : Math.max(...t)) : null; };
   const byTest = new Map();
@@ -7740,6 +7853,8 @@ function TestingSummary({ athleteId, range }) {
   const signed = (v) => (v == null ? "" : `${v > 0 ? "+" : ""}${r1(v)}`);
   const cell = (sides, pick) => sides.map(([s, l]) => { const v = pick(l); return v == null ? null : `${s ? `${s} ` : ""}${v}`; }).filter(Boolean).join(" · ") || "–";
   return (
+    <React.Fragment>
+    {head}
     <table className="assess-table ts-table">
       <thead><tr><th>Test</th><th>First</th><th>Latest</th><th>Change</th><th>Tests</th></tr></thead>
       <tbody>
@@ -7764,6 +7879,7 @@ function TestingSummary({ athleteId, range }) {
         })}
       </tbody>
     </table>
+    </React.Fragment>
   );
 }
 
@@ -10004,7 +10120,8 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
   const [selectedLeague, setSelectedLeague] = useState("");
   const [selectedTeam, setSelectedTeam] = useState("");
   React.useEffect(() => { window.scrollTo(0, 0); }, [selectedTeam]);
-  const [perfRange, setPerfRange] = useState("os"); // date range for each athlete's performance graphs: this off-season (since Sep 1) to start
+  // the off-seasons on each athlete's graphs (SeasonPicker): this off-season to start
+  const [seasons, setSeasons] = useState(() => [currentSeasonYear()]);
 
   const teamsInLeague = useMemo(() => {
     if (!selectedLeague) return [];
@@ -10035,6 +10152,13 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
   const [leftOff, setLeftOff] = useState(() => new Set());
   React.useEffect(() => { setLeftOff(new Set()); }, [selectedTeam]);
   const shownRows = rows.filter((r) => !leftOff.has(String(r.athlete.id)));
+  // every off-season the players on the report have force plate tests in, this one first
+  const seasonOptions = (() => {
+    const cur = currentSeasonYear();
+    let first = cur;
+    shownRows.forEach(({ athlete }) => (window.AthleteStore.getForceTests(athlete.id) || []).forEach((t) => { const y = t.date ? seasonOf(t.date) : null; if (y != null && y < first) first = y; }));
+    return Array.from({ length: cur - first + 1 }, (_, i) => cur - i);
+  })();
   const toggleOnReport = (id) => setLeftOff((s) => { const n = new Set(s); const k = String(id); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
   // ---- printing: one athlete sheet per portrait Letter page ----
@@ -10188,14 +10312,13 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
               </div>
             </div>
           )}
-          <RangeSelector range={perfRange} onChange={setPerfRange} />
+          <SeasonPicker options={seasonOptions} picked={seasons} onChange={setSeasons} />
           {rows.length && !shownRows.length ? (
             <div className="panel"><div className="empty-state">No players ticked — tick at least one above to build the report.</div></div>
           ) : rows.length ? (
             shownRows.map(({ athlete }) => {
               const plan = window.AthleteStore.getPeriodization(athlete.id);
               const hasPlan = !!plan && plan.blocks.length > 0;
-              const rangeText = rangeLabel(perfRange);
               return (
                 <div className={`report-sheet${isCubsOnlyAthlete(athlete) ? " cubs-theme" : ""}`} key={athlete.id}>
                   {window.PlanSheetHeader && (
@@ -10223,13 +10346,13 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
                   {hasPlan && window.CurrentProgramSnapshot && <window.CurrentProgramSnapshot athleteId={athlete.id} className="report-section" />}
 
                   <div className="panel report-section">
-                    <h2>Performance Metrics <small>{rangeText}</small></h2>
-                    <AthletePerformanceGraphs athleteId={athlete.id} range={perfRange} />
+                    <h2>Performance Metrics</h2>
+                    <AthleteSeasonGraphs athleteId={athlete.id} seasons={seasons} />
                   </div>
 
                   <div className="panel report-section">
-                    <h2>Testing <small>VALD ForceFrame and DynaMo, and Group Testing · {rangeText}</small></h2>
-                    <TestingSummary athleteId={athlete.id} range={perfRange} />
+                    <h2>Testing <small>VALD ForceFrame and DynaMo, and Group Testing</small></h2>
+                    <TestingSummary athleteId={athlete.id} seasons={seasons} />
                   </div>
 
                   <div className="panel report-section">

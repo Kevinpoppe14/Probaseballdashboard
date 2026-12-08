@@ -4829,3 +4829,11 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
 .pd-vk-now { color: #bbb; }
 .pd-vk-tm { color: #f5c518; }
 @media (max-width: 900px) { .pd-video-grid { grid-template-columns: 1fr; } }
+
+/* Team Report: the off-seasons on each player's graphs (index.html SeasonPicker, AthleteSeasonGraphs) */
+.tr-seasons { flex-wrap: wrap; }
+.tr-timeframe { margin: 0 0 8px; font-size: 13px; color: var(--text-dim); }
+.tr-timeframe b { color: var(--text); }
+.tr-season-key { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: -4px 0 4px; font-size: 11.5px; color: var(--text-dim); }
+.tr-season-key span { display: inline-flex; align-items: center; gap: 5px; }
+.tr-season-key i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; }
