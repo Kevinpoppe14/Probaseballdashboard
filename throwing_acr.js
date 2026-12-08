@@ -221,11 +221,11 @@
     };
     const room = (h) => { if (y + h > H - M) { pdf.addPage(); y = M; header(); } };
     header();
-    // the calendar, up to 16 weeks across, more in further bands
-    const labelW = 64, per = Math.min(16, Math.max(1, weeks.length)), colW = (W - 2 * M - labelW) / per, rowH = 17;
+    // up to 16 weeks across, split evenly into bands (17 weeks: 9 and 8)
+    const labelW = 64, n = Math.max(1, weeks.length), per = Math.ceil(n / Math.ceil(n / 16)), colW = (W - 2 * M - labelW) / per, rowH = 17;
     for (let first = 0; first < weeks.length; first += per) {
       const span = weeks.slice(first, first + per);
-      room(rowH * 11 + 10);
+      room(rowH * 12 + 10);
       const cell = (cx, cy, w, text, opt) => {
         const p = opt || {};
         if (p.fill) { pdf.setFillColor(...p.fill); pdf.rect(cx, cy, w, rowH, "F"); }
@@ -234,12 +234,17 @@
         const t = pdf.splitTextToSize(String(text), w - 3)[0] || "";
         pdf.text(t, p.left ? cx + 4 : cx + w / 2, cy + rowH / 2 + 2.6, { align: p.left ? "left" : "center" });
       };
-      cell(M, y, labelW, "", {});
+      pdf.setDrawColor(190); pdf.setLineWidth(0.5); pdf.rect(M, y, labelW, rowH * 2, "S");
       span.forEach((w, k) => {
         const wi = first + k;
-        cell(M + labelW + k * colW, y, colW, `Wk ${wi + 1}${sum.start ? ` · ${md(sum.dateOf(wi, 0))}` : ""}`, { bold: true, fill: sum.nowWeek === wi ? [255, 236, 200] : [235, 235, 235] });
+        // the week, and its Sunday under it (a taller row)
+        const hx = M + labelW + k * colW;
+        pdf.setFillColor(...(sum.nowWeek === wi ? [255, 236, 200] : [235, 235, 235])); pdf.rect(hx, y, colW, rowH * 2, "F");
+        pdf.setDrawColor(190); pdf.setLineWidth(0.5); pdf.rect(hx, y, colW, rowH * 2, "S");
+        pdf.setTextColor(20); pdf.setFont("helvetica", "bold"); pdf.setFontSize(8.5); pdf.text(`Wk ${wi + 1}${sum.nowWeek === wi ? " (now)" : ""}`, hx + colW / 2, y + 13, { align: "center" });
+        if (sum.start) { pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5); pdf.setTextColor(80); pdf.text(md(sum.dateOf(wi, 0)), hx + colW / 2, y + 25, { align: "center" }); }
       });
-      y += rowH;
+      y += rowH * 2;
       DAYS.forEach((dn, di) => {
         cell(M, y, labelW, dn.slice(0, 3), { bold: true, left: true });
         span.forEach((w, k) => {
