@@ -525,7 +525,17 @@
       } finally { thumbing = false; }
     }
 
+    // (drawn afresh after each change or tap: wherever the list, and the page or dialog around it, was scrolled to stays put)
+    const keepScroll = () => {
+      const at = [];
+      for (let n = box; n; n = n.parentElement) if (n.scrollTop) at.push([n, n.scrollTop]);
+      const se = document.scrollingElement;
+      if (se && se.scrollTop && !at.some(([n]) => n === se)) at.push([se, se.scrollTop]);
+      const rows = box.querySelector(".bpm-rows"), inner = rows ? rows.scrollTop : 0;
+      return () => { at.forEach(([n, t]) => { n.scrollTop = t; }); const r = box.querySelector(".bpm-rows"); if (r && inner) r.scrollTop = inner; };
+    };
     function render() {
+      const restore = keepScroll();
       const { cl, pl } = state;
       const rows = Math.max(cl.length, pl.length);
       const o = out();
@@ -569,6 +579,7 @@
             el("button", { type: "button", class: "bpm-btn primary", disabled: !past.length, onclick: () => { cleanup(); onSave(o.clips, o.spare); } }, "Save the matching")) : null),
         el("div", { class: "bpm-head" }, el("span", null, ""), el("span", null, "Video (in the order filmed)"), el("span", null, "TrackMan (in the order thrown): move these to line up")),
         el("div", { class: "bpm-rows" }, list)));
+      restore();
       makeThumbs();
     }
     const cleanup = () => { if (still) { still.removeAttribute("src"); still.load(); still.remove(); } player.pause(); player.removeAttribute("src"); player.load(); };
