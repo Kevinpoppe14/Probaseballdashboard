@@ -14,7 +14,13 @@
     { "path": "/api/program-complete-email", "schedule": "30 0 * * 6" },
     { "path": "/api/program-complete-email", "schedule": "30 1 * * 6" },
     { "path": "/api/reports", "schedule": "0 13 * * *" },
-    { "path": "/api/scout-day?action=cron", "schedule": "0 15 * * *" }
+    { "path": "/api/scout-day?action=cron", "schedule": "0 15 * * *" },
+    { "path": "/api/coach-emails?action=cron", "schedule": "0 12 * * *" },
+    { "path": "/api/coach-emails?action=cron", "schedule": "0 13 * * *" },
+    { "path": "/api/coach-emails?action=cron", "schedule": "0 21 * * *" },
+    { "path": "/api/coach-emails?action=cron", "schedule": "0 22 * * *" },
+    { "path": "/api/coach-emails?action=cron", "schedule": "0 0 * * *" },
+    { "path": "/api/coach-emails?action=cron", "schedule": "0 1 * * *" }
   ],
   "functions": {
     "api/sync-hawkin.js": { "maxDuration": 60 },
@@ -30,7 +36,8 @@
     "api/athlete-message.js": { "maxDuration": 20 },
     "api/weekly-features-email.js": { "maxDuration": 30 },
     "api/program-complete-email.js": { "maxDuration": 60 },
-    "api/scout-day.js": { "maxDuration": 30 }
+    "api/scout-day.js": { "maxDuration": 30 },
+    "api/coach-emails.js": { "maxDuration": 60 }
   },
   "rewrites": [
     { "source": "/scoutday", "destination": "/scoutday.html" },

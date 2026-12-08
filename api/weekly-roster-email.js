@@ -437,7 +437,12 @@ module.exports = async (req, res) => {
     };
     const groups = new Map(); // "<cubs>|<locations>|<their remote athletes>" -> { cubs, locs, sections, to: [] }
     const noLocation = [];
+    // a coach who turned this email off in Email settings (api/coach-emails.js) doesn't get it
+    const prefRows = await sbSelect(serviceKey, "app_meta", "key=eq.coachEmailPrefs&select=value").catch(() => []);
+    const emailPrefs = (prefRows[0] && prefRows[0].value && typeof prefRows[0].value === "object" && prefRows[0].value) || {};
     recipients.forEach((u) => {
+      const pref = emailPrefs[String(u.email).toLowerCase()];
+      if (pref && pref.weeklyRoster === false) return;
       const cubs = CUBS_DIGEST_RECIPIENTS.includes(u.email.toLowerCase());
       const locs = locationsFor(u).sort();
       if (!locs.length) { noLocation.push(u.email); return; } // no location on their coach record: no email

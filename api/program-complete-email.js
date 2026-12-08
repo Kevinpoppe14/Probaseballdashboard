@@ -349,6 +349,9 @@ module.exports = async (req, res) => {
     }
     const results = [];
     const locs = await coachLocations(key);
+    // a coach who turned this email off in Email settings (api/coach-emails.js) doesn't get it
+    const prefRows = await sbSelect(key, "app_meta", "key=eq.coachEmailPrefs&select=value").catch(() => []);
+    const prefs = (prefRows[0] && prefRows[0].value && typeof prefRows[0].value === "object" && prefRows[0].value) || {};
     for (const d of due) {
       try {
         const out = await resultFor(key, { ...d, programs, today });
@@ -356,6 +359,8 @@ module.exports = async (req, res) => {
         // a coach with no location set gets no emails: it comes to Kevin instead, saying whose it was
         const coach = String(d.block.assignedBy).toLowerCase();
         const to = (locs.get(coach) || []).length ? d.block.assignedBy : SEND_AS_EMAIL;
+        const off = prefs[String(to).toLowerCase()];
+        if (off && off.programComplete === false) { sent.add(d.tag); results.push({ athlete: d.athleteId, block: d.block.id, skipped: `${to} turned this email off` }); continue; }
         const subject = `${out.athlete.name} finished ${out.program.name}${pct}${to === d.block.assignedBy ? "" : ` (assigned by ${d.block.assignedBy}, who has no location set)`}`;
         await sendEmail({ to, subject, html: buildHtml({ ...out, assignedBy: d.block.assignedBy, forward: { url: forwardUrl({ athleteId: d.athleteId, blockId: d.block.id, coach: to }) } }) });
         await sbUpsert(key, "email_log", [{ sent_by: "system", to_email: to, subject, kind: "program_complete" }]).catch(() => null);
