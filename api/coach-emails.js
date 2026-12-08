@@ -277,30 +277,37 @@ const locOf = (a) => (LOCATIONS.includes(a.dstLocation) ? a.dstLocation : "No lo
 function escapeHtml(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
+// Styles are classes in the email's <style> (CSS below), not inline on every cell: a weekly email for every location
+// is long, and Gmail cuts an email off past about 100 KB.
 const F = "font-family:Arial,Helvetica,sans-serif;";
-const TD = `style="${F}font-size:13px;color:#1a1a1a;padding:5px 8px;border-bottom:1px solid #eee;vertical-align:top;"`;
-const TH = `style="${F}font-size:11px;color:#777;text-align:left;padding:5px 8px;border-bottom:1px solid #ddd;text-transform:uppercase;letter-spacing:0.04em;"`;
+const CSS = `body,td,th,div,span,a{font-family:Arial,Helvetica,sans-serif}
+.t{width:100%;border-collapse:collapse;margin:4px 0 8px}.t td{font-size:13px;color:#1a1a1a;padding:4px 7px;border-bottom:1px solid #eee;vertical-align:top}
+.t th{font-size:11px;color:#777;text-align:left;padding:4px 7px;border-bottom:1px solid #ddd;text-transform:uppercase;letter-spacing:.04em;font-weight:700}
+.d{color:#999}.s{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#a52a34;margin:10px 0 2px}
+.c{border:1px solid #e6e6e6;border-radius:8px;padding:9px 12px;margin:8px 0}.n{color:#1a1a1a;text-decoration:none;font-weight:700;font-size:15px}
+.x{font-size:12px;color:#777}.m{font-size:11px;color:#888}.g{color:#1e7b34;font-weight:700}.b{color:#b3261e;font-weight:700}.f{font-size:11px;color:#9b1c1c}`;
 const GOOD = "#1e7b34", BAD = "#b3261e", DIM = "#999";
-const table = (head, rows) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 8px;">${head ? `<tr>${head.map((h) => `<th ${TH}>${h}</th>`).join("")}</tr>` : ""}${rows.join("")}</table>`;
-const tr = (cells) => `<tr>${cells.map((c) => `<td ${TD}>${c}</td>`).join("")}</tr>`;
-const dim = (s) => `<span style="color:${DIM}">${s}</span>`;
-const sub = (s) => `<div style="${F}font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#a52a34;margin:10px 0 2px;">${s}</div>`;
+const table = (head, rows) => `<table class="t" role="presentation" cellpadding="0" cellspacing="0">${head ? `<tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr>` : ""}${rows.join("")}</table>`;
+const tr = (cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+const dim = (s) => `<span class="d">${s}</span>`;
+const sub = (s) => `<div class="s">${s}</div>`;
 // a change, coloured: up is good unless lower is better
 function delta(now, was, { unit = "", dp = 1, lowerBetter = false, pct = false } = {}) {
   if (now == null || was == null || !Number.isFinite(now) || !Number.isFinite(was)) return "";
   const d = now - was;
-  if (Math.abs(d) < 1e-9) return `<span style="color:${DIM}">±0</span>`;
+  if (Math.abs(d) < 1e-9) return dim("±0");
   const good = lowerBetter ? d < 0 : d > 0;
   const text = pct && was ? `${d > 0 ? "+" : ""}${((d / was) * 100).toFixed(1)}%` : `${d > 0 ? "+" : ""}${d.toFixed(dp)}${unit ? ` ${unit}` : ""}`;
-  return `<b style="color:${good ? GOOD : BAD}">${text}</b>`;
+  return `<span class="${good ? "g" : "b"}">${text}</span>`;
 }
-const fmtW = (t) => (!t ? dim("–") : `${t.w != null ? r1(t.w) : "BW"}${t.bm ? ` <span style="font-size:11px;color:#9b1c1c">${t.bm.tag}×${t.bm.r}</span>` : ""}`);
+const fmtW = (t) => (!t ? dim("–") : `${t.w != null ? r1(t.w) : "BW"}${t.bm ? ` <span class="f">${t.bm.tag}×${t.bm.r}</span>` : ""}`);
 const profileUrl = (a, tab) => `${APP_BASE_URL}/?athlete=${enc(a.id)}${tab ? `&tab=${enc(tab)}` : ""}`;
-const nameLink = (a, tab) => `<a href="${profileUrl(a, tab)}" style="color:#1a1a1a;text-decoration:none;font-weight:700;">${escapeHtml(a.name)}</a>`;
+const nameLink = (a, tab) => `<a class="n" href="${profileUrl(a, tab)}">${escapeHtml(a.name)}</a>`;
 const button = (href, label, primary) => `<a href="${href}" style="display:inline-block;${primary ? "background:#a52a34;color:#fff;" : "background:#fff;color:#a52a34;border:2px solid #a52a34;"}${F}font-size:14px;font-weight:700;text-decoration:none;padding:${primary ? "11px 20px" : "9px 18px"};border-radius:6px;margin:0 8px 8px 0;">${label}</a>`;
-function shell({ kicker, title, subtitle, body, email }) {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+function shell({ kicker, title, subtitle, body, email, web }) {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${CSS}</style></head>
 <body style="margin:0;padding:0;background:#f2f2f2;">
+${email && web ? `<div style="${F}font-size:12px;color:#777;text-align:center;padding:10px 0 0;">Long email? <a href="${APP_BASE_URL}/api/coach-emails?t=${tokenFor(email)}&preview=${web}" style="color:#a52a34;">View it in your browser</a></div>` : ""}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f2f2;padding:24px 0;"><tr><td align="center">
 <table role="presentation" width="680" cellpadding="0" cellspacing="0" style="max-width:680px;width:100%;background:#fff;border-radius:10px;overflow:hidden;">
 <tr><td style="background:#1a1a1a;padding:20px 26px;border-bottom:4px solid #a52a34;">
@@ -315,7 +322,7 @@ ${button(APP_BASE_URL, "Open the dashboard", true)}${email ? button(settingsUrl(
 </td></tr></table></td></tr></table></body></html>`;
 }
 const section = (title, inner) => `<tr><td style="padding:16px 26px 4px;"><div style="${F}font-size:14px;font-weight:800;color:#1a1a1a;border-bottom:2px solid #a52a34;padding-bottom:4px;margin-bottom:6px;">${title}</div>${inner}</td></tr>`;
-const athleteCard = (a, inner, extra) => `<div style="border:1px solid #e6e6e6;border-radius:8px;padding:10px 12px;margin:8px 0;"><div style="${F}font-size:15px;">${nameLink(a, "plan")}${extra ? ` <span style="${F}font-size:12px;color:#777;font-weight:400;">${extra}</span>` : ""}</div>${inner}</div>`;
+const athleteCard = (a, inner, extra) => `<div class="c">${nameLink(a, "plan")}${extra ? ` <span class="x">${extra}</span>` : ""}${inner}</div>`;
 
 // ---- jumps: best CMJ each week, oldest to this week -----------------------------------------------------------
 function jumpTrend(D, a, endDate, weeks) {
@@ -328,7 +335,7 @@ function jumpTrend(D, a, endDate, weeks) {
     const best = (f) => { const v = ts.map(f).filter((x) => x != null && x > 0); return v.length ? Math.max(...v) : null; };
     cols.push({ lo, hi, n: ts.length, jh: best((t) => t.jumpHeight), rpp: best((t) => t.relativePeakPower) });
   }
-  if (!cols.some((c) => c.n)) return null;
+  if (!cols.slice(-2).some((c) => c.n)) return null; // a test this week or last
   return cols;
 }
 function jumpTable(cols) {
@@ -387,7 +394,6 @@ function buildWeekly(D, prefs, email, today) {
             return tr([escapeHtml(t.name), ...back.map((m) => fmtW(m.get(key))), `<b>${fmtW(t)}</b>`, prev && prev.w != null && t.w != null ? delta(t.w, prev.w, { unit: "lb", dp: 0 }) : prev && prev.bm && t.bm ? delta(t.bm.r, prev.bm.r, { unit: "reps", dp: 0 }) : dim("new")]);
           });
           if (rows.length) parts.push(sub(`${escapeHtml(program.name)} · week ${k + 1} of ${b.len || 1}`) + table(["Lift", ...back.map((_, i) => `${look - i} wk ago`), "This wk", "Change"], rows));
-          else parts.push(sub(`${escapeHtml(program.name)} · week ${k + 1}`) + `<div style="${F}font-size:12px;color:${DIM}">No weights logged yet this week.</div>`);
         }
       });
     }
@@ -406,7 +412,7 @@ function buildWeekly(D, prefs, email, today) {
   if (prefs.show.ending) {
     ending.sort((p, q) => p.to.localeCompare(q.to) || lastName(p.a.name).localeCompare(lastName(q.a.name)));
     blocks.push(section(`Programs running out this week (${ending.length})`, ending.length
-      ? table(["Athlete", "Program", "Ends", "Next in that lane"], ending.map((e) => tr([`${nameLink(e.a, "plan")}<div style="font-size:11px;color:#888">${escapeHtml(locOf(e.a))}</div>`, `${escapeHtml(e.name)}<div style="font-size:11px;color:#888">${escapeHtml(e.lane || "")}</div>`, fmtDay(e.to), e.next ? `${escapeHtml(e.next.name)}<div style="font-size:11px;color:#888">from ${fmtDay(e.next.from)}${e.next.hasProgram ? "" : " · no program on it yet"}</div>` : `<b style="color:${BAD}">Nothing scheduled</b>`])))
+      ? table(["Athlete", "Program", "Ends", "Next in that lane"], ending.map((e) => tr([`${nameLink(e.a, "plan")}<div class="m">${escapeHtml(locOf(e.a))}</div>`, `${escapeHtml(e.name)}<div class="m">${escapeHtml(e.lane || "")}</div>`, fmtDay(e.to), e.next ? `${escapeHtml(e.next.name)}<div class="m">from ${fmtDay(e.next.from)}${e.next.hasProgram ? "" : " · no program on it yet"}</div>` : `<b style="color:${BAD}">Nothing scheduled</b>`])))
       : `<div style="${F}font-size:13px;color:#777">No programs end this week.</div>`));
   }
   const byLoc = new Map();
@@ -416,7 +422,7 @@ function buildWeekly(D, prefs, email, today) {
   const locText = (prefs.locations || []).map((l) => (l === NO_LOCATION ? "no location" : l.replace(/^DST /, ""))).join(", ");
   return {
     subject: `Weekly Progress — week of ${fmtDay(mon)}${ending.filter((e) => !e.next).length ? ` · ${ending.filter((e) => !e.next).length} program${ending.filter((e) => !e.next).length === 1 ? "" : "s"} need a next block` : ""}`,
-    html: shell({ kicker: "Weekly progress", title: `Week of ${fmtDay(mon)} – ${fmtDay(sun)}`, subtitle: `${escapeHtml(locText)} · ${people.length} active athlete${people.length === 1 ? "" : "s"} · lifts against the ${look} week${look === 1 ? "" : "s"} before`, body: blocks.join(""), email }),
+    html: shell({ kicker: "Weekly progress", title: `Week of ${fmtDay(mon)} – ${fmtDay(sun)}`, subtitle: `${escapeHtml(locText)} · ${people.length} active athlete${people.length === 1 ? "" : "s"} · lifts against the ${look} week${look === 1 ? "" : "s"} before`, body: blocks.join(""), email, web: `weekly&day=${today}` }),
     count: cards.length + ending.length,
   };
 }
@@ -431,7 +437,7 @@ function penLine(D, a, p) {
   const vids = made.length ? made : files;
   const rows = sum.filter((s) => num(s.speedAvg) != null).map((s) => {
     const was = prevSum.find((x) => x.type === s.type);
-    return tr([escapeHtml(s.type), `${Number(s.qty) || ""}`, `${r1(num(s.speedAvg))} / ${r1(num(s.speedMax))}`, was && num(was.speedAvg) != null ? `${delta(num(s.speedAvg), num(was.speedAvg), { unit: "mph" })} <span style="font-size:11px;color:#888">vs ${fmtDay(prev.date)}</span>` : dim("–"), s.spinAvg ? `${Math.round(s.spinAvg)}` : dim("–")]);
+    return tr([escapeHtml(s.type), `${Number(s.qty) || ""}`, `${r1(num(s.speedAvg))} / ${r1(num(s.speedMax))}`, was && num(was.speedAvg) != null ? `${delta(num(s.speedAvg), num(was.speedAvg), { unit: "mph" })} <span class="m">vs ${fmtDay(prev.date)}</span>` : dim("–"), s.spinAvg ? `${Math.round(s.spinAvg)}` : dim("–")]);
   });
   const links = [`<a href="${profileUrl(a, "bullpens")}" style="color:#a52a34;font-weight:700;">Bullpen report</a>`, ...vids.slice(0, 3).map((v, i) => `<a href="${escapeHtml(v.link)}" style="color:#a52a34;">Video${vids.length > 1 ? ` ${i + 1}` : ""}</a>`)];
   return `<div style="${F}font-size:13px;margin:4px 0 2px;"><b>${fmtDay(p.date)}</b> · ${pitches || "?"} pitches${p.sessionType ? ` · ${escapeHtml(p.sessionType)}` : ""} · ${vids.length ? `<span style="color:${GOOD}">✓ video</span>` : `<span style="color:${BAD}">no video</span>`} · ${links.join(" · ")}</div>`
@@ -477,7 +483,7 @@ function buildDaily(D, prefs, email, day) {
         let k = s.k != null ? s.k : kNow - ((((kNow - s.pw) % W) + W) % W);
         if (k < 0) k = s.pw;
         const sess = ((program.weeks[s.pw] || {}).sessions || [])[s.si] || {};
-        const head = `${escapeHtml(program.name)} · wk ${k + 1} · ${escapeHtml(sess.name || `Day ${s.si + 1}`)}${s.done ? ` <span style="color:${GOOD}">✓ done</span>` : ""}`;
+        const head = `${escapeHtml(program.name)} · wk ${k + 1} · ${escapeHtml(sess.name || `Day ${s.si + 1}`)}${s.done ? ` <span class="g">✓ done</span>` : ""}`;
         if (type === "strength" && prefs.show.lifts) {
           nLift++;
           const now = tops(program, log, s.pw, s.si);
@@ -543,7 +549,7 @@ function buildDaily(D, prefs, email, day) {
           const vals = prev.map((x) => num(x.best != null ? x.best : x.value)).filter((x) => x != null);
           const best = vals.length ? (lower ? Math.min(...vals) : Math.max(...vals)) : null;
           const pr = best != null && v != null && (lower ? v < best : v > best);
-          return tr([escapeHtml(e.kpiName || e.kpiId), `<b>${v}</b> ${escapeHtml(e.unit || "")}${pr ? ` <span style="color:${GOOD};font-weight:700">PR</span>` : ""}`, lv != null ? `${lv} ${delta(v, lv, { dp: 2, lowerBetter: lower })} <span style="font-size:11px;color:#888">${fmtDay(last.date)}</span>` : dim("first"), best != null ? `${best}` : dim("–")]);
+          return tr([escapeHtml(e.kpiName || e.kpiId), `<b>${v}</b> ${escapeHtml(e.unit || "")}${pr ? ` <span class="g">PR</span>` : ""}`, lv != null ? `${lv} ${delta(v, lv, { dp: 2, lowerBetter: lower })} <span class="m">${fmtDay(last.date)}</span>` : dim("first"), best != null ? `${best}` : dim("–")]);
         })));
       }
     }
@@ -569,7 +575,7 @@ function buildDaily(D, prefs, email, day) {
   const groupText = GROUPS.filter((g) => prefs.daily.groups.includes(g.id)).map((g) => g.label).join(", ");
   return {
     subject: `Daily Review — ${fmtDay(day)} · ${cards.length} athlete${cards.length === 1 ? "" : "s"} logged`,
-    html: shell({ kicker: "Daily review", title: fmtLong(day), subtitle: `${escapeHtml(groupText)} · ${nLift} lift session${nLift === 1 ? "" : "s"} · ${nTest} testing · ${nThrow} throwing / bullpen`, body: blocks.join(""), email }),
+    html: shell({ kicker: "Daily review", title: fmtLong(day), subtitle: `${escapeHtml(groupText)} · ${nLift} lift session${nLift === 1 ? "" : "s"} · ${nTest} testing · ${nThrow} throwing / bullpen`, body: blocks.join(""), email, web: `daily&day=${day}` }),
     count: cards.length,
   };
 }
@@ -686,7 +692,8 @@ module.exports = async (req, res) => {
       }
       if (q.preview === "weekly" || q.preview === "daily") {
         const now = nowCentral(), D = await loadData(key, now.date);
-        const out = q.preview === "weekly" ? buildWeekly(D, prefs, email, now.date) : buildDaily(D, prefs, email, now.hour < 12 ? addDays(now.date, -1) : now.date);
+        const asked = /^\d{4}-\d{2}-\d{2}$/.test(q.day || "") && q.day <= now.date ? q.day : null;
+        const out = q.preview === "weekly" ? buildWeekly(D, prefs, email, asked || now.date) : buildDaily(D, prefs, email, asked || (now.hour < 12 ? addDays(now.date, -1) : now.date));
         html(200, out.html);
         return;
       }
