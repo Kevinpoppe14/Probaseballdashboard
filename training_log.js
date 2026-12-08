@@ -96,14 +96,16 @@
     if (VL && byProgram[VL.PID]) {
       const L = {}, meta = {};
       byProgram[VL.PID].forEach((en) => { if (en.value) { L[en.key] = en.value; meta[en.key] = en; } });
-      const drillName = (code) => { const d = code && store.allExercises().find((x) => VL.drillKey(x.id) === code); return d ? d.name : "Pull Down"; };
-      VL.sessions(L).forEach((s) => {
+      const drillName = (code) => { if (!code || code[0] === "=") return VL.drillLabel(code); const d = store.allExercises().find((x) => VL.drillKey(x.id) === code); return d ? d.name : "Drill"; };
+      // a session only planned (nothing thrown, no soreness or notes) isn't training done yet
+      VL.sessions(L).filter((s) => s.thrown || s.sore || s.note).forEach((s) => {
         let at = null, source = "";
         Object.keys(meta).forEach((k) => { if (k.startsWith(`${s.sid}|`) && meta[k].at && (!at || meta[k].at > at)) { at = meta[k].at; source = meta[k].source || ""; } });
-        const rows = Object.keys(s.balls).sort((p, q) => parseFloat(q) - parseFloat(p)).filter((b) => s.balls[b].stats).map((b) => {
-          const one = s.balls[b], text = `${one.reps.filter(Boolean).join(" / ")} mph (peak ${VL.nice(one.stats.peak)}, avg ${VL.nice(one.stats.avg)})`;
-          return { label: "", name: `${b} oz ${drillName(one.drill)}`, coach: null, done: true, groups: [{ rx: `${b} oz`, fail: false, weight: "mph", reps: "", at, source, est: null, text }] };
-        });
+        // a row a drill thrown with each ball (two drills with the 5 oz ball are two rows)
+        const rows = Object.keys(s.balls).sort((p, q) => parseFloat(q) - parseFloat(p)).flatMap((b) => s.balls[b].slots.filter((x) => x.stats).map((x) => {
+          const text = `${x.reps.filter(Boolean).join(" / ")} mph (peak ${VL.nice(x.stats.peak)}, avg ${VL.nice(x.stats.avg)})${x.plan ? ` · ${x.plan} planned` : ""}`;
+          return { label: "", name: `${b} oz ${drillName(x.drill)}`, coach: null, done: true, groups: [{ rx: `${b} oz`, fail: false, weight: "mph", reps: "", at, source, est: null, text }] };
+        }));
         const day = [s.type, s.intent && `${s.intent} intent`, s.sore && `soreness ${s.sore}/10`, s.note].filter(Boolean).join(" · ");
         if (day) rows.push({ label: "", name: "Session", coach: null, done: true, groups: [{ rx: "Session", fail: false, weight: day, reps: "", at, source, est: null, text: day }] });
         sessions.push({ id: `${VL.PID}|${s.sid}`, program: "Velocity Log", week: s.type || "Session", day: s.intent || "", rows, latest: `${s.date}T12:00:00`, marked: false, markedAt: null, weights: rows.length > 0 });

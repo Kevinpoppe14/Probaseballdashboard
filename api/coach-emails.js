@@ -579,7 +579,7 @@ function buildDaily(D, prefs, email, day) {
     if (prefs.show.throwing) {
       const vl = (D.logs[aid] || {})["velocity-log"] || {};
       const sids = [...new Set(Object.keys(vl).map((k) => k.split("|")[0]).filter((s) => /^\d{4}-\d{2}-\d{2}(-\d)?$/.test(s)))].sort();
-      const peaks = (sid) => { const m = {}; Object.keys(vl).forEach((k) => { const x = /^[^|]+\|t\|(\d{1,2}(?:\.\d)?)\|\d+$/.exec(k); if (k.startsWith(`${sid}|`) && x) { const v = num(vl[k]); if (v > 0) m[x[1]] = Math.max(m[x[1]] || 0, v); } }); return m; };
+      const peaks = (sid) => { const m = {}; Object.keys(vl).forEach((k) => { const x = /^[^|]+\|t\|(\d{1,2}(?:\.\d)?)(?:_\d)?\|\d+$/.exec(k); if (k.startsWith(`${sid}|`) && x) { const v = num(vl[k]); if (v > 0) m[x[1]] = Math.max(m[x[1]] || 0, v); } }); return m; };
       sids.filter((s) => s.slice(0, 10) === day).forEach((sid) => {
         const now = peaks(sid), prevSid = sids.filter((s) => s.slice(0, 10) < day).pop(), was = prevSid ? peaks(prevSid) : {};
         const balls = Object.keys(now).sort((p, q) => q - p);

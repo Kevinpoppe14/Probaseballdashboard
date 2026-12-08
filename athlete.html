@@ -144,6 +144,17 @@
   .warmup { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; white-space: pre-wrap; }
   .group { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 12px; overflow: hidden; }
   .ex { padding: 12px; }
+  /* a program day's Velo Session (veloDayCard in athlete.js): the plan, what's thrown, and a button to the Velocity Log */
+  .velo-day { padding: 12px; }
+  .spd .velo-day { margin: 8px 12px 12px; background: var(--panel-2); }
+  .velo-day-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; margin-bottom: 6px; }
+  .velo-day-head strong { font-size: 17px; }
+  .velo-day-head span { font-size: 13px; color: var(--dim); }
+  .velo-day-line { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 4px 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 15px; align-items: baseline; }
+  .velo-day-line .oz { font-weight: 800; }
+  .velo-day-line .n { color: var(--dim); font-weight: 600; }
+  .velo-day-line b { grid-column: 2 / -1; font-size: 13.5px; color: var(--good); }
+  .velo-day-go { display: block; width: 100%; margin-top: 10px; min-height: 44px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
   /* Velocity Day (veloCard in athlete.js): a card with a row a ball on a phone, a column a ball where there's room */
   .velo-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: 10px; }
   .velo-head strong { font-size: 17px; }

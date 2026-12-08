@@ -9,12 +9,21 @@
 // /api/velo-drills, which checks the link), one row a value, keys a session id (its date, "2026-12-04", or
 // "2026-12-04-2" for a second that day) and a part:
 //   <sid>|type  <sid>|intent  <sid>|sore      the drop-downs
-//   <sid>|d|7                                 the drill thrown with the 7 oz ball (a short code for its library entry; blank is Pull Down)
+//   <sid>|d|7                                 the drill thrown with the 7 oz ball (a short code for its library entry,
+//                                             "=Rocker" for a drill by its name; blank is Pull Down)
+//   <sid>|p|7                                 the throws planned for it (the boxes it opens with)
 //   <sid>|t|7|1, <sid>|t|7|2 …                each throw's mph
+//   <sid>|d|5_2, <sid>|p|5_2, <sid>|t|5_2|1   a second drill with the same ball later in the session (5_3 a third …)
 //   <sid>|n|0 … <sid>|n|11                    the notes, a few words a key (a value holds 24 characters)
 //   meta|block                                the Training Block at the top
 //   meta|balls                                the ball weights shown as columns, heaviest first ("7,6,5,4,3" if none
 //                                             saved); a column taken off keeps its throws, and they show again if it's put back
+//
+// A session can be planned before it's thrown: on the sheet (Plan a session: a date, a drill package or a program's velo
+// day, the throws) or in a program, where a throwing day's series or section named "Velo Session" / "Velo Day" (its
+// drills with a ball weight in oz, sets x reps the throws) or a drill of that name is a velo session. On the athlete's
+// app that day shows the plan and opens this sheet at it. A session from a program day says which:
+//   <sid>|src                                the program day's first drill id (its velo rows' first)
 (function () {
   const PID = "velocity-log";
   const TAG = "Velocity Drill";
@@ -25,11 +34,14 @@
   const SID = /^\d{4}-\d{2}-\d{2}(-\d)?$/;
   const K = {
     type: (s) => `${s}|type`, intent: (s) => `${s}|intent`, sore: (s) => `${s}|sore`,
-    note: (s, i) => `${s}|n|${i}`, drill: (s, b) => `${s}|d|${b}`, rep: (s, b, n) => `${s}|t|${b}|${n}`,
+    note: (s, i) => `${s}|n|${i}`, drill: (s, b) => `${s}|d|${b}`, rep: (s, b, n) => `${s}|t|${b}|${n}`, plan: (s, b) => `${s}|p|${b}`, src: (s) => `${s}|src`,
     block: "meta|block", balls: "meta|balls",
   };
-  // a ball weight in oz as kept in the keys: "7", "10", "2.5"
+  // a ball weight in oz as kept in the keys: "7", "10", "2.5"; a slot is a ball, or a later drill with it ("5_2")
   const ballOk = (b) => /^\d{1,2}(\.\d)?$/.test(b) && parseFloat(b) > 0;
+  const slotOk = (x) => /^\d{1,2}(\.\d)?(_[2-9])?$/.test(`${x}`) && ballOk(`${x}`.split("_")[0]);
+  const ballOfSlot = (x) => `${x}`.split("_")[0];
+  const slotNo = (x) => parseInt(`${x}`.split("_")[1] || "1", 10);
   const heavyFirst = (a, b) => parseFloat(b) - parseFloat(a);
   // the columns on an athlete's sheet
   const ballsOf = (log) => {
@@ -74,30 +86,187 @@
   const dayNo = (iso) => { const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
   const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-  // the sessions in a log ({ key: value }), oldest first. Each has every ball on the sheet, and any other ball with a
-  // throw in the log (one whose column was taken off).
+  // a drill as kept for a slot: "" (Pull Down), a library drill's code, or "=Name"
+  const nameKey = (t) => `${t || ""}`.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const isPullDown = (t) => /^pull ?-?downs?$/i.test(`${t || ""}`.trim());
+  const drillCode = (name, drills) => {
+    const t = `${name || ""}`.trim();
+    if (!t || isPullDown(t)) return "";
+    const d = (drills || []).find((x) => nameKey(x.name) === nameKey(t));
+    return d ? d.key : `=${t}`.slice(0, 24);
+  };
+  const drillLabel = (code, drills) => {
+    if (!code) return "Pull Down";
+    if (code[0] === "=") return code.slice(1);
+    const d = (drills || []).find((x) => x.key === code);
+    return d ? d.name : "Drill";
+  };
+
+  // the sessions in a log ({ key: value }), oldest first. Each has every ball on the sheet, and any other ball thrown or
+  // planned in the log (one whose column was taken off): balls[b] = { drill, reps, stats, plan, slots }, where slots
+  // are its drills in the order thrown ([{ slot, drill, plan, reps, stats }], the first always there) and reps, stats
+  // and plan are all of them together.
   function sessions(log) {
     const L = log || {};
-    const ids = new Set(), all = new Set(ballsOf(L));
+    const ids = new Set(), all = new Set(ballsOf(L)), slotsOf = {};
     Object.keys(L).forEach((key) => {
       if (!L[key]) return;
-      const s = key.split("|")[0], t = /^[^|]+\|t\|([^|]+)\|\d+$/.exec(key);
-      if (SID.test(s)) ids.add(s);
-      if (t && ballOk(t[1])) all.add(t[1]);
+      const p = key.split("|"), s = p[0];
+      if (!SID.test(s)) return;
+      ids.add(s);
+      if ((p[1] === "t" || p[1] === "d" || p[1] === "p") && slotOk(p[2])) {
+        (slotsOf[s] = slotsOf[s] || new Set()).add(p[2]);
+        if (p[1] !== "d") all.add(ballOfSlot(p[2]));
+      }
     });
     const every = [...all].sort(heavyFirst);
     return [...ids].sort().map((sid) => {
       const get = (key) => L[key] || "";
       const balls = {};
       every.forEach((b) => {
-        const reps = [];
-        for (let n = 1; n <= MAX_REPS; n += 1) reps.push(get(K.rep(sid, b, n)) || null);
-        while (reps.length && !reps[reps.length - 1]) reps.pop();
-        balls[b] = { drill: get(K.drill(sid, b)), reps, stats: stats(reps) };
+        const later = [...(slotsOf[sid] || [])].filter((x) => x !== b && ballOfSlot(x) === b).sort((x, y) => slotNo(x) - slotNo(y));
+        const slots = [b, ...later].map((slot) => {
+          const reps = [];
+          for (let n = 1; n <= MAX_REPS; n += 1) reps.push(get(K.rep(sid, slot, n)) || null);
+          while (reps.length && !reps[reps.length - 1]) reps.pop();
+          const p = parseInt(get(K.plan(sid, slot)), 10);
+          return { slot, drill: get(K.drill(sid, slot)), plan: p > 0 ? Math.min(MAX_REPS, p) : 0, reps, stats: stats(reps) };
+        });
+        const reps = slots.flatMap((x) => x.reps.filter(Boolean));
+        balls[b] = { drill: slots[0].drill, reps, stats: stats(reps), plan: slots.reduce((t, x) => t + x.plan, 0), slots };
       });
       const note = Array.from({ length: NOTE_KEYS }, (_, i) => get(K.note(sid, i))).filter(Boolean).join(" ");
-      return { sid, date: sid.slice(0, 10), type: get(K.type(sid)), intent: get(K.intent(sid)), sore: get(K.sore(sid)), note, balls };
+      const planned = Object.values(balls).reduce((t, x) => t + x.plan, 0), thrown = Object.values(balls).reduce((t, x) => t + x.reps.length, 0);
+      return { sid, date: sid.slice(0, 10), type: get(K.type(sid)), intent: get(K.intent(sid)), sore: get(K.sore(sid)), note, balls, planned, thrown, src: get(K.src(sid)) };
     });
+  }
+
+  // ---- planning --------------------------------------------------------------------------------------------------
+  // a program row's ball (a "Ball" box, the ball weight column "5 oz", or "5oz" in its name), drill and throws
+  const isMark = (t) => /\bvelo(city)?\s*(session|day|log|work)\b/i.test(`${t || ""}`) || /^\s*velo(city)?\s*$/i.test(`${t || ""}`);
+  const ozOf = (t) => { const m = /(\d{1,2}(?:\.\d)?)\s*oz\b/i.exec(`${t || ""}`); return m && ballOk(`${parseFloat(m[1])}`) ? `${parseFloat(m[1])}` : null; };
+  const ballBox = (e) => ((e && Array.isArray(e.extras) && e.extras) || []).find((x) => x && /^ball$/i.test(`${x.label || ""}`.trim())) || null;
+  const ballOfRow = (e) => {
+    const bx = ballBox(e);
+    if (bx) { const v = `${bx.value || ""}`.trim(); if (ballOk(v)) return `${parseFloat(v)}`; if (ozOf(v)) return ozOf(v); }
+    return ozOf(e.weight) || ozOf(e.name);
+  };
+  const drillOfRow = (e) => `${e.name || ""}`.replace(/\(?\b\d{1,2}(\.\d)?\s*oz\b\.?\)?/i, " ").replace(/\s+/g, " ").replace(/^[\s\-–·:@]+|[\s\-–·:@]+$/g, "").trim() || "Pull Down";
+  const throwsOfRow = (e) => {
+    const box = ((e && e.extras) || []).find((x) => x && /^throws$/i.test(`${x.label || ""}`.trim()) && parseInt(x.value, 10) > 0);
+    if (box) return Math.min(MAX_REPS, parseInt(box.value, 10));
+    const n = ((e && e.groups) || []).reduce((t, g) => {
+      const s = parseInt(g.sets, 10), r = parseInt(g.reps, 10);
+      return t + ((s > 0 || r > 0) ? (s > 0 ? s : 1) * (r > 0 ? r : 1) : 0);
+    }, 0);
+    return Math.min(MAX_REPS, n || 0);
+  };
+  const lineOf = (e) => ({ ball: ballOfRow(e), drill: drillOfRow(e), throws: throwsOfRow(e) });
+  // the velo session in a program day, if it has one: { ids (its rows), first (the first row's id), lines, title }.
+  // Its rows are a series or section named Velo Session / Velo Day (or holding a drill of that name), the drills in it
+  // with a ball in oz its lines; a drill of that name anywhere; and any drill with a "Ball" box (the old Velocity Day).
+  function dayPlan(s) {
+    const ids = new Set(), lines = [];
+    let first = null, title = "";
+    const take = (e, line) => { if (!first) first = e.id; ids.add(e.id); if (line) lines.push(lineOf(e)); };
+    const named = (e) => e && `${e.name || ""}`.trim();
+    if (s && window.isSpeedSession && window.isSpeedSession(s)) {
+      window.speedSections(s).forEach((sec) => sec.series.forEach((sr) => {
+        const list = sr.drills.map((d) => d.e).filter(named);
+        const marked = isMark(sec.name) || isMark(sr.name) || list.some((e) => isMark(e.name));
+        if (marked && !title) title = [sr.name, sec.name, (list.find((e) => isMark(e.name)) || {}).name].find((t) => isMark(t)) || "";
+        list.forEach((e) => {
+          if (isMark(e.name) && !ballOfRow(e)) take(e, false);
+          else if (ballBox(e) || (marked && ballOfRow(e))) take(e, true);
+        });
+      }));
+    } else {
+      ((s && s.exercises) || []).filter(named).forEach((e) => {
+        if (isMark(e.name) && !ballOfRow(e)) { take(e, false); if (!title) title = e.name.trim(); } else if (ballBox(e)) take(e, true);
+      });
+    }
+    return first ? { ids, first, lines: lines.filter((l) => l.ball), title: title || "Velo Session" } : null;
+  }
+  const linesOf = (rows) => (rows || []).filter((e) => e && `${e.name || ""}`.trim() && !isMark(e.name)).map(lineOf).filter((l) => l.ball);
+  // a saved series that is a drill package: named for velo or pull-downs, holding a Velo Session drill, or with Ball boxes
+  const packageOf = (series) => {
+    const rows = (window.seriesDrills ? window.seriesDrills(series) : []).filter((e) => e && `${e.name || ""}`.trim());
+    if (!(/velo|pull ?-?down/i.test(series.name || "") || rows.some((e) => isMark(e.name) || ballBox(e)))) return null;
+    const lines = linesOf(rows);
+    return lines.length ? { name: series.name || "Series", lines } : null;
+  };
+  // the session a program day's velo session started on the log, in the plan's week starting `weekStart` (a program
+  // repeats its weeks when its block runs longer, so the same drill is in more than one week)
+  const isoOf = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
+  const sessionFor = (list, first, weekStart) => {
+    const src = String(first).slice(0, 24), w0 = dayNo(weekStart);
+    return list.filter((x) => x.src === src && dayNo(x.date) >= w0 && dayNo(x.date) < w0 + 7).pop() || null;
+  };
+  // the date a program day's session goes on: the date the coach gave the day, else today in its week, else the week's first day
+  const dateFor = (s, weekStart, today) => {
+    if (s && /^\d{4}-\d{2}-\d{2}$/.test(s.date || "")) return s.date;
+    const t = today || localDay(), w0 = dayNo(weekStart);
+    return dayNo(t) >= w0 && dayNo(t) < w0 + 7 ? t : weekStart;
+  };
+  // a program's velo days near a date (two weeks before to five after), for the sheet's Plan a session: [{ name, lines,
+  // pid, first, date }], leaving out any already on the log (a session there with its src that week)
+  function programDays(plan, programById, log, today) {
+    const list = sessions(log), out = [];
+    if (!plan || !plan.startDate) return out;
+    const t0 = dayNo(today || localDay()), start = dayNo(plan.startDate);
+    (plan.blocks || []).forEach((b) => {
+      const p = b.programId && programById(b.programId);
+      if (!p || !(p.weeks || []).length || p.daily) return;
+      for (let k = 0; k < (b.len || p.weeks.length); k += 1) {
+        const wk = start + (b.start + k) * 7, w = p.weeks[k % p.weeks.length];
+        if (wk < t0 - 14 || wk > t0 + 35) continue;
+        (w.sessions || []).forEach((s, si) => {
+          const d = dayPlan(s);
+          if (!d || sessionFor(list, d.first, isoOf(wk))) return; // already on the log
+          out.push({ name: `${md(isoOf(wk))} week · ${w.name || `Week ${k + 1}`} · ${s.name || `Day ${si + 1}`} · ${d.title}`, lines: d.lines, pid: String(p.id), first: d.first, week: wk, date: dateFor(s, isoOf(wk), today) });
+        });
+      }
+    });
+    return out.sort((x, y) => x.week - y.week);
+  }
+  // the sheet's columns: its weights, and any ball planned in a session still to come
+  const sheetCols = (log, list) => {
+    const today = localDay();
+    return [...new Set([...ballsOf(log), ...(list || sessions(log)).filter((s) => s.date >= today).flatMap((s) => Object.keys(s.balls).filter((b) => s.balls[b].plan))])].sort(heavyFirst);
+  };
+  // the standard session: each weight on the sheet, Pull Down, `each` throws (3)
+  const standardLines = (log, each) => ballsOf(log).map((b) => ({ ball: b, drill: "Pull Down", throws: each || 3 }));
+  // a session planned on the log: `lines` [{ ball, drill (a name), throws }] on `date`, in a session that day with nothing
+  // thrown yet (reuse; keepPlan leaves one already planned as it is) or a new one. Hands back its id.
+  function planSession(log, put, date, lines, opt) {
+    const o = opt || {}, list = sessions(log);
+    let sid = null;
+    const open = o.reuse ? list.find((s) => s.date === date && !s.thrown) : null;
+    if (open) {
+      sid = open.sid;
+      if (o.src) put(K.src(sid), String(o.src).slice(0, 24));
+      if (o.keepPlan && open.planned) return sid;
+      Object.keys(log || {}).forEach((k) => { const p = k.split("|"); if (p[0] === sid && (p[1] === "p" || p[1] === "d")) put(k, ""); });
+    } else {
+      const have = new Set(list.map((s) => s.sid));
+      sid = date;
+      for (let n = 2; have.has(sid) && n <= 9; n += 1) sid = `${date}-${n}`;
+      if (have.has(sid)) return null;
+      put(K.type(sid), o.type || (list.length ? "Pull Downs" : "Baseline"));
+      put(K.intent(sid), o.intent || (list.length ? "100%" : "Pre-Test"));
+      if (o.src) put(K.src(sid), String(o.src).slice(0, 24));
+    }
+    const used = {};
+    (lines || []).forEach((l) => {
+      const b = `${parseFloat(l.ball)}`;
+      if (!ballOk(b)) return;
+      used[b] = (used[b] || 0) + 1;
+      if (used[b] > 9) return;
+      const slot = used[b] === 1 ? b : `${b}_${used[b]}`;
+      put(K.drill(sid, slot), drillCode(l.drill, o.drills));
+      put(K.plan(sid, slot), String(Math.min(MAX_REPS, l.throws > 0 ? l.throws : 3)));
+    });
+    return sid;
   }
   // the recovery rule, for a session against the one before it
   function warnings(list, i) {
@@ -154,6 +323,29 @@
   .vl-sum { margin-top: 4px; font-size: 12px; white-space: nowrap; }
   .vl-sum b { font-size: 14px; }
   .vl-sum .pr { margin-left: 4px; padding: 0 6px; border-radius: 999px; background: #2ea043; color: #fff; font-size: 10.5px; font-weight: 800; }
+  .vl-slot.later { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--vl-line); }
+  .vl-slot.unused { opacity: 0.55; }
+  .vl-slot-top { display: flex; gap: 4px; align-items: center; margin-bottom: 4px; }
+  .vl-ball .vl-slot-top select { flex: 1 1 auto; margin-bottom: 0; }
+  .vl-ball .vl-slot-top select.vl-plan { flex: 0 0 50px; width: 50px; padding: 0 2px; }
+  .vl-plan-t { flex: 0 0 auto; font-size: 11.5px; font-weight: 700; opacity: 0.75; }
+  .vl-slotx { flex: 0 0 22px; width: 22px; height: 22px; padding: 0; border: none; background: none; color: inherit; opacity: 0.5; font-size: 15px; cursor: pointer; }
+  .vl-slotx:hover { opacity: 1; color: #e5484d; }
+  .vl-more { display: block; width: 100%; margin-top: 6px; height: 24px; padding: 0; border: 1px dashed var(--vl-line); border-radius: 6px; background: none; color: inherit; opacity: 0.7; font: inherit; font-size: 11.5px; cursor: pointer; }
+  .vl-more:hover { opacity: 1; }
+  .vl-planned { margin-top: 4px; font-size: 11px; opacity: 0.85; }
+  .vl-planned .chip, .vl-chip { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 999px; background: var(--accent, #c8102e); color: #fff; font-size: 10px; font-weight: 800; }
+  .vl-table tr.vl-focus > td { background: rgba(200,16,46,0.10); }
+  .vl-btn.on { border-color: var(--accent, #c8102e); }
+  .vl-planbox { border: 1px solid var(--vl-line); border-radius: 8px; padding: 10px; margin: 0 0 10px; display: grid; gap: 8px; }
+  .vl-planrow { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 13px; }
+  .vl-planrow label { display: flex; align-items: center; gap: 6px; }
+  .vl-planrow label.grow { flex: 1 1 260px; }
+  .vl-planrow select, .vl-planrow input { height: 34px; padding: 0 8px; border: 1px solid var(--vl-line); border-radius: 6px; background: transparent; color: inherit; font: inherit; color-scheme: dark light; }
+  .vl-planrow label.grow select { flex: 1 1 auto; min-width: 0; }
+  .vl-planrow select option { color: #111; background: #fff; }
+  .vl-planlines { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12.5px; align-items: center; }
+  .vl-planlines span { padding: 2px 8px; border: 1px solid var(--vl-line); border-radius: 999px; }
   .vl-del { width: 26px; height: 26px; padding: 0; border: none; background: none; color: inherit; opacity: 0.5; font-size: 18px; cursor: pointer; }
   .vl-del:hover { opacity: 1; color: #e5484d; }
   .vl-warn td { border-top: none; padding: 0 8px 6px; text-align: left; font-size: 12px; color: #e0a100; }
@@ -191,8 +383,10 @@
 
   // ---- the sheet -----------------------------------------------------------------------------------------------
   // opts: { el, log: () => { key: value }, save(key, value), name, drills: () => [{ key, name }], addDrill(done) | null,
-  //         status(text, bad) optional }. Hands back { refresh(), destroy() }: refresh() draws it again from the log
-  //         (skipped while a box in it is being typed in; it catches up when the box is left).
+  //         status(text, bad) optional, fixedBalls (the athlete's own page: no weights, plan or Plan a session),
+  //         packages: () => [{ name, lines }] and programDays: () => programDays(…) for Plan a session, focus: a
+  //         session id to scroll to }. Hands back { refresh(), show(sid), destroy() }: refresh() draws it again from
+  //         the log (skipped while a box in it is being typed in; it catches up when the box is left).
   function sheet(opts) {
     style();
     const root = h("div", { class: "vl" });
@@ -203,7 +397,8 @@
     const log = () => opts.log() || {};
     const put = (key, value) => { opts.save(key, value || ""); };
     const drills = () => (opts.drills && opts.drills()) || [];
-    const drillName = (code) => { const d = code && drills().find((x) => x.key === code); return d ? d.name : code ? "Drill" : "Pull Down"; };
+    const coach = !opts.fixedBalls; // a coach's page: the weights, the plan and Plan a session (the athlete fills it in)
+    let focus = opts.focus || null, scrolled = false; // a session to show (opened from a program day on the app)
     const typing = () => { const a = document.activeElement; return !!a && root.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
     root.addEventListener("focusout", () => setTimeout(() => { if (stale && !typing()) draw(); }, 0));
 
@@ -235,39 +430,62 @@
       draw();
     };
 
+    // a ball's cell: each drill thrown with it in the order thrown (the first always there), and + Add drill (a coach)
+    // for another with the same ball later in the session
     function ballCell(s, b, best) {
       const one = s.balls[b];
+      const next = Math.max(...one.slots.map((x) => slotNo(x.slot))) + 1;
+      const add = coach && next <= 9 ? h("button", { class: "vl-more", type: "button", title: `Another drill with the ${b} oz ball later in the session`, onclick: () => { put(K.plan(s.sid, `${b}_${next}`), "2"); draw(); } }, "+ Add drill") : null;
+      return h("td", { class: `vl-ball${b === "5" ? " shade" : ""}` }, one.slots.map((x, i) => slotBlock(s, b, x, i, best)), add);
+    }
+    // one drill in a cell: the drill, the throws planned, a box a throw (as many as planned, else 2; + for another), peak / avg
+    function slotBlock(s, b, x, i, best) {
+      const slot = x.slot, lib = drills();
       const sum = h("div", { class: "vl-sum" });
+      let val = x.drill;
+      if (val && val[0] === "=") { const d = lib.find((y) => nameKey(y.name) === nameKey(val.slice(1))); if (d) val = d.key; }
+      const top = best[`${b}|${nameKey(drillLabel(x.drill, lib))}`] || 0;
       const drawSum = () => {
         const reps = [];
-        for (let n = 1; n <= MAX_REPS; n += 1) reps.push(log()[K.rep(s.sid, b, n)] || null);
-        const x = stats(reps);
-        sum.replaceChildren(...(x ? [h("b", null, nice(x.peak)), " / ", h("b", null, nice(x.avg)), " mph", x.peak >= best && x.n ? h("span", { class: "pr", title: "Best peak with this ball" }, "PR") : null].filter(Boolean) : ["– / – mph"]));
+        for (let n = 1; n <= MAX_REPS; n += 1) reps.push(log()[K.rep(s.sid, slot, n)] || null);
+        const st = stats(reps);
+        sum.replaceChildren(...(st ? [h("b", null, nice(st.peak)), " / ", h("b", null, nice(st.avg)), " mph", st.peak >= top ? h("span", { class: "pr", title: "Best peak with this ball and drill" }, "PR") : null].filter(Boolean) : ["– / – mph"]));
       };
-      const opts2 = [["", "Pull Down"], ...drills().filter((d) => d.name.trim().toLowerCase() !== "pull down").map((d) => [d.key, d.name])];
-      if (one.drill && !opts2.some(([v]) => v === one.drill)) opts2.push([one.drill, "Drill (loading…)"]); // the drill list still on its way
-      if (opts.addDrill) opts2.push(["+", "+ Drill…"]);
-      const pick = select(opts2, one.drill, (v, el) => {
-        if (v === "+") { el.value = one.drill; opts.addDrill((d) => { if (d) { put(K.drill(s.sid, b), /^pull ?down$/i.test(d.name) ? "" : d.key); draw(); } }); return; }
-        put(K.drill(s.sid, b), v);
-      }, { "aria-label": `${b} oz drill` });
+      const opts2 = [["", "Pull Down"], ...lib.filter((d) => !isPullDown(d.name)).map((d) => [d.key, d.name])];
+      if (val && !opts2.some(([v]) => v === val)) opts2.push([val, val[0] === "=" ? val.slice(1) : "Drill (loading…)"]); // a drill by name, or the list still on its way
+      if (opts.addDrill) opts2.push(["+", "+ New drill…"]);
+      const pick = select(opts2, val, (v, el) => {
+        if (v === "+") { el.value = val; opts.addDrill((d) => { if (d) { put(K.drill(s.sid, slot), isPullDown(d.name) ? "" : d.key); draw(); } }); return; }
+        put(K.drill(s.sid, slot), v);
+      }, { "aria-label": `${b} oz drill${i ? ` ${i + 1}` : ""}` });
+      const planCtl = coach
+        ? select([["", "–"], ...Array.from({ length: MAX_REPS }, (_, n) => [String(n + 1), `×${n + 1}`])], x.plan ? String(x.plan) : "", (v) => { put(K.plan(s.sid, slot), v); draw(); }, { class: "vl-plan", title: "Throws planned", "aria-label": `${b} oz throws planned` })
+        : x.plan ? h("span", { class: "vl-plan-t", title: "Throws planned" }, `×${x.plan}`) : null;
+      const drop = coach && i > 0 ? h("button", { class: "vl-slotx", type: "button", title: "Take this drill off the session", "aria-label": `Take ${b} oz drill ${i + 1} off`, onclick: () => {
+        if (x.reps.length && !window.confirm(`Take this ${b} oz drill off the ${md(s.date)} session? Its ${x.reps.length} throw${x.reps.length === 1 ? "" : "s"} go too.`)) return;
+        Object.keys(log()).forEach((k) => { const p = k.split("|"); if (p[0] === s.sid && p[2] === slot && /^[dpt]$/.test(p[1])) put(k, ""); });
+        draw();
+      } }, "×") : null;
+      // a planned session leaves a ball it doesn't use empty (+ still opens a box)
+      const unused = s.planned > 0 && !x.plan && !x.reps.length;
       const reps = h("div", { class: "vl-reps" });
-      const count = Math.max(OPEN, one.reps.length);
-      for (let n = 1; n <= count; n += 1) {
-        const inp = h("input", { type: "text", inputmode: "decimal", placeholder: "mph", "aria-label": `${b} oz throw ${n} mph`, value: log()[K.rep(s.sid, b, n)] || "" });
-        inp.addEventListener("change", () => { const v = mph(inp.value); inp.value = v; put(K.rep(s.sid, b, n), v); drawSum(); });
-        reps.append(inp);
-      }
+      const count = unused ? 0 : Math.max(x.plan || OPEN, x.reps.length);
+      const box = (n) => {
+        const inp = h("input", { type: "text", inputmode: "decimal", placeholder: "mph", "aria-label": `${b} oz throw ${n} mph`, value: log()[K.rep(s.sid, slot, n)] || "" });
+        inp.addEventListener("change", () => { const v = mph(inp.value); inp.value = v; put(K.rep(s.sid, slot, n), v); drawSum(); });
+        return inp;
+      };
+      for (let n = 1; n <= count; n += 1) reps.append(box(n));
       if (count < MAX_REPS) reps.append(h("button", { type: "button", title: "Add a throw", onclick: () => {
         const n = reps.querySelectorAll("input").length + 1;
-        const inp = h("input", { type: "text", inputmode: "decimal", placeholder: "mph", "aria-label": `${b} oz throw ${n} mph` });
-        inp.addEventListener("change", () => { const v = mph(inp.value); inp.value = v; put(K.rep(s.sid, b, n), v); drawSum(); });
+        const inp = box(n);
         reps.lastChild.before(inp);
         if (n >= MAX_REPS) reps.lastChild.remove();
         inp.focus();
       } }, "+"));
       drawSum();
-      return h("td", { class: `vl-ball${b === "5" ? " shade" : ""}` }, pick, reps, sum);
+      return h("div", { class: `vl-slot${i ? " later" : ""}${unused ? " unused" : ""}` },
+        h("div", { class: "vl-slot-top" }, pick, planCtl, drop), reps, unused ? h("div", { class: "vl-sum" }, "Not planned") : sum);
     }
 
     // + Weight / × on a column: the sheet's ball weights, kept in the log so every page shows the same columns
@@ -290,33 +508,79 @@
     const removeCol = (b) => {
       const cols = ballsOf(log());
       if (cols.length <= 1) { status("The sheet needs at least one weight.", true); return; }
+      const ahead = sessions(log()).find((s) => s.date >= localDay() && s.balls[b] && s.balls[b].plan);
+      if (ahead) { status(`${b} oz is planned for ${md(ahead.date)}. Take it off that session's plan first.`, true); return; }
       const used = sessions(log()).some((s) => s.balls[b] && (s.balls[b].reps.some(Boolean) || s.balls[b].drill));
       if (used && !window.confirm(`Take the ${b} oz column off the sheet? The ${b} oz throws already logged stay saved, and show again if ${b} oz is added back.`)) return;
       if (setCols(cols.filter((x) => x !== b))) status(`${b} oz taken off.`);
     };
 
+    // Plan a session (a coach): a date, what's thrown (each weight's Pull Down, a drill package, or a velo day in the
+    // athlete's program), the throws for each drill; it goes on the log for the athlete to fill in
+    const P = { open: false, date: "", src: "std", each: "" };
+    const sources = () => [
+      { id: "std", name: "Each weight on the sheet: Pull Down", lines: null },
+      ...((opts.packages && opts.packages()) || []).map((p, i) => ({ ...p, id: `pk${i}`, name: `Package: ${p.name}` })),
+      ...((opts.programDays && opts.programDays()) || []).map((p, i) => ({ ...p, id: `pd${i}`, name: `Program: ${p.name}`, day: true })),
+    ];
+    const linesFor = (src, each) => {
+      const n = parseInt(each, 10) > 0 ? parseInt(each, 10) : 0;
+      const base = src && src.lines && src.lines.length ? src.lines : standardLines(log());
+      return base.map((l) => ({ ...l, throws: n || l.throws || 3 }));
+    };
+    function planPanel(cols) {
+      const list = sources(), src = list.find((x) => x.id === P.src) || list[0];
+      const date = h("input", { type: "date", value: P.date || (src.date) || localDay(), "aria-label": "Date of the session" });
+      date.addEventListener("change", () => { P.date = date.value; });
+      const pick = select(list.map((x) => [x.id, x.name]), src.id, (v) => { P.src = v; const s2 = list.find((x) => x.id === v); if (s2 && s2.date) P.date = s2.date; draw(); }, { "aria-label": "What's thrown" });
+      const each = select([["", "As planned"], ...Array.from({ length: MAX_REPS }, (_, n) => [String(n + 1), `${n + 1} each`])], P.each, (v) => { P.each = v; draw(); }, { "aria-label": "Throws for each drill" });
+      const lines = linesFor(src, P.each), total = lines.reduce((t, l) => t + l.throws, 0);
+      const go = () => {
+        const d = date.value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { status("Pick a date.", true); return; }
+        const sid = planSession(log(), put, d, lines, { reuse: true, drills: drills(), src: src.day ? src.first : "" });
+        if (!sid) { status("That day already has its sessions.", true); return; }
+        Object.assign(P, { open: false, date: "", src: "std", each: "" });
+        focus = sid; scrolled = false;
+        status(`Planned for ${md(d)}: ${total} throws.`);
+        draw();
+      };
+      return h("div", { class: "vl-planbox" },
+        h("div", { class: "vl-planrow" }, h("label", null, "Date ", date), h("label", { class: "grow" }, "Throwing ", pick), h("label", null, "Throws ", each)),
+        h("div", { class: "vl-planlines" }, lines.map((l) => h("span", null, `${l.ball} oz ${l.drill} ×${l.throws}`)), h("b", null, `${total} throws`)),
+        h("div", { class: "vl-planrow" }, h("button", { class: "vl-btn main", type: "button", onclick: go }, "Put it on the log"),
+          h("button", { class: "vl-btn", type: "button", onclick: () => { P.open = false; draw(); } }, "Cancel"),
+          h("span", { class: "vl-status" }, "A session already on that date with nothing thrown yet gets this plan.")));
+    }
+
     function draw() {
       stale = false;
       const list = sessions(log());
-      const cols = ballsOf(log());
+      const cols = sheetCols(log(), list);
       const best = {};
-      cols.forEach((b) => { best[b] = Math.max(0, ...list.map((s) => (s.balls[b].stats ? s.balls[b].stats.peak : 0))); });
+      list.forEach((s) => Object.keys(s.balls).forEach((b) => s.balls[b].slots.forEach((x) => {
+        if (!x.stats) return;
+        const k = `${b}|${nameKey(drillLabel(x.drill, drills()))}`;
+        best[k] = Math.max(best[k] || 0, x.stats.peak);
+      })));
       const block = h("input", { type: "text", maxlength: "24", value: log()[K.block] || "", placeholder: "e.g. Off-Season Block 2", "aria-label": "Training block" });
       block.addEventListener("change", () => put(K.block, block.value.trim().slice(0, 24)));
       const when = h("input", { type: "date", value: localDay(), "aria-label": "Session date" });
       const rows = [];
+      const today = localDay();
       list.forEach((s, i) => {
         const dateIn = h("input", { type: "date", value: s.date, "aria-label": "Session date" });
         dateIn.addEventListener("change", () => moveSession(s, dateIn.value));
+        const planned = s.planned ? h("div", { class: "vl-planned" }, !s.thrown && s.date >= today ? h("span", { class: "chip" }, "Planned") : null, `${s.thrown} of ${s.planned} thrown`) : null;
         const note = h("textarea", { rows: "2", maxlength: String(NOTE_KEYS * NOTE_LEN), placeholder: "Notes", "aria-label": "Session notes" });
         note.value = s.note;
         note.addEventListener("change", () => { const parts = splitNote(note.value); for (let n = 0; n < NOTE_KEYS; n += 1) put(K.note(s.sid, n), parts[n] || ""); });
         const warn = warnings(list, i);
-        rows.push(h("tr", null,
-          h("td", { class: "vl-date" }, dateIn),
+        rows.push(h("tr", { "data-sid": s.sid, class: focus === s.sid ? "vl-focus" : null },
+          h("td", { class: "vl-date" }, dateIn, planned),
           h("td", { class: "vl-type" }, select(TYPES.map((t) => [t, t.toUpperCase()]), s.type, (v) => { put(K.type(s.sid), v); if (v === "Baseline" && !s.intent) put(K.intent(s.sid), "Pre-Test"); }, { "aria-label": "Session type" })),
           h("td", { class: "vl-int" }, select(INTENTS.map((t) => [t, t]), s.intent, (v) => { put(K.intent(s.sid), v); draw(); }, { "aria-label": "Intent" })),
-          cols.map((b) => ballCell(s, b, best[b])),
+          cols.map((b) => ballCell(s, b, best)),
           h("td", { class: "vl-sore" }, select([["", "–"], ...Array.from({ length: 10 }, (_, n) => [String(n + 1), String(n + 1)])], s.sore, (v) => { put(K.sore(s.sid), v); draw(); }, { "aria-label": "Soreness 1 to 10" })),
           h("td", { class: "vl-notes" }, note),
           h("td", { class: "vl-x" }, h("button", { class: "vl-del", type: "button", title: "Take this session off", "aria-label": `Take the ${md(s.date)} session off`, onclick: () => removeSession(s) }, "×"))));
@@ -328,20 +592,27 @@
           h("div", null, h("h2", { class: "vl-title" }, TEXT.title), h("div", { class: "vl-sub" }, TEXT.sub(cols))),
           h("div", { class: "vl-who" }, h("span", null, "Athlete: ", h("b", null, opts.name || "")), h("label", null, "Training Block: ", block))),
         h("div", { class: "vl-tools" }, when, h("button", { class: "vl-btn main", type: "button", onclick: () => addSession(when.value) }, "+ Add session"),
-          opts.fixedBalls ? null : h("button", { class: "vl-btn", type: "button", title: "Add a ball weight column", onclick: addCol }, "+ Weight"),
+          coach ? h("button", { class: `vl-btn${P.open ? " on" : ""}`, type: "button", title: "Plan a session for the athlete to fill in", onclick: () => { P.open = !P.open; draw(); } }, "Plan a session") : null,
+          !coach ? null : h("button", { class: "vl-btn", type: "button", title: "Add a ball weight column", onclick: addCol }, "+ Weight"),
           h("button", { class: "vl-btn", type: "button", onclick: () => print({ log: log(), name: opts.name, drills: drills() }) }, "Print / Save PDF"), statusEl),
+        coach && P.open ? planPanel(cols) : null,
         h("div", { class: "vl-scroll" }, h("table", { class: "vl-table", style: `min-width: ${430 + 150 * cols.length}px` },
           h("thead", null, h("tr", null,
             h("th", null, "Date"), h("th", null, "Session Type", h("small", null, "Velo / Hybrid")), h("th", null, "Intent", h("small", null, "% Effort")),
             cols.map((b) => h("th", { class: "vl-bh" }, `${b} oz Velo`, h("small", null, "Throws (Peak / Avg)"),
-              opts.fixedBalls || cols.length < 2 ? null : h("button", { class: "vl-colx", type: "button", title: `Take the ${b} oz column off`, "aria-label": `Take the ${b} oz column off`, onclick: () => removeCol(b) }, "×"))),
+              !coach || cols.length < 2 || !ballsOf(log()).includes(b) ? null : h("button", { class: "vl-colx", type: "button", title: `Take the ${b} oz column off`, "aria-label": `Take the ${b} oz column off`, onclick: () => removeCol(b) }, "×"))),
             h("th", null, "Soreness", h("small", null, "1–10")), h("th", null, "Session Notes"), h("th", null, ""))),
           h("tbody", null, rows))),
         h("div", { class: "vl-foot" }, TEXT.boxes(cols).map(([t, d]) => h("div", null, h("b", null, t), d))));
+      if (focus && !scrolled) {
+        const tr = [...root.querySelectorAll("tr[data-sid]")].find((x) => x.getAttribute("data-sid") === focus);
+        if (tr) { scrolled = true; setTimeout(() => tr.scrollIntoView({ block: "center", inline: "nearest" }), 0); }
+      }
     }
     draw();
     return {
       refresh() { if (typing()) { stale = true; return; } draw(); },
+      show(sid) { focus = sid; scrolled = false; draw(); },
       status,
       destroy() { root.remove(); },
     };
@@ -350,11 +621,15 @@
   // ---- the paper copy: the sheet as printed, landscape, every session plus blank rows to fill a page ---------------
   function printHtml({ log, name, drills }) {
     const esc = (t) => String(t == null ? "" : t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-    const list = sessions(log), cols = ballsOf(log);
-    const dn = (code) => { const d = code && (drills || []).find((x) => x.key === code); return d ? d.name : ""; };
+    const list = sessions(log), cols = sheetCols(log, list);
+    // each drill with the ball: peak / avg, the throws, the drill's name (where it isn't the only Pull Down), what was planned
     const cell = (s, b) => {
-      const one = s.balls[b], x = one.stats, throws = one.reps.filter(Boolean);
-      return `<td class="${b === "5" ? "shade" : ""}">${x ? `<div class="pk">${nice(x.peak)} / ${nice(x.avg)} <span>mph</span></div>` : `<div class="blank">____ / ____ <span>mph</span></div>`}${throws.length ? `<div class="th">${esc(throws.join(" / "))}</div>` : ""}${dn(one.drill) ? `<div class="dr">${esc(dn(one.drill))}</div>` : ""}</td>`;
+      const one = s.balls[b];
+      const shown = one.slots.filter((x, i) => i === 0 || x.plan || x.reps.length || x.drill);
+      return `<td class="${b === "5" ? "shade" : ""}">${shown.map((x, i) => {
+        const st = x.stats, throws = x.reps.filter(Boolean), name = x.drill || shown.length > 1 ? drillLabel(x.drill, drills) : "";
+        return `${i ? '<div class="sep"></div>' : ""}${st ? `<div class="pk">${nice(st.peak)} / ${nice(st.avg)} <span>mph</span></div>` : `<div class="blank">____ / ____ <span>mph</span></div>`}${throws.length ? `<div class="th">${esc(throws.join(" / "))}</div>` : ""}${name || x.plan ? `<div class="dr">${esc([name, x.plan ? `×${x.plan} planned` : ""].filter(Boolean).join(" · "))}</div>` : ""}`;
+      }).join("")}</td>`;
     };
     const row = (s) => `<tr><td>${md(s.date)}</td><td class="ty">${esc((s.type || "").toUpperCase())}</td><td class="in">${esc(s.intent)}</td>${cols.map((b) => cell(s, b)).join("")}<td>${esc(s.sore)}</td><td class="nt">${esc(s.note)}</td></tr>`;
     const blank = `<tr><td>____/____</td><td></td><td></td>${cols.map((b) => `<td class="${b === "5" ? "shade" : ""}"><div class="blank">____ / ____ <span>mph</span></div></td>`).join("")}<td></td><td></td></tr>`;
@@ -382,6 +657,7 @@
       .blank { color: #777; }
       .th { font-size: 8.5px; color: #444; }
       .dr { font-size: 8.5px; font-style: italic; color: #444; }
+      .sep { border-top: 1px dashed #aaa; margin: 2px 0; }
       .nt { text-align: left; font-size: 9px; }
       .foot { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; page-break-inside: avoid; }
       .foot div { border: 1px solid #999; background: #f2f2f2; padding: 6px 8px; font-size: 9.5px; line-height: 1.35; }
@@ -427,5 +703,6 @@
     return { id, key: drillKey(id), name: rec.name, videoUrl: rec.videoUrl || "" };
   }
 
-  window.VeloLog = { PID, TAG, BALLS, TYPES, INTENTS, K, sessions, ballsOf, warnings, stats, nice, drillKey, splitNote, sheet, print, printHtml, addDrill };
+  window.VeloLog = { PID, TAG, BALLS, TYPES, INTENTS, K, sessions, ballsOf, sheetCols, warnings, stats, nice, drillKey, drillLabel, splitNote, sheet, print, printHtml, addDrill,
+    isMark, dayPlan, linesOf, packageOf, programDays, planSession, standardLines, sessionFor, dateFor, localDay };
 })();

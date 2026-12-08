@@ -1594,18 +1594,80 @@
   // Coach Mode or on the dashboard's Throwing Program tab). Both write in it; Coach Mode keeps up with the phone.
   const VL = window.VeloLog;
   const hasVeloLog = () => !!VL && (!!coachId || VL.sessions((plan && plan.programLog && plan.programLog[VL.PID]) || {}).length > 0);
+  // a coach's Plan a session lists the saved series that are drill packages (read once, the first time it's shown)
+  let veloPackages = null;
+  async function loadVeloPackages(done) {
+    if (veloPackages || !coachId) return;
+    veloPackages = [];
+    const { data: rows } = await sb.from("programs").select("id,data").like("id", "series-%").limit(500);
+    veloPackages = (rows || []).map((r) => VL.packageOf({ ...(r.data || {}), id: r.id })).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+    done();
+  }
+  let veloFocus = null; // the session to open the sheet at (from a program day's Velo Session)
+  // A velo session in a program day (velocity_log.js dayPlan): what's planned (each ball, drill and throws), what's been
+  // thrown, and a button that opens the Velocity Log at the day's session: put on it with this plan the first time, or,
+  // when the coach already planned one on the log for that date, that one (its plan kept)
+  function veloDayCard(item, si, s, V) {
+    const card = el("div", { class: "group velo-day" });
+    const vlog = () => (plan.programLog[VL.PID] = plan.programLog[VL.PID] || {});
+    const w0 = parseISO(plan.startDate);
+    w0.setDate(w0.getDate() + weekIdx * 7);
+    const weekStart = localDay(w0);
+    const when = () => VL.dateFor(s, weekStart, localDay());
+    const short = (iso) => parseISO(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const heavy = (a, b) => parseFloat(b) - parseFloat(a);
+    const go = () => {
+      const L = vlog();
+      const ses = VL.sessionFor(VL.sessions(L), V.first, weekStart);
+      let sid = ses && ses.sid;
+      if (!sid) {
+        sid = VL.planSession(L, (k, v) => save(VL.PID, k, v), when(), V.lines.length ? V.lines : VL.standardLines(L), { reuse: true, keepPlan: true, drills: veloDrills || [], src: V.first });
+        if (!sid) { showStatus("That day already has its velo sessions.", true); return; }
+      }
+      veloFocus = sid;
+      view = "velo";
+      render();
+      window.scrollTo(0, 0);
+    };
+    const draw = () => {
+      const list = VL.sessions(vlog());
+      const ses = VL.sessionFor(list, V.first, weekStart);
+      const onLog = ses || list.find((x) => x.date === when() && !x.thrown && x.planned) || null; // the coach's plan for that date
+      const lines = onLog
+        ? Object.keys(onLog.balls).sort(heavy).flatMap((b) => onLog.balls[b].slots.filter((x) => x.plan || x.reps.length).map((x) => ({ ball: b, drill: VL.drillLabel(x.drill, veloDrills || []), throws: x.plan, stats: x.stats })))
+        : (V.lines.length ? V.lines : VL.standardLines(vlog()));
+      const total = lines.reduce((t, l) => t + (l.throws || 0), 0);
+      card.replaceChildren(
+        el("div", { class: "velo-day-head" }, el("strong", null, V.title),
+          el("span", null, ses ? `${ses.thrown} of ${total || ses.thrown} thrown · ${short(ses.date)}` : `${total} throws planned · ${short(when())}`)),
+        el("div", { class: "velo-day-lines" }, lines.map((l) => el("div", { class: "velo-day-line" },
+          el("span", { class: "oz" }, `${l.ball} oz`), el("span", { class: "dr" }, l.drill), el("span", { class: "n" }, l.throws ? `×${l.throws}` : ""),
+          l.stats ? el("b", null, `${VL.nice(l.stats.peak)} peak · ${VL.nice(l.stats.avg)} avg mph`) : null))),
+        el("button", { class: "velo-day-go", type: "button", onclick: go }, ses ? "Open in the Velo Log" : "Log it in the Velo Log"));
+    };
+    draw();
+    derived.push(draw);
+    loadVeloDrills();
+    return card;
+  }
   function veloLogView() {
     const box = el("section", { class: "velo-log" });
     loadVeloDrills();
+    const log = () => (plan.programLog[VL.PID] = plan.programLog[VL.PID] || {});
     const sheet = VL.sheet({
       el: box,
-      log: () => (plan.programLog[VL.PID] = plan.programLog[VL.PID] || {}),
+      log,
       save: (key, value) => save(VL.PID, key, value),
       name: data.athlete.name || "",
       drills: () => veloDrills || [],
       addDrill: coachId ? (done) => addVeloDrill((d) => done(d)) : null,
-      fixedBalls: !coachId, // the ball weights (columns) are the coach's to change
+      fixedBalls: !coachId, // the ball weights (columns) and the plan are the coach's to change
+      packages: coachId ? () => veloPackages || [] : null,
+      programDays: coachId ? () => VL.programDays(plan, programById, log()) : null,
+      focus: veloFocus,
     });
+    veloFocus = null;
+    loadVeloPackages(() => sheet.refresh());
     derived.push(() => sheet.refresh());
     if (coachId && window.parent !== window) {
       // Coach Mode: the sheet takes the whole width, and picks up what the athlete writes in on their phone
@@ -4416,6 +4478,11 @@
       if (s && (s.warmup || "").trim()) main.append(el("div", { class: "warmup" }, el("strong", null, "Warm-up: "), s.warmup));
       if (!rows.length && !(s && window.isSpeedSession(s))) main.append(el("div", { class: "empty" }, "No exercises for this day."));
       const labels = window.exerciseLabels(rows);
+      // a velo session in the day (velocity_log.js dayPlan: a "Velo Session" series, section or drill, or Ball rows): one
+      // card where its first row comes, that opens the Velocity Log. A day with throws already written in the old
+      // Velocity Day card (velocity_day.js) keeps that card.
+      const oldVelo = rows.some((e) => VD.is(e) && VD.reps(e, (k) => logged(item.program.id, k)).length);
+      const vday = VL && s && !oldVelo ? VL.dayPlan(s) : null;
       // a speed or throwing drill's prescription: "3 × 4 reps @ 10 yd", and a throwing drill's distance in ft and ball weight ("5 oz")
       const spdRx = (e) => {
         const copy = window.speedNormalize(JSON.parse(JSON.stringify(e)));
@@ -4456,7 +4523,7 @@
           warmup: s ? (s.warmup || "").trim() : "",
           day: s && s.name ? s.name : `Day ${dayIdx + 1}`, week: item.week.name || `Week ${item.weekNo}`, hasDay: !!s,
           done: !!s && !!logged(item.program.id, sessionKey(item, dayIdx)),
-          rows: previewRows(), wide: rows.some(VD.is), // a velocity day takes the whole width (the sheet, a column a ball)
+          rows: previewRows(), wide: oldVelo, // the old Velocity Day card takes the whole width (the sheet, a column a ball)
         }, window.location.origin);
       }
       let group = null;
@@ -4472,12 +4539,14 @@
             (sec.description || "").trim() ? el("div", { class: "spd-sec-desc" }, sec.description.trim()) : null);
           main.append(card);
           if (!drills.length) return; // a section that is only its description ("Follow the script exactly"): nothing to log or fold
-          blocks.push({ card, rows: drills, letter: sec.name });
+          const own = drills.filter((e) => !(vday && vday.ids.has(e.id))); // its velo session folds with its own card
+          if (own.length) blocks.push({ card, rows: own, letter: sec.name });
           sec.series.forEach((sr) => {
             const list = sr.drills.map((d) => d.e).filter((e) => (e.name || "").trim());
             if (!list.length) return;
-            if (sr.name) card.append(el("div", { class: "spd-ser" }, sr.name));
+            if (sr.name && !(vday && list.every((e) => vday.ids.has(e.id)))) card.append(el("div", { class: "spd-ser" }, sr.name));
             list.forEach((e) => {
+              if (vday && vday.ids.has(e.id)) { if (e.id === vday.first) card.append(veloDayCard(item, dayIdx, s, vday)); return; }
               const info = exerciseInfo(e.name);
               const rx = spdRx(e);
               // boxes the coach added with the builder's "+" (Time, Height...): the athlete writes in their own, with the
@@ -4505,6 +4574,7 @@
         });
       }
       else rows.forEach((e, ei) => {
+        if (vday && vday.ids.has(e.id)) { if (e.id === vday.first) { main.append(veloDayCard(item, dayIdx, s, vday)); group = null; } return; }
         if (VD.is(e)) { // Velocity Day: the day's velocity drills in one card, where the first of them comes
           const velo = rows.filter(VD.is);
           if (e !== velo[0]) return;

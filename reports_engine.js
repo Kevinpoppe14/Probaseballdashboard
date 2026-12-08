@@ -217,7 +217,7 @@
     const sids = [...new Set(Object.keys(vl).map((k) => k.split("|")[0]).filter((s) => /^\d{4}-\d{2}-\d{2}(-\d)?$/.test(s) && inWin(s.slice(0, 10))))].sort();
     const veloLog = sids.map((sid) => {
       const peaks = {};
-      Object.keys(vl).forEach((k) => { const m = /^[^|]+\|t\|(\d{1,2}(?:\.\d)?)\|\d+$/.exec(k); if (m && k.startsWith(`${sid}|`)) { const v = num(vl[k]); if (v > 0) peaks[m[1]] = Math.max(peaks[m[1]] || 0, v); } });
+      Object.keys(vl).forEach((k) => { const m = /^[^|]+\|t\|(\d{1,2}(?:\.\d)?)(?:_\d)?\|\d+$/.exec(k); if (m && k.startsWith(`${sid}|`)) { const v = num(vl[k]); if (v > 0) peaks[m[1]] = Math.max(peaks[m[1]] || 0, v); } });
       const vals = Object.values(peaks);
       return { date: sid.slice(0, 10), type: vl[`${sid}|type`] || "", intent: vl[`${sid}|intent`] || "", peaks, top: vals.length ? Math.max(...vals) : null };
     }).filter((s) => s.top);
