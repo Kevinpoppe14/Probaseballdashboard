@@ -101,7 +101,9 @@ function ensureCoachAccess(token) {
       await drive(token, `files/${root}/permissions`, { method: "POST", query: { sendNotificationEmail: "false" }, body: { role: "reader", type: "domain", domain: COACH_DOMAIN, allowFileDiscovery: true } });
       return true;
     })().catch((e) => {
-      coachAccess = null; // tried again next time
+      // (left as tried until the server starts again, so a watch or upload doesn't ask Drive twice more each time. The
+      // folder being a Shared Drive's own top, which takes members, not a domain, or the service account being only its
+      // Content manager, makes this fail: then the coaches are added to the Shared Drive by hand, as Viewers)
       console.error(`drive-video: couldn't share the video folder with ${COACH_DOMAIN}: ${e.message || e}`);
       return false;
     });
