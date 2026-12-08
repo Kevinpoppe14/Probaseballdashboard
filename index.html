@@ -7082,18 +7082,20 @@ const seasonDay = (dateKey, y) => Math.round((localDateMs(dateKey) - localDateMs
 const seasonDayLabel = (x) => new Date(2001, 8, 1 + x).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 // this off-season in the athlete's own chart color, each one before it in the next of SEASON_COLORS
 const seasonColor = (y, own) => (y === currentSeasonYear() ? own : SEASON_COLORS[(currentSeasonYear() - y - 1) % SEASON_COLORS.length]);
-// "26-27 off-season (Sep 1, 2026 – Mar 1, 2027)", or "Off-seasons 26-27, 25-26 (Sep 1 – Mar 1 each)"
-const seasonsText = (ys) => (ys.length === 1 ? `${seasonLabel(ys[0])} off-season (${seasonSpan(ys[0])})` : `Off-seasons ${ys.map(seasonLabel).join(", ")} (Sep 1 – Mar 1 each)`);
+// "26-27 off-season (Sep 1, 2026 – Mar 1, 2027)", or "Off-seasons 25-26, 26-27 (Sep 1 – Mar 1 each)": earliest first
+const seasonsText = (ys) => { const s = [...ys].sort((a, b) => a - b); return s.length === 1 ? `${seasonLabel(s[0])} off-season (${seasonSpan(s[0])})` : `Off-seasons ${s.map(seasonLabel).join(", ")} (Sep 1 – Mar 1 each)`; };
 
-// The off-season buttons at the top of the Team Report: this off-season to start; click another to add it to the
-// graphs (and again to take it off); All-time picks every off-season there's data for.
-function SeasonPicker({ options, picked, onChange }) {
+// The off-season buttons at the top of the Team Report, earliest first: this off-season to start; click another to
+// add it to the graphs (and again to take it off); All-time picks every off-season there's data for. With more than
+// one picked, Overlaid lays each off-season over the others by day of the off-season (a line each), Chronological
+// runs them one after another in date order as one line with one trend line.
+function SeasonPicker({ options, picked, onChange, layout, onLayout }) {
   const cur = currentSeasonYear();
   const all = options.length > 1 && options.every((y) => picked.includes(y));
   const toggle = (y) => {
     const on = picked.includes(y);
     if (on && picked.length === 1) return; // one stays picked
-    onChange((on ? picked.filter((x) => x !== y) : [...picked, y]).sort((a, b) => b - a));
+    onChange((on ? picked.filter((x) => x !== y) : [...picked, y]).sort((a, b) => a - b));
   };
   return (
     <div className="no-print" style={{ marginBottom: 14 }}>
@@ -7105,7 +7107,13 @@ function SeasonPicker({ options, picked, onChange }) {
         ))}
         {options.length > 1 && <button type="button" className={`pill-tab ${all ? "active" : ""}`} aria-pressed={all} onClick={() => onChange(all ? [cur] : options.slice())}>All-time</button>}
       </div>
-      <p className="timestamp-note" style={{ marginTop: 6 }}>Each off-season runs September 1 to March 1. Click one to add it to the graphs (each off-season is its own line), again to take it off. Each player's graphs cover only the off-seasons he has tests in.</p>
+      {picked.length > 1 && onLayout && (
+        <div className="pill-tabs tr-season-layout" role="group" aria-label="How the off-seasons are drawn" style={{ marginTop: 8 }}>
+          <button type="button" className={`pill-tab ${layout !== "chrono" ? "active" : ""}`} aria-pressed={layout !== "chrono"} onClick={() => onLayout("overlay")} title="Each off-season is its own colored line, laid over the others by day of the off-season (Sep 1 to Mar 1)">Overlaid</button>
+          <button type="button" className={`pill-tab ${layout === "chrono" ? "active" : ""}`} aria-pressed={layout === "chrono"} onClick={() => onLayout("chrono")} title="The off-seasons one after another in date order, earliest first: one line and one trend line">Chronological</button>
+        </div>
+      )}
+      <p className="timestamp-note" style={{ marginTop: 6 }}>Each off-season runs September 1 to March 1. Click one to add it to the graphs, again to take it off. {picked.length > 1 ? (layout === "chrono" ? "Chronological: one line through the off-seasons picked, earliest first, with one trend line (a mark where each off-season starts). " : "Overlaid: each off-season is its own line, laid over the others by day of the off-season. ") : ""}Each player's graphs cover only the off-seasons he has tests in.</p>
     </div>
   );
 }
@@ -7217,13 +7225,13 @@ function SeasonTrendChart({ title, unit, rows, mkey, seasons, own }) {
 
 // The Team Report's performance graphs for one athlete over the off-seasons picked, with the off-seasons they
 // cover above them (only the ones he has tests in, so a newer player isn't stretched over seasons he wasn't here)
-function AthleteSeasonGraphs({ athleteId, seasons }) {
+function AthleteSeasonGraphs({ athleteId, seasons, layout }) {
   const own = isCubsOnlyAthlete(getPeople().find((a) => a.id === athleteId)) ? CUBS_CHART_COLOR : DST_CHART_COLOR;
   const allTests = window.AthleteStore.getForceTests(athleteId);
   if (!allTests.length) return <div className="empty-state">No force plate tests on file for this athlete yet.</div>;
   const pick = new Set(seasons);
   const tests = oneTestPerDay(allTests.filter((t) => pick.has(seasonOf(t.date)))).sort((a, b) => (a.date < b.date ? -1 : 1));
-  const have = [...new Set(tests.map((t) => seasonOf(t.date)))].sort((a, b) => b - a);
+  const have = [...new Set(tests.map((t) => seasonOf(t.date)))].sort((a, b) => a - b);
   const missing = seasons.filter((y) => !have.includes(y));
   const head = (
     <p className="tr-timeframe">
@@ -7238,6 +7246,22 @@ function AthleteSeasonGraphs({ athleteId, seasons }) {
     return p;
   }).sort((a, b) => a.x - b.x);
   const hasData = (m) => have.some((y) => rows.some((r) => typeof r[`${m.key}__${y}`] === "number" && isFinite(r[`${m.key}__${y}`])));
+  // Chronological (more than one off-season): the tests in date order as one line, with one trend line, and a
+  // mark at each later off-season's Sep 1
+  if (layout === "chrono" && have.length > 1) {
+    const data = tests.map((t) => { const p = { date: localDateMs(t.date) }; FORCE_KPI_METRICS.forEach((m) => { p[m.key] = m.getValue(t); }); return p; });
+    const starts = have.slice(1).map((y) => localDateMs(`${y}-09-01`));
+    const has = (m) => data.some((p) => typeof p[m.key] === "number" && isFinite(p[m.key]));
+    return (
+      <div>
+        {head}
+        <CmjSummary tests={tests} athleteId={athleteId} />
+        <div className="kpi-trend-grid">
+          {FORCE_KPI_METRICS.filter(has).map((m) => <MiniTrendChart key={m.key} title={m.label} unit={m.unit} data={data} dataKey={m.key} yearLines={starts} color={own} />)}
+        </div>
+      </div>
+    );
+  }
   return (
     <div>
       {head}
@@ -8009,7 +8033,7 @@ function TestingSummary({ athleteId, range, seasons }) { // seasons: the Team Re
   const pick = new Set(seasons || []);
   const shown = entries.filter((e) => e.kpiId && e.date && (seasons ? pick.has(seasonOf(e.date)) : (!from || e.date >= from) && (!to || e.date <= to)));
   // the off-seasons this athlete's results cover, above the table
-  const have = seasons ? [...new Set(shown.map((e) => seasonOf(e.date)))].sort((a, b) => b - a) : [];
+  const have = seasons ? [...new Set(shown.map((e) => seasonOf(e.date)))].sort((a, b) => a - b) : [];
   const head = seasons && have.length ? <p className="tr-timeframe"><b>{seasonsText(have)}</b>{seasons.length > have.length ? <span> · no results in {seasons.filter((y) => !have.includes(y)).map(seasonLabel).join(", ")}</span> : null}</p> : null;
   if (!shown.length) return <div className="empty-state">No testing results ({seasons ? (seasons.length === 1 ? `${seasonLabel(seasons[0])} off-season` : `off-seasons ${seasons.map(seasonLabel).join(", ")}`) : rangeLabel(range)}).</div>;
   const num = (v) => { const x = parseFloat(v); return Number.isFinite(x) ? x : null; };
@@ -10301,6 +10325,9 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
   React.useEffect(() => { window.scrollTo(0, 0); }, [selectedTeam]);
   // the off-seasons on each athlete's graphs (SeasonPicker): this off-season to start
   const [seasons, setSeasons] = useState(() => [currentSeasonYear()]);
+  // Overlaid (a line per off-season, by day of the off-season) or Chronological (one line, earliest first), remembered
+  const [seasonLayout, setSeasonLayout] = useState(() => { try { return localStorage.getItem("trSeasonLayout") === "chrono" ? "chrono" : "overlay"; } catch (e) { return "overlay"; } });
+  const pickSeasonLayout = (v) => { setSeasonLayout(v); try { localStorage.setItem("trSeasonLayout", v); } catch (e) { /* private mode */ } };
   // Throwing & bullpens on each player sheet (bullpens, velocity log, throwing program), remembered on this computer
   const [showThrowing, setShowThrowing] = useState(() => { try { return localStorage.getItem("trShowThrowing") === "1"; } catch (e) { return false; } });
   const toggleThrowing = () => setShowThrowing((v) => { try { localStorage.setItem("trShowThrowing", v ? "0" : "1"); } catch (e) { /* private mode */ } return !v; });
@@ -10334,12 +10361,12 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
   const [leftOff, setLeftOff] = useState(() => new Set());
   React.useEffect(() => { setLeftOff(new Set()); }, [selectedTeam]);
   const shownRows = rows.filter((r) => !leftOff.has(String(r.athlete.id)));
-  // every off-season the players on the report have force plate tests in, this one first
+  // every off-season the players on the report have force plate tests in, earliest first (this one last)
   const seasonOptions = (() => {
     const cur = currentSeasonYear();
     let first = cur;
     shownRows.forEach(({ athlete }) => (window.AthleteStore.getForceTests(athlete.id) || []).forEach((t) => { const y = t.date ? seasonOf(t.date) : null; if (y != null && y < first) first = y; }));
-    return Array.from({ length: cur - first + 1 }, (_, i) => cur - i);
+    return Array.from({ length: cur - first + 1 }, (_, i) => first + i);
   })();
   const toggleOnReport = (id) => setLeftOff((s) => { const n = new Set(s); const k = String(id); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
@@ -10494,7 +10521,7 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
               </div>
             </div>
           )}
-          <SeasonPicker options={seasonOptions} picked={seasons} onChange={setSeasons} />
+          <SeasonPicker options={seasonOptions} picked={seasons} onChange={setSeasons} layout={seasonLayout} onLayout={pickSeasonLayout} />
           <div className="no-print pill-tabs" role="group" aria-label="What's on each player sheet" style={{ marginTop: -6, marginBottom: 14 }}>
             <button type="button" className={`pill-tab ${showThrowing ? "active" : ""}`} aria-pressed={showThrowing} onClick={toggleThrowing} title="Adds each player's bullpens (velo, pitches, video), velocity log and throwing program to his sheet">
               {showThrowing ? "✓ " : "+ "}Throwing &amp; bullpens
@@ -10534,7 +10561,7 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
 
                   <div className="panel report-section">
                     <h2>Performance Metrics</h2>
-                    <AthleteSeasonGraphs athleteId={athlete.id} seasons={seasons} />
+                    <AthleteSeasonGraphs athleteId={athlete.id} seasons={seasons} layout={seasonLayout} />
                   </div>
 
                   <div className="panel report-section">
