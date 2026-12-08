@@ -102,6 +102,8 @@
   function mountQueue(box) {
     let pitchers = null, stopped = false, working = null, wake = null;
     const entries = []; // each pitcher's: see blank()
+    // where it was when the page last went away mid-step (Safari reloading a page that ran out of memory), within the hour
+    let reloaded = (() => { try { const r = JSON.parse(localStorage.getItem("bpaLastStep") || "null"); localStorage.removeItem("bpaLastStep"); return r && Date.now() - r.at < 3600000 ? r : null; } catch (err) { return null; } })();
     const exp = { layout: window.VideoExport && window.VideoExport.isPhone() ? "vertical" : "horizontal", title: true, plot: true, rate: 1, auto: false };
     const blank = () => ({
       id: uid(), p: null, sessions: null, session: null, fresh: false, file: null, url: null, scan: null, cut: null, clips: null,
@@ -109,26 +111,45 @@
     });
     const awake = async (on) => { try { if (on && !wake && navigator.wakeLock) wake = await navigator.wakeLock.request("screen"); else if (!on && wake) { await wake.release(); wake = null; } } catch (e) { wake = null; } };
     const thrown = (e) => (e.session ? (e.session.pitches || []).slice().sort((a, b) => a.no - b.no) : []);
-    const clipsFrom = (e, segs) => { const out = {}; thrown(e).forEach((q, i) => { const s = segs[i]; if (s) out[q.no] = { f: 0, start: Math.round(s.start * 1000) / 1000, end: Math.round(s.end * 1000) / 1000 }; }); return out; };
+    // the clips found, in order onto the pitches in order (extra clips kept as spares, to line up in Check the clips)
+    const clipsFrom = (e, segs) => { const r = BC().clipsOfSegs(e.session, segs); e.spare = r.spare; return r.clips; };
     const filePick = (accept, label, on, primary, disabled) => {
       const input = el("input", { type: "file", accept, hidden: true, onchange: (ev) => { const f = ev.target.files && ev.target.files[0]; ev.target.value = ""; if (f) on(f); } });
       return el("span", null, input, el("button", { type: "button", class: `bpa-btn${primary ? " primary" : ""}`, disabled, onclick: () => input.click() }, label));
     };
     // what an entry is waiting for, or doing
     const needs = (e) => (!e.p ? "Pick the pitcher" : !e.session ? "Choose his report" : !e.file ? "Choose the video" : "");
+    // The whole way to the finished video, step by step: the ones done, the one going (with its own progress), and
+    // the ones left. e.step is the step working now (set as each starts); the overall bar is the steps done plus this
+    // one's share. (Check the clips is the coach's own step: done once the clips have been looked at.)
+    const STEPS = ["Find the pitches", "Find each leg lift and release", "Upload the video", "Check the clips", "Make the video", "Save it to Drive"];
+    const stepDone = (e, k) => {
+      if (working === e && e.step != null) return k < e.step;
+      if (k <= 2) return !!e.uploaded;
+      if (k === 3) return !!(e.checked || e.made);
+      return !!e.made;
+    };
+    const overall = (e) => (working === e && e.step != null ? (e.step + Math.min(1, e.f || 0)) / STEPS.length : STEPS.filter((s, k) => stepDone(e, k)).length / STEPS.length);
+    const stepText = (e) => (working === e && e.step != null ? `Step ${e.step + 1} of ${STEPS.length} · ${e.stage} ${Math.round((e.f || 0) * 100)}%` : "");
+    const stepper = (e) => el("ol", { class: "bpa-steps" }, STEPS.map((s, k) => el("li", { class: stepDone(e, k) ? "done" : working === e && e.step === k ? "now" : "" }, el("b", null, stepDone(e, k) ? "✓" : k + 1), s)));
     const status = (e) => {
-      if (e.err) return el("p", { class: "bpa-err" }, e.err);
-      if (working === e && e.stage) return el("div", { class: "bpa-busy", role: "status" }, el("progress", { max: 1, value: e.f || 0 }), el("span", null, `${e.stage} ${Math.round((e.f || 0) * 100)}%`),
+      if (e.err) return el("div", null, e.file ? stepper(e) : null, el("p", { class: "bpa-err" }, e.err));
+      if (working === e && e.stage) return el("div", { class: "bpa-busy", role: "status" },
+        e.step != null ? stepper(e) : null,
+        el("progress", { max: 1, value: e.step != null ? overall(e) : e.f || 0 }), el("span", { class: "bpa-busy-text" }, e.step != null ? stepText(e) : `${e.stage} ${Math.round((e.f || 0) * 100)}%`),
         el("button", { type: "button", class: "bpa-btn", onclick: () => { e.cancel = true; } }, "Stop"));
       if (needs(e)) return el("p", { class: "bpa-hint" }, `${needs(e)}.`);
-      if (!e.uploaded) return el("p", { class: "bpa-hint" }, working ? "Waiting its turn." : "Ready to go.");
-      const have = Object.keys(e.clips || {}).length;
-      return el("p", { class: have < thrown(e).length ? "bpa-warn" : "bpa-done" }, `Saved: ${have} of ${thrown(e).length} pitches have a clip, the video's in ${e.where || "Google Drive"}.${e.cut && e.cut.segs.some((s) => !s.found) ? ` ${e.cut.segs.filter((s) => !s.found).length} cut around the motion (he wasn't clear in the picture).` : ""}`);
+      if (!e.uploaded) return el("div", null, stepper(e), el("p", { class: "bpa-hint" }, working ? "Waiting its turn." : "Ready to go."));
+      const have = Object.keys(e.clips || {}).length, spare = (e.spare || []).length;
+      const left = STEPS.filter((s, k) => !stepDone(e, k)).length;
+      return el("div", null, stepper(e), el("progress", { class: "bpa-overall", max: 1, value: overall(e) }),
+        el("p", { class: have < thrown(e).length ? "bpa-warn" : "bpa-done" }, `${left ? `${left} step${left === 1 ? "" : "s"} left to the finished video. ` : "Done. "}Saved: ${have} of ${thrown(e).length} pitches have a clip${spare ? `, ${spare} spare clip${spare === 1 ? "" : "s"} with no pitch` : ""}, the video's in ${e.where || "Google Drive"}.${e.cut && e.cut.segs.some((s) => !s.found) ? ` ${e.cut.segs.filter((s) => !s.found).length} cut around the motion (he wasn't clear in the picture).` : ""}`));
     };
 
     function render() {
       const parts = [el("h2", null, "Bullpen Video ", el("small", null, "a queue of pitchers"))];
       parts.push(el("p", { class: "bpa-hint" }, "Add a pitcher, his TrackMan report and one video of his whole bullpen (a phone on a tripod, normal speed), then the next. They're worked through one at a time: each pitch's clip from the top of the leg lift to 0.6 s after the ball gets there, the video into Google Drive, the clips onto his bullpen. Keep this page open (on a phone, the screen on and the page in front) until it's done."));
+      if (reloaded) parts.push(el("p", { class: "bpa-warn" }, `The page reloaded while it was on step ${reloaded.step != null ? `${reloaded.step + 1} of 6, ` : ""}${(reloaded.stage || "").replace(/…$/, "")}${reloaded.who ? ` for ${reloaded.who}` : ""}: the phone most likely ran out of memory. Add him again; if it stops at the same step, close the other apps and Safari tabs first, or do that step on a computer.`, " ", el("button", { type: "button", class: "bpa-btn", onclick: () => { reloaded = null; render(); } }, "OK")));
       entries.forEach((e, i) => parts.push(card(e, i)));
       parts.push(el("div", { class: "bpa-row" },
         el("button", { type: "button", class: "bpa-btn primary", onclick: () => { entries.push(blank()); render(); } }, entries.length ? "+ Add another pitcher" : "+ Add a pitcher")));
@@ -196,7 +217,7 @@
       if (e.uploaded) {
         const VE = window.VideoExport;
         kids.push(el("div", { class: "bpa-row" },
-          el("button", { type: "button", class: `bpa-btn${e.open === "match" ? " on" : ""}`, onclick: () => { e.open = e.open === "match" ? "" : "match"; render(); } }, "Check the clips"),
+          el("button", { type: "button", class: `bpa-btn${e.open === "match" ? " on" : ""}`, onclick: () => { e.open = e.open === "match" ? "" : "match"; if (e.open) e.checked = true; render(); } }, "Check the clips"),
           VE && VE.supported() ? (e.made ? el("button", { type: "button", class: `bpa-btn${e.made.tap ? " primary" : ""}`, onclick: async () => { const how = await VE.download(e.made.blob, e.made.name, { share: VE.isPhone() }); if (how !== "tap") { e.made.tap = false; e.made.files = how === "files"; } e.made.said = VE.shareError(); render(); } }, VE.isPhone() ? "Save to camera roll" : "Download again")
             : e.wantVideo ? el("span", { class: "bpa-hint" }, working === e ? "" : "Video: waiting its turn")
               : el("button", { type: "button", class: "bpa-btn", onclick: () => { e.wantVideo = true; pump(); render(); } }, "Make the video")) : null,
@@ -210,7 +231,7 @@
           // mounted once and kept (its undo history and player with it) however often the page is drawn again
           if (!e.holder) {
             e.holder = el("div", { class: "bpa-match" });
-            e.matcher = BC().matchClips(e.holder, { session: { ...e.session, video: { files: [{ url: e.url }], clips: e.clips } }, src: e.url, onChange: (clips) => { e.clips = clips; const had = e.made; e.made = null; saveClips(e); if (had) render(); } });
+            e.matcher = BC().matchClips(e.holder, { session: { ...e.session, video: { files: [{ url: e.url }], clips: e.clips, spare: e.spare || [] } }, src: e.url, onChange: (clips, spare) => { e.clips = clips; e.spare = spare; const had = e.made; e.made = null; saveClips(e); if (had) render(); } });
           }
           kids.push(e.holder);
         } else if (e.matcher) { e.matcher.destroy(); e.matcher = null; e.holder = null; }
@@ -238,7 +259,7 @@
     // file on this device (it should be the same size), or brought down from Drive.
     function useOnFile(e) {
       const v = e.session.video, f0 = v.files[0];
-      e.uploaded = true; e.reused = true; e.err = ""; e.clips = { ...v.clips }; e.where = f0.drive ? "Google Drive" : "the dashboard's storage"; e.link = f0.link || "";
+      e.uploaded = true; e.reused = true; e.err = ""; e.clips = { ...v.clips }; e.spare = [...(v.spare || [])]; e.where = f0.drive ? "Google Drive" : "the dashboard's storage"; e.link = f0.link || "";
       if (!e.link && f0.drive) BC().shareLink(f0).then((l) => { e.link = l; e.session = { ...e.session, video: { ...e.session.video, files: [{ ...f0, link: l }] } }; data.save(e.session).catch(() => {}); render(); }, () => {});
     }
     function reuse(e, f) {
@@ -295,25 +316,34 @@
         if ((err && err.message) === "cancelled") { next.err = "Stopped. Choose the video again to start it over."; next.file = null; next.wantVideo = false; }
         else next.err = (err && err.message) || String(err);
       }
-      next.stage = ""; working = null; render();
+      next.stage = ""; next.step = null; working = null; crumb(null); render();
       setTimeout(pump, 50);
     }
     // (Stop takes effect between the steps, and within finding the leg lifts and making the video)
     const progress = (e, stage) => (x) => { e.stage = stage; e.f = x; paint(e); };
     // just the progress bar, not the whole page, while it works
-    const paint = (e) => { const b = box.querySelector(".bpa-step.working .bpa-busy"); if (!b) { render(); return; } b.querySelector("progress").value = e.f || 0; b.querySelector("span").textContent = `${e.stage} ${Math.round((e.f || 0) * 100)}%`; };
+    const paint = (e) => {
+      const b = box.querySelector(".bpa-step.working .bpa-busy");
+      if (!b || (e.step != null && !b.querySelector(`.bpa-steps li:nth-child(${e.step + 1}).now`))) { render(); return; } // (a new step: the list redrawn)
+      b.querySelector("progress").value = e.step != null ? overall(e) : e.f || 0;
+      b.querySelector(".bpa-busy-text").textContent = e.step != null ? stepText(e) : `${e.stage} ${Math.round((e.f || 0) * 100)}%`;
+    };
+    // which step is going, kept on this device as it starts: if the phone runs out of memory and Safari reloads the page,
+    // the queue says where it was when it comes back
+    const crumb = (e) => { try { if (e) localStorage.setItem("bpaLastStep", JSON.stringify({ who: e.p ? e.p.name : "", step: e.step, stage: e.stage, at: Date.now() })); else localStorage.removeItem("bpaLastStep"); } catch (err) { /* not kept */ } };
+    const startStep = (e, k, stage) => { e.step = k; e.stage = stage; e.f = 0; crumb(e); render(); };
     async function process(e) {
-      e.stage = "Finding the pitches…"; e.f = 0; render();
+      startStep(e, 0, "Finding the pitches…");
       if (!e.scan) e.scan = await BC().scanVideo(e.file, progress(e, "Finding the pitches…"));
       if (e.cancel) throw new Error("cancelled");
-      e.stage = "Finding each leg lift and release…"; e.f = 0; render();
+      startStep(e, 1, "Finding each leg lift and release…");
       e.cut = await BC().cueClips(e.file, e.scan, thrown(e), { onProgress: progress(e, "Finding each leg lift and release…"), cancelled: () => e.cancel });
       e.clips = clipsFrom(e, e.cut.segs);
       const where = (await BC().useDrive()) ? "Google Drive" : "the dashboard's storage";
-      e.stage = `Uploading ${BC().mb(e.file.size)} to ${where}…`; e.f = 0; render();
+      startStep(e, 2, `Uploading ${BC().mb(e.file.size)} to ${where}…`);
       const stored = await BC().upload(e.file, e.p, e.session.id, progress(e, `Uploading ${BC().mb(e.file.size)} to ${where}…`));
       const old = e.session.video;
-      const rec = { ...e.session, video: { files: [stored], clips: e.clips, camera: "phone", cued: true, addedAt: new Date().toISOString(), addedBy: await data.me() } };
+      const rec = { ...e.session, video: { files: [stored], clips: e.clips, spare: e.spare || [], camera: "phone", cued: true, addedAt: new Date().toISOString(), addedBy: await data.me() } };
       try { await data.save(rec); } catch (err) { BC().removeFiles({ files: [stored] }); throw err; }
       if (old && old.files && old.files.length) BC().removeFiles(old);
       e.session = rec; e.uploaded = true; e.where = where; e.link = stored.link || "";
@@ -323,11 +353,11 @@
     // a change in the matching, saved a moment after the last one
     function saveClips(e) {
       clearTimeout(e.saveTimer);
-      e.saveTimer = setTimeout(() => { e.session = { ...e.session, video: { ...e.session.video, clips: e.clips } }; data.save(e.session).catch((err) => { e.err = err.message; render(); }); }, 600);
+      e.saveTimer = setTimeout(() => { e.session = { ...e.session, video: { ...e.session.video, clips: e.clips, spare: e.spare || [] } }; data.save(e.session).catch((err) => { e.err = err.message; render(); }); }, 600);
     }
     async function makeVideo(e) {
       const VE = window.VideoExport;
-      e.stage = "Making the video…"; e.f = 0; render();
+      startStep(e, 4, "Making the video…");
       const live = thrown(e).filter((q) => !q.removed && e.clips[q.no]);
       if (!live.length) throw new Error("No pitch has a clip to put in the video.");
       const local = { ...e.session, video: { files: [{ url: e.url }], clips: e.clips } };
@@ -341,6 +371,7 @@
       // kept in his Drive folder (shared by link) and on his bullpen before anything else, so it's saved however the
       // phone's own save goes
       const where = (await BC().useDrive()) ? "Google Drive" : "the dashboard's storage";
+      startStep(e, 5, `Saving the video to ${where}…`);
       const madeList = await BC().saveMade(blob, name, e.p, e.session, exp.layout, progress(e, `Saving the video to ${where}…`));
       e.session = { ...e.session, video: { ...e.session.video, made: madeList } };
       await data.save(e.session);

@@ -75,7 +75,8 @@
       setMsg("");
       if (!files.length) return;
       if (files.length > 1 || nos.length <= 1) { setPlan({ kind: "many", files: files.sort(byName) }); return; }
-      const finding = camera === "phone" ? "Finding the pitches" : "Finding the cuts";
+      const steps = camera === "phone" ? 3 : 2; // (finding them, the leg lifts on a phone video, then uploading)
+      const finding = `Step 1 of ${steps} · ${camera === "phone" ? "Finding the pitches" : "Finding the cuts"}`;
       setBusy(`${finding}… 0%`);
       try {
         const scan = await scanVideo(files[0], (p) => setBusy(`${finding}… ${Math.round(p * 100)}%`));
@@ -83,8 +84,8 @@
         let cued = null;
         if (camera === "phone") {
           const thrown = (session.pitches || []).slice().sort((a, b) => a.no - b.no);
-          setBusy("Finding each leg lift and release… 0%");
-          cued = await cueClips(files[0], scan, thrown, { onProgress: (p) => setBusy(`Finding each leg lift and release… ${Math.round(p * 100)}%`) }).then((c) => ({ ...c, n: thrown.length, clear: 99 }), () => null);
+          setBusy(`Step 2 of ${steps} · Finding each leg lift and release… 0%`);
+          cued = await cueClips(files[0], scan, thrown, { onProgress: (p) => setBusy(`Step 2 of ${steps} · Finding each leg lift and release… ${Math.round(p * 100)}%`) }).then((c) => ({ ...c, n: thrown.length, clear: 99 }), () => null);
         }
         setPlan({ kind: "one", file: files[0], scan, n: nos.length, cued });
       } catch (err) { setMsg(err.message || String(err)); }
@@ -95,9 +96,11 @@
     const clipsFor = (files) => {
       const clips = {};
       if (plan.kind === "many") nos.forEach((n, i) => { if (i < files.length) clips[n] = { f: i }; });
-      else nos.forEach((n, i) => { const s = split.segs[i]; if (s) clips[n] = { f: 0, start: Math.round(s.start * 1000) / 1000, end: Math.round(s.end * 1000) / 1000 }; });
+      else return window.BullpenCut.clipsOfSegs(session, split.segs).clips;
       return clips;
     };
+    // the clips found past the last pitch (more found than the report has): kept, to line up in Match clips to pitches
+    const spareFor = () => (plan && plan.kind === "one" ? window.BullpenCut.clipsOfSegs(session, split.segs).spare : []);
     // Export without uploading: the video stays on this device, read from the file chosen (any size), only for
     // making the MP4; nothing is added to the bullpen
     const [local, setLocal] = useState(null);
@@ -112,7 +115,7 @@
       try {
         for (let i = 0; i < files.length; i++) {
           const where = (await useDrive()) ? " to Google Drive" : "";
-          const label = files.length > 1 ? `Uploading ${i + 1} of ${files.length}${where}` : `Uploading ${mb(files[0].size)}${where}`;
+          const label = files.length > 1 ? `Uploading ${i + 1} of ${files.length}${where}` : `${plan.kind === "one" ? `Last step (${camera === "phone" ? 3 : 2} of ${camera === "phone" ? 3 : 2}) · ` : ""}Uploading ${mb(files[0].size)}${where}`;
           setBusy(`${label}…`);
           stored.push(await upload(files[i], athlete, session.id, (f) => setBusy(`${label}… ${Math.round(f * 100)}%`)));
         }
@@ -121,12 +124,12 @@
         setBusy(""); setMsg(err.message || String(err));
         return;
       }
-      const clips = clipsFor(stored);
+      const clips = clipsFor(stored), spare = spareFor();
       const old = video;
-      onSave({ files: stored, clips, camera, addedAt: new Date().toISOString(), addedBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "" });
+      onSave({ files: stored, clips, spare, camera, addedAt: new Date().toISOString(), addedBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "" });
       if (old) removeFiles(old);
       setPlan(null); setBusy("");
-      setMsg(`Video added: ${Object.keys(clips).length} of ${nos.length} pitches have a clip. Click 🎥 on a pitch to watch it.`);
+      setMsg(`Video added: ${Object.keys(clips).length} of ${nos.length} pitches have a clip${spare.length ? `, and ${spare.length} more clip${spare.length === 1 ? " was" : "s were"} found than pitches (kept as spares)` : ""}. ${spare.length || Object.keys(clips).length < nos.length ? "Use Match clips to pitches to line them up." : "Click 🎥 on a pitch to watch it."}`);
     };
     const drop = async () => {
       const ok = await window.askConfirm({ title: "Remove this bullpen's video?", text: "The clips are deleted from storage. The pitches and their numbers stay.", ok: "Remove video", danger: true });
@@ -152,7 +155,7 @@
         {video && video.files.length === 1 && nos.length > 1 && !plan && !busy && <button type="button" className="btn btn-secondary" title="The clips beside the pitches, to move, delete or put gaps in, with undo" onClick={() => setMatching(true)}>Match clips to pitches</button>}
         {video && !plan && !busy && (video.made || []).some((m) => m.link) && <span className="timestamp-note">Made: {(video.made || []).filter((m) => m.link).map((m, i) => <React.Fragment key={m.drive || i}>{i ? " · " : ""}<a href={m.link} target="_blank" rel="noopener">{m.layout === "vertical" ? "vertical" : "horizontal"} video</a></React.Fragment>)} (in Drive)</span>}
         {exporting && <ExportDialog session={session} athlete={athlete} onMade={(made) => onSave({ ...video, made })} onClose={() => setExporting(false)} />}
-        {matching && <ClipMatcher session={session} onSave={(clips) => { onSave({ ...video, clips }); setMsg(`Matching saved: ${Object.keys(clips).length} of ${nos.length} pitches have a clip.`); }} onClose={() => setMatching(false)} />}
+        {matching && <ClipMatcher session={session} onSave={(clips, spare) => { onSave({ ...video, clips, spare }); setMsg(`Matching saved: ${Object.keys(clips).length} of ${nos.length} pitches have a clip${spare.length ? `, ${spare.length} spare clip${spare.length === 1 ? "" : "s"} with no pitch` : ""}.`); }} onClose={() => setMatching(false)} />}
         <input ref={fileRef} type="file" accept="video/*,.mov,.mp4,.m4v" multiple hidden onChange={pick} />
         {busy && <span className="assess-row-note" role="status">{busy}</span>}
         {msg && !busy && <span className="assess-row-note" role="status">{msg}</span>}
@@ -339,7 +342,7 @@
       let off = false, inst = null;
       linkOf(session.video.files[0]).then((src) => {
         if (off || !ref.current) return;
-        inst = window.BullpenCut.matchClips(ref.current, { session, src, onSave: (clips) => { onSave(clips); onClose(); }, onCancel: onClose });
+        inst = window.BullpenCut.matchClips(ref.current, { session, src, onSave: (clips, spare) => { onSave(clips, spare); onClose(); }, onCancel: onClose });
       }, (e) => { if (!off) setErr(e.message || String(e)); });
       return () => { off = true; if (inst) inst.destroy(); };
     }, []); // eslint-disable-line
@@ -432,7 +435,7 @@
                 <button type="button" className="bp-mod-btn" onClick={() => setMatching(true)}>Match clips to pitches</button>
               </span>
             )}
-            {matching && <ClipMatcher session={session} onSave={(clips) => onChange({ ...session.video, clips })} onClose={() => setMatching(false)} />}
+            {matching && <ClipMatcher session={session} onSave={(clips, spare) => onChange({ ...session.video, clips, spare })} onClose={() => setMatching(false)} />}
           </div>
           <p className="timestamp-note">← → step through the pitches with video, , and . step a frame, Esc closes.</p>
         </div>

@@ -266,19 +266,30 @@
   // keeps a clip around the motion instead (1.5 s before it to 1 s after).
   const TASKS = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
   const POSE = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task";
+  // (a phone: the lite model on the CPU, at a smaller size, and let go of once the cutting's done. The full model on
+  // the GPU with the long video open ran an iPhone out of memory, and Safari reloaded the page partway through.)
+  const POSE_LITE = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+  const onPhone = () => /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "") || (/Macintosh/.test(navigator.userAgent || "") && navigator.maxTouchPoints > 1);
   let poseP = null;
   function poseModel() {
     if (!poseP) {
+      const phone = onPhone();
       poseP = (async () => {
         const vision = await import(`${TASKS}/vision_bundle.mjs`);
         const files = await vision.FilesetResolver.forVisionTasks(`${TASKS}/wasm`);
-        for (const delegate of ["GPU", "CPU"]) {
-          try { return await vision.PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: POSE, delegate }, runningMode: "IMAGE", numPoses: 1, minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4 }); } catch (e) { /* the next way */ }
+        for (const delegate of phone ? ["CPU", "GPU"] : ["GPU", "CPU"]) {
+          try { return await vision.PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: phone ? POSE_LITE : POSE, delegate }, runningMode: "IMAGE", numPoses: 1, minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4 }); } catch (e) { /* the next way */ }
         }
         throw new Error("Couldn't load the pose model. Check the connection and try again.");
       })().catch((e) => { poseP = null; throw e; });
     }
     return poseP;
+  }
+  // frees the pose model's memory (a phone, once a video's clips are found)
+  async function freePose() {
+    const p = poseP;
+    poseP = null;
+    if (p) { try { (await p).close(); } catch (e) { /* already gone */ } }
   }
   const seekTo = (v, t) => new Promise((ok) => {
     const done = () => { clearTimeout(timer); v.removeEventListener("seeked", done); ok(); };
@@ -345,7 +356,7 @@
     const n = pitches.length;
     if (!n) return { segs: [], seems: 0 };
     const gap = Math.max(3, Math.min(8, (scan.dur / n) * 0.5));
-    const moments = busiest(scan, n + Math.max(3, Math.ceil(n * 0.2)), gap).sort((a, b) => a.t - b.t);
+    const moments = busiest(scan, n + Math.max(4, Math.ceil(n * 0.4)), gap).sort((a, b) => a.t - b.t); // (room for more deliveries than pitches)
     const lm = await poseModel();
     const url = typeof file === "string" ? file : URL.createObjectURL(file);
     const v = document.createElement("video");
@@ -356,7 +367,7 @@
     v.src = url;
     try {
       await openForReading(v);
-      const W = 640, H = Math.round((640 * v.videoHeight) / Math.max(1, v.videoWidth)), cv = document.createElement("canvas");
+      const W = onPhone() ? 416 : 640, H = Math.round((W * v.videoHeight) / Math.max(1, v.videoWidth)), cv = document.createElement("canvas");
       cv.width = W; cv.height = H;
       const g = cv.getContext("2d");
       const STEP = 1 / 12, per = Math.round(3.4 / STEP) + 1;
@@ -376,30 +387,39 @@
         const d = readDelivery(frames);
         found.push(d ? { ...d, t: m.t, m: m.m } : { t: m.t, m: m.m, score: null });
       }
-      // one per pitch: the likeliest, the same release seen from two moments counted once
+      // Every delivery found, however many that is (more than the report's pitches, or fewer: the matching sorts
+      // them out): the same release seen from two moments counted once, and only moments with a hand about as quick
+      // as the pitches' (not a walk back to the rubber or a toss back to the catcher)
       const real = found.filter((f) => f.score != null).sort((a, b) => b.score - a.score);
-      const kept = [];
-      real.forEach((f) => { if (kept.length < n && kept.every((q) => Math.abs(q.release - f.release) > 1.5)) kept.push(f); });
-      // too few found: the busiest of the rest, kept around their motion
-      found.filter((f) => f.score == null).sort((a, b) => b.m - a.m).forEach((f) => { if (kept.length < n && kept.every((q) => Math.abs((q.release != null ? q.release : q.t) - f.t) > 1.5)) kept.push(f); });
+      const deliveries = [];
+      real.forEach((f) => { if (deliveries.every((q) => Math.abs(q.release - f.release) > 1.5)) deliveries.push(f); });
+      const top = deliveries.slice(0, Math.max(1, Math.min(n, deliveries.length)));
+      const typical = top.length ? top[top.length >> 1].score : 0;
+      const kept = deliveries.filter((f) => f.score >= typical * 0.45);
+      // he was hardly found (the camera's angle, the light): the busiest of the rest, kept around their motion
+      if (kept.length < n * 0.5) found.filter((f) => f.score == null).sort((a, b) => b.m - a.m).forEach((f) => { if (kept.length < n && kept.every((q) => Math.abs((q.release != null ? q.release : q.t) - f.t) > 1.5)) kept.push(f); });
       kept.sort((a, b) => (a.release != null ? a.release : a.t) - (b.release != null ? b.release : b.t));
       const segs = kept.map((f, i) => (f.score != null
-        ? { start: Math.max(0, f.lift), end: Math.min(scan.dur, f.release + flightOf(pitches[i]) + tail), found: true }
+        ? { start: Math.max(0, f.lift), end: Math.min(scan.dur, f.release + flightOf(pitches[Math.min(i, n - 1)]) + tail), found: true }
         : { start: Math.max(0, f.t - 1.5), end: Math.min(scan.dur, f.t + 1), found: false }));
-      return { segs, seems: real.length };
+      return { segs, seems: deliveries.length };
     } finally {
       v.removeAttribute("src"); v.load(); v.remove();
       if (typeof file !== "string") URL.revokeObjectURL(url);
+      if (onPhone()) await freePose();
     }
   }
 
   // ---- matching the clips to the pitches ----------------------------------------------------------------------------
   // The video's clips down the left in the order they were filmed, the report's pitches down the right in the order
-  // thrown, each row a pair. A clip can be moved up or down, deleted (the ones below move up), or a gap put above it
-  // (a pitch the video missed, so the clips below move down); Undo and Redo step back and forth through every change.
-  // Tap a clip to watch it, looping, in the player above.
-  //   matchClips(box, { session, src, onSave(clips), onCancel })  with Save and Cancel (the dashboard)
-  //   matchClips(box, { session, src, onChange(clips) })           every change passed on at once (the phone app)
+  // thrown, each row a pair. The pitches are what move: a pitch goes up or down a row (trading places with the one
+  // there), a gap goes above a pitch (a clip with no pitch: the pitches below move down), or a pitch comes out of the
+  // matching (no video for it: the pitches below move up; it stays in his bullpen). A clip can be deleted (not a
+  // pitch at all: the clips below move up) or have a gap put above it (a pitch the video missed). The two lists needn't
+  // be the same length: a clip left without a pitch is kept as a spare (video.spare), and a pitch without a clip just
+  // has no video. Undo and Redo step back and forth through every change. Tap a clip to watch it, looping, above.
+  //   matchClips(box, { session, src, onSave(clips, spare), onCancel })  with Save and Cancel (the dashboard)
+  //   matchClips(box, { session, src, onChange(clips, spare) })           every change passed on at once (the phone app)
   // src: the video to play the clips from (all of a session's clips are in its one video)
   function matchClips(box, { session, src, onSave, onCancel, onChange }) {
     const el = (tag, attrs, ...kids) => {
@@ -415,45 +435,78 @@
     };
     const clock = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
     const pitches = (session.pitches || []).slice().sort((a, b) => a.no - b.no);
+    const pitchOf = new Map(pitches.map((p) => [p.no, p]));
+    const order = new Map(pitches.map((p, i) => [p.no, i]));
     const given = (session.video && session.video.clips) || {};
-    let list = pitches.map((p) => (given[p.no] ? { ...given[p.no] } : null));
-    while (list.length && !list[list.length - 1]) list.pop();
-    let past = [], future = [], playing = null;
+    const spareGiven = (session.video && session.video.spare) || [];
     const keyOf = (c) => `${c.f || 0}:${c.start}`;
-    const clipsOut = () => { const out = {}; pitches.forEach((p, i) => { if (list[i]) out[p.no] = list[i]; }); return out; };
-    const commit = (next) => {
-      past.push(list); future = []; list = next;
-      while (list.length && !list[list.length - 1]) list.pop();
-      render();
-      if (onChange) onChange(clipsOut());
+    // the rows to start from: every clip in the order filmed with the pitch it's on (or none), and each pitch without a
+    // clip put in after the pitch before it
+    let state = (() => {
+      const all = [...Object.entries(given).filter(([no]) => pitchOf.has(Number(no))).map(([no, c]) => ({ c, no: Number(no) })), ...spareGiven.map((c) => ({ c, no: null }))]
+        .sort((a, b) => (a.c.f || 0) - (b.c.f || 0) || (a.c.start || 0) - (b.c.start || 0));
+      const cl = all.map((x) => x.c), pl = all.map((x) => x.no);
+      pitches.forEach((p) => {
+        if (pl.includes(p.no)) return;
+        let at = -1;
+        pl.forEach((no, i) => { if (no != null && order.get(no) < order.get(p.no)) at = i; });
+        cl.splice(at + 1, 0, null); pl.splice(at + 1, 0, p.no);
+      });
+      return { cl, pl };
+    })();
+    let past = [], future = [], playing = null;
+    const tidy = (s) => {
+      const cl = s.cl.slice(), pl = s.pl.slice();
+      while (cl.length && !cl[cl.length - 1]) cl.pop();
+      while (pl.length && pl[pl.length - 1] == null) pl.pop();
+      return { cl, pl };
     };
-    const undo = () => { if (!past.length) return; future.push(list); list = past.pop(); render(); if (onChange) onChange(clipsOut()); };
-    const redo = () => { if (!future.length) return; past.push(list); list = future.pop(); render(); if (onChange) onChange(clipsOut()); };
-    const move = (i, d) => { const j = i + d; if (j < 0 || j >= list.length) return; const n = list.slice(); [n[i], n[j]] = [n[j], n[i]]; commit(n); };
-    const drop = (i) => { const n = list.slice(); n.splice(i, 1); commit(n); };
-    const gap = (i) => { const n = list.slice(); n.splice(i, 0, null); commit(n); };
+    const out = () => {
+      const clips = {}, spare = [];
+      const rows = Math.max(state.cl.length, state.pl.length);
+      for (let i = 0; i < rows; i++) {
+        const c = state.cl[i], no = state.pl[i];
+        if (c && no != null) clips[no] = c;
+        else if (c) spare.push(c);
+      }
+      return { clips, spare };
+    };
+    const tell = () => { if (onChange) { const o = out(); onChange(o.clips, o.spare); } };
+    const commit = (next) => { past.push(state); future = []; state = tidy(next); render(); tell(); };
+    const undo = () => { if (!past.length) return; future.push(state); state = past.pop(); render(); tell(); };
+    const redo = () => { if (!future.length) return; past.push(state); state = future.pop(); render(); tell(); };
+    const edit = (fn) => { const s = { cl: state.cl.slice(), pl: state.pl.slice() }; fn(s); commit(s); };
+    const pad = (a, i) => { while (a.length <= i) a.push(null); };
+    // the pitches
+    const movePitch = (i, d) => edit((s) => { const j = i + d; if (j < 0) return; pad(s.pl, Math.max(i, j)); [s.pl[i], s.pl[j]] = [s.pl[j], s.pl[i]]; });
+    const gapPitch = (i) => edit((s) => { pad(s.pl, i); s.pl.splice(i, 0, null); });
+    const dropPitch = (i) => edit((s) => { s.pl.splice(i, 1); });
+    // the clips
+    const gapClip = (i) => edit((s) => { pad(s.cl, i); s.cl.splice(i, 0, null); });
+    const dropClip = (i) => edit((s) => { s.cl.splice(i, 1); });
 
     // the player: the clip tapped, looping
     const player = el("video", { class: "bpm-video", muted: true, playsinline: true, controls: true, preload: "auto", src });
     player.muted = true;
-    player.addEventListener("timeupdate", () => { if (playing && player.currentTime >= playing.end - 0.02) player.currentTime = playing.start; });
+    player.addEventListener("timeupdate", () => { if (playing && playing.end != null && player.currentTime >= playing.end - 0.02) player.currentTime = playing.start; });
     const play = (c) => {
       playing = c;
-      const go = () => { player.currentTime = c.start; player.play().catch(() => {}); };
+      const go = () => { player.currentTime = c.start || 0; player.play().catch(() => {}); };
       if (player.readyState >= 1) go(); else player.addEventListener("loadedmetadata", go, { once: true });
       render();
     };
     const caption = el("div", { class: "bpm-caption" });
 
-    // a still of each clip (about its release), made one at a time from a second copy of the video
+    // a still of each clip (about its release), made one at a time from a second copy of the video. Not on a phone:
+    // a second copy of a long video open at once is more than an iPhone has the memory for.
     const thumbs = new Map(), wanted = [];
     let thumbing = false;
-    const still = el("video", { muted: true, playsinline: true, preload: "auto", src, style: "position:fixed;left:-10000px;top:0;width:4px;height:4px;opacity:0;pointer-events:none" });
-    still.muted = true;
-    document.body.append(still);
-    const thumbAt = (c) => c.start + Math.min(1.1, (c.end - c.start) * 0.45);
+    const phone = onPhone();
+    const still = phone ? null : el("video", { muted: true, playsinline: true, preload: "auto", src, style: "position:fixed;left:-10000px;top:0;width:4px;height:4px;opacity:0;pointer-events:none" });
+    if (still) { still.muted = true; document.body.append(still); }
+    const thumbAt = (c) => (c.start || 0) + Math.min(1.1, ((c.end || 2) - (c.start || 0)) * 0.45);
     async function makeThumbs() {
-      if (thumbing) return;
+      if (thumbing || !still) return;
       thumbing = true;
       try {
         if (still.readyState < 1) await new Promise((ok) => { still.addEventListener("loadedmetadata", ok, { once: true }); setTimeout(ok, 15000); });
@@ -470,45 +523,54 @@
     }
 
     function render() {
-      const n = Math.max(list.length, pitches.length);
-      const have = pitches.filter((p, i) => list[i]).length, extra = list.slice(pitches.length).filter(Boolean).length;
-      const rows = [];
-      for (let i = 0; i < n; i++) {
-        const c = list[i], p = pitches[i];
-        if (c && !thumbs.has(keyOf(c)) && !wanted.some((w) => keyOf(w) === keyOf(c))) wanted.push(c);
+      const { cl, pl } = state;
+      const rows = Math.max(cl.length, pl.length);
+      const o = out();
+      const have = Object.keys(o.clips).length, spare = o.spare.length;
+      const btn = (label, title, onclick, disabled, cls = "") => el("button", { type: "button", class: `bpm-btn${cls}`, title, "aria-label": title, disabled, onclick }, label);
+      const list = [];
+      for (let i = 0; i < rows; i++) {
+        const c = cl[i], no = pl[i], p = no != null ? pitchOf.get(no) : null;
+        if (c && still && !thumbs.has(keyOf(c)) && !wanted.some((w) => keyOf(w) === keyOf(c))) wanted.push(c);
         const left = c
           ? el("div", { class: `bpm-clip${playing && keyOf(playing) === keyOf(c) ? " on" : ""}` },
-            el("button", { type: "button", class: "bpm-thumb", "aria-label": `Watch clip ${i + 1}`, onclick: () => play(c) }, el("img", { "data-k": keyOf(c), alt: "", src: thumbs.get(keyOf(c)) || null }), el("span", null, `${clock(c.start)} · ${(c.end - c.start).toFixed(1)} s`)),
+            el("button", { type: "button", class: "bpm-thumb", "aria-label": `Watch clip ${i + 1}`, onclick: () => play(c) }, still ? el("img", { "data-k": keyOf(c), alt: "", src: thumbs.get(keyOf(c)) || null }) : el("b", { class: "bpm-play" }, "▶"), el("span", null, c.start != null ? `${clock(c.start)} · ${((c.end || c.start) - c.start).toFixed(1)} s` : `Clip ${i + 1}`)),
             el("div", { class: "bpm-tools" },
-              el("button", { type: "button", class: "bpm-btn", title: "Move this clip up", "aria-label": `Move clip ${i + 1} up`, disabled: i === 0, onclick: () => move(i, -1) }, "↑"),
-              el("button", { type: "button", class: "bpm-btn", title: "Move this clip down", "aria-label": `Move clip ${i + 1} down`, disabled: i >= list.length - 1, onclick: () => move(i, 1) }, "↓"),
-              el("button", { type: "button", class: "bpm-btn", title: "Put a gap above this clip (a pitch the video missed): this one and the ones below move down", "aria-label": `Gap above clip ${i + 1}`, onclick: () => gap(i) }, "+ gap"),
-              el("button", { type: "button", class: "bpm-btn bpm-del", title: "Delete this clip (not a pitch in the report): the ones below move up", "aria-label": `Delete clip ${i + 1}`, onclick: () => drop(i) }, "✕")))
-          : el("div", { class: "bpm-clip bpm-none" }, el("span", null, i < list.length ? "No clip (a gap)" : "No clip"),
-            i < list.length ? el("div", { class: "bpm-tools" }, el("button", { type: "button", class: "bpm-btn bpm-del", title: "Take the gap out: the clips below move up", onclick: () => drop(i) }, "✕")) : null);
+              btn("+ gap", "Put a gap above this clip (a pitch the video missed): this clip and the ones below move down", () => gapClip(i)),
+              btn("✕", "Delete this clip (not a pitch): the clips below move up", () => dropClip(i), false, " bpm-del")))
+          : el("div", { class: "bpm-clip bpm-none" }, el("span", null, i < cl.length ? "No video (a gap)" : "No video"),
+            i < cl.length ? el("div", { class: "bpm-tools" }, btn("✕", "Take the gap out: the clips below move up", () => dropClip(i), false, " bpm-del")) : null);
         const right = p
-          ? el("div", { class: "bpm-pitch" }, el("b", null, `#${p.no}`), el("i", { style: `background:${colorOf(p.type)}` }), ` ${p.type || "Untagged"}`, p.speed != null ? el("small", null, ` ${Number(p.speed).toFixed(1)} mph`) : null, p.removed ? el("small", null, " (taken out)") : null)
-          : el("div", { class: "bpm-pitch bpm-extra" }, "No pitch here: an extra clip");
-        rows.push(el("div", { class: `bpm-row${c && !p ? " extra" : ""}` }, el("span", { class: "bpm-i" }, i + 1), left, right));
+          ? el("div", { class: "bpm-pitch" },
+            el("span", { class: "bpm-pitch-name" }, el("b", null, `#${p.no}`), el("i", { style: `background:${colorOf(p.type)}` }), ` ${p.type || "Untagged"}`, p.speed != null ? el("small", null, ` ${Number(p.speed).toFixed(1)} mph`) : null, p.removed ? el("small", null, " (taken out)") : null),
+            el("div", { class: "bpm-tools" },
+              btn("↑", `Move pitch #${p.no} up a row`, () => movePitch(i, -1), i === 0),
+              btn("↓", `Move pitch #${p.no} down a row`, () => movePitch(i, 1), i >= rows - 1),
+              btn("+ gap", `Put a gap above pitch #${p.no} (a clip that isn't a pitch in the report): this pitch and the ones below move down`, () => gapPitch(i)),
+              btn("✕", `Take pitch #${p.no} out of the matching (no video for it; it stays in his bullpen): the pitches below move up`, () => dropPitch(i), false, " bpm-del")))
+          : el("div", { class: "bpm-pitch bpm-extra" }, el("span", null, i < pl.length ? "No pitch (a gap)" : c ? "No pitch: a spare clip" : "No pitch"),
+            i < pl.length ? el("div", { class: "bpm-tools" }, btn("✕", "Take the gap out: the pitches below move up", () => dropPitch(i), false, " bpm-del")) : null);
+        list.push(el("div", { class: `bpm-row${c && !p ? " extra" : ""}` }, el("span", { class: "bpm-i" }, i + 1), left, right));
       }
-      const playIdx = playing ? list.findIndex((c) => c && keyOf(c) === keyOf(playing)) : -1;
-      caption.textContent = playIdx >= 0 ? `Clip ${playIdx + 1}${pitches[playIdx] ? `: pitch #${pitches[playIdx].no} ${pitches[playIdx].type || ""}${pitches[playIdx].speed != null ? `, ${Number(pitches[playIdx].speed).toFixed(1)} mph` : ""}` : ": no pitch (an extra clip)"}` : "Tap a clip to watch it.";
+      const playIdx = playing ? cl.findIndex((c) => c && keyOf(c) === keyOf(playing)) : -1;
+      const pp = playIdx >= 0 && pl[playIdx] != null ? pitchOf.get(pl[playIdx]) : null;
+      caption.textContent = playIdx >= 0 ? `Clip ${playIdx + 1}${pp ? `: pitch #${pp.no} ${pp.type || ""}${pp.speed != null ? `, ${Number(pp.speed).toFixed(1)} mph` : ""}` : ": no pitch (a spare clip)"}` : "Tap a clip to watch it.";
       box.replaceChildren(el("div", { class: "bpm" },
         el("div", { class: "bpm-stage" }, player, caption),
         el("div", { class: "bpm-bar" },
           el("button", { type: "button", class: "bpm-btn", disabled: !past.length, onclick: undo }, "↶ Undo"),
           el("button", { type: "button", class: "bpm-btn", disabled: !future.length, onclick: redo }, "↷ Redo"),
-          el("span", { class: "bpm-sum" }, `${have} of ${pitches.length} pitches have a clip${extra ? ` · ${extra} extra clip${extra === 1 ? "" : "s"} (no pitch: delete or move up)` : ""}`),
+          el("span", { class: "bpm-sum" }, `${have} of ${pitches.length} pitches have a clip${spare ? ` · ${spare} spare clip${spare === 1 ? "" : "s"} (no pitch: kept, not in the video)` : ""}`),
           onSave ? el("span", { class: "bpm-end" },
             onCancel ? el("button", { type: "button", class: "bpm-btn", onclick: () => { cleanup(); onCancel(); } }, "Cancel") : null,
-            el("button", { type: "button", class: "bpm-btn primary", disabled: !past.length, onclick: () => { cleanup(); onSave(clipsOut()); } }, "Save the matching")) : null),
-        el("div", { class: "bpm-head" }, el("span", null, ""), el("span", null, "Video (in the order filmed)"), el("span", null, "TrackMan (in the order thrown)")),
-        el("div", { class: "bpm-rows" }, rows)));
+            el("button", { type: "button", class: "bpm-btn primary", disabled: !past.length, onclick: () => { cleanup(); onSave(o.clips, o.spare); } }, "Save the matching")) : null),
+        el("div", { class: "bpm-head" }, el("span", null, ""), el("span", null, "Video (in the order filmed)"), el("span", null, "TrackMan (in the order thrown): move these to line up")),
+        el("div", { class: "bpm-rows" }, list)));
       makeThumbs();
     }
-    const cleanup = () => { still.removeAttribute("src"); still.load(); still.remove(); player.pause(); };
+    const cleanup = () => { if (still) { still.removeAttribute("src"); still.load(); still.remove(); } player.pause(); player.removeAttribute("src"); player.load(); };
     render();
-    return { destroy: cleanup, clips: clipsOut };
+    return { destroy: cleanup, clips: () => out().clips, spare: () => out().spare };
   }
 
   // ---- the video export's panel for one pitch (video_export.js) -------------------------------------------------------
@@ -549,5 +611,12 @@
     };
   }
 
-  window.BullpenCut = { matchClips, upload, saveMade, removeFiles, linkOf, fetchVideo, useDrive, shareLink, driveUpload, scanVideo, splitByMotion, cueClips, shiftClips, pitchSegment, colorOf, fmtDay, flightOf, mb };
+  // a long video's clips, in the order filmed, onto the pitches in the order thrown: the first clip on the first
+  // pitch and so on, the clips past the last pitch kept as spares (to line up in the matching). { clips, spare }
+  function clipsOfSegs(session, segs) {
+    const clips = {}, spare = [], nos = pitchNos(session), at = (s) => ({ f: 0, start: Math.round(s.start * 1000) / 1000, end: Math.round(s.end * 1000) / 1000 });
+    (segs || []).forEach((s, i) => { if (i < nos.length) clips[nos[i]] = at(s); else spare.push(at(s)); });
+    return { clips, spare };
+  }
+  window.BullpenCut = { matchClips, clipsOfSegs, upload, saveMade, removeFiles, linkOf, fetchVideo, useDrive, shareLink, driveUpload, scanVideo, splitByMotion, cueClips, shiftClips, pitchSegment, colorOf, fmtDay, flightOf, mb };
 })();

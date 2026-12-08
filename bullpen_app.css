@@ -95,3 +95,16 @@
 .mcq-item.failed .mcq-file::before { content: "! "; color: #f87171; }
 .mcq-hidden { position: fixed; left: -20000px; top: 0; width: 1200px; height: 900px; overflow: hidden; pointer-events: none; }
 .mcq-pill { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 999; max-width: calc(100vw - 32px); min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--accent, #c8102e); background: var(--panel, #161616); color: var(--text, #f2f2f2); font-size: 14px; font-weight: 600; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the steps to the finished video (bullpen_app.js), and the matching's play button when there are no stills (a phone) */
+.bpa-steps { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; }
+.bpa-steps li { display: inline-flex; align-items: center; gap: 4px; opacity: 0.55; }
+.bpa-steps li b { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid currentColor; font-size: 11px; }
+.bpa-steps li.done { opacity: 0.85; }
+.bpa-steps li.done b { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+.bpa-steps li.now { opacity: 1; font-weight: 700; }
+.bpa-steps li.now b { background: #a3122a; border-color: #a3122a; color: #fff; }
+.bpa-overall { width: 100%; height: 8px; }
+.bpm-play { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 32px; border-radius: 6px; background: #222; color: #fff; font-size: 12px; }
+.bpm-pitch-name { display: inline-flex; align-items: center; gap: 4px; }
+.bpm-pitch .bpm-tools { margin-left: auto; }
+@media (max-width: 600px) { .bpm-thumb .bpm-play + span { display: inline; } }
