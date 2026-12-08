@@ -6,12 +6,9 @@
 (function () {
   const { useState, useEffect, useRef } = React;
 
-  const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  const LEVELS = {
-    L: { name: "Low Intensity (L)", detail: "60-90ft, 50-60% RPE, 75% Max Velo", cls: "low" },
-    M: { name: "Medium Intensity (M)", detail: "90-120ft, 60-75% RPE, 85% Max Velo", cls: "med" },
-    H: { name: "High Intensity (H)", detail: "120+ft, 80-100% RPE, 90%+ Max Velo", cls: "high" },
-  };
+  // the maths (throws from a day's text, weekly load, the two ACRs, logged throws against the drills) and the
+  // read-only overview are shared with the athlete app and the PDF: throwing_acr.js (loaded before this file)
+  const { DAYS, LEVELS, label, DEFAULT_WEIGHTS, num, throwsOf, weekLoads, acrClass, round, countedDrill, drillRx, ACR_COLORS } = window.ThrowingACR;
   const NEXT = { L: "M", M: "H", H: "", "": "L" }; // green -> yellow -> red -> off -> green
 
   // The base program: weeks 1-7 of the sheet, one string per day from Sunday. "" is an off day.
@@ -27,78 +24,10 @@
   const day = (s) => (s ? { level: s[0], text: s.slice(2) } : { level: "", text: "" });
   const baseWeeks = () => BASE.map((w) => ({ days: w.map(day) }));
   const blankWeek = () => ({ days: DAYS.map(() => ({ level: "", text: "" })) });
-  // what a day reads as: "L-2x25", just "M" when nothing is typed, "OFF" when it's off
-  const label = (d) => (d.level ? `${d.level}${d.text ? `-${d.text}` : ""}` : "OFF");
 
-  // ---- ACR (acute:chronic workload ratio) ---------------------------------------------------------
-  // A day's throws come from what it says: "2x25" is 50, "1x20-25" is 22.5 (the middle of the range), "Pen 1x30"
-  // is 30, a lone "40" is 40. Its load is throws x the intensity's weight. A week's ACR is its load (acute)
-  // over the average weekly load of the four weeks ending with it (chronic), or of however many weeks exist so far.
-  const DEFAULT_WEIGHTS = { L: 1, M: 2, H: 3 };
-  const num = (s) => { const m = /^(\d+(?:\.\d+)?)(?:\s*-\s*(\d+(?:\.\d+)?))?$/.exec(s.trim()); return m ? (m[2] ? (parseFloat(m[1]) + parseFloat(m[2])) / 2 : parseFloat(m[1])) : NaN; };
-  function throwsOf(d) {
-    if (!d || !d.level) return 0;
-    const t = d.text || "";
-    const sets = /(\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?)\s*[x×]\s*(\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?)/i.exec(t);
-    if (sets) return num(sets[1]) * num(sets[2]);
-    const lone = /(\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?)/.exec(t);
-    return lone ? num(lone[1]) : 0;
-  }
-  // `actualOf(week, day)` gives the throws the athlete logged for that day in their throwing program (the Throws boxes
-  // in the app), or null: a day with throws logged counts what was actually done, any other day what was prescribed.
-  // A day's intensity weight is the progression's either way.
-  function dayThrows(d, wi, di, actualOf) {
-    const a = actualOf ? actualOf(wi, di) : null;
-    return a != null ? a : throwsOf(d);
-  }
-  function weekLoads(weeks, weights, actualOf) {
-    const rows = weeks.map((w, wi) => {
-      let throws = 0, load = 0, unknown = 0, logged = 0;
-      w.days.forEach((d, di) => {
-        const a = actualOf ? actualOf(wi, di) : null;
-        const n = a != null ? a : throwsOf(d);
-        if (a != null) logged += 1;
-        else if (d.level && !n) unknown += 1; // a throwing day with no count typed in
-        throws += n;
-        load += n * (parseFloat(weights[d.level || "M"]) || 0);
-      });
-      return { throws, load, unknown, logged };
-    });
-    rows.forEach((r, i) => {
-      const window4 = rows.slice(Math.max(0, i - 3), i + 1);
-      const chronic = window4.reduce((t, x) => t + x.load, 0) / window4.length;
-      r.chronic = chronic;
-      r.acr = chronic > 0 ? r.load / chronic : null;
-    });
-    // Exponentially weighted ACR, worked day by day: each day's average is today's load x lambda plus yesterday's
-    // average x (1 - lambda), with lambda = 2 / (N + 1), N = 7 days for acute and 28 for chronic. Recent days
-    // count most and older ones fade out instead of dropping off a cliff. Both averages start at week 1's
-    // average daily load (so the ratio starts at 1 rather than being thrown off by starting from zero), and each
-    // week shows the ratio as it stands at the end of that week.
-    const daily = [];
-    weeks.forEach((w, wi) => w.days.forEach((d, di) => daily.push(dayThrows(d, wi, di, actualOf) * (parseFloat(weights[d.level || "M"]) || 0))));
-    const lamA = 2 / 8, lamC = 2 / 29;
-    let acute = rows.length ? rows[0].load / 7 : 0, chronicE = acute;
-    daily.forEach((l, k) => {
-      acute = l * lamA + (1 - lamA) * acute;
-      chronicE = l * lamC + (1 - lamC) * chronicE;
-      if (k % 7 === 6) rows[(k - 6) / 7].ewma = chronicE > 0 ? acute / chronicE : null;
-    });
-    return rows;
-  }
-  // under 0.8 is detraining, 0.8-1.3 is the target range, 1.3-1.5 is a caution, above 1.5 is a spike
-  const acrClass = (v) => (v == null ? "none" : v > 1.5 ? "spike" : v > 1.3 ? "caution" : v >= 0.8 ? "good" : "under");
   // a short fingerprint of the progression, so the builder under it starts over (re-laid out) whenever a day changes
   const hashOf = (s) => { let h = 0; for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) | 0; return h; };
-  const round = (v) => (Math.round(v * 10) / 10).toString();
 
-  // ---- logged throws against the drills ------------------------------------------------------------------------
-  // The drills that count toward a day's throws: those with a Throws box, outside warm-up / arm care and recovery.
-  // A day's logged throws are measured against what those same drills prescribed (sets x reps), and the day counts
-  // as its progression throws times that ratio: plyo and catch play done as written count as exactly "2x25" = 50,
-  // 20% more than written counts as 60. A counted drill left blank on a logged day counts as done as written.
-  const countedDrill = (e) => (e.extras || []).some((x) => /^throws$/i.test(`${x.label || ""}`.trim())) && !/warm|arm care|recover/i.test(e.section || "");
-  const drillRx = (e) => { const g = ((e && e.groups) || [])[0] || {}; const sets = `${g.sets || ""}`.trim(), reps = num(`${g.reps || ""}`); return Number.isFinite(reps) ? (sets ? num(sets) : 1) * reps : null; };
 
   // ---- keeping ACR on its planned path when what was thrown differs from what was prescribed --------------------
   // A day changed by a suggestion keeps what it said before as `orig`, so the planned path stays the one the coach
@@ -166,7 +95,6 @@
 
   // ACR week by week, drawn over its bands: blue under 0.8, green for the target range, yellow for caution and
   // red for a spike. Each point carries its value and takes the color of the band it sits in.
-  const ACR_COLORS = { under: "#6ea8dc", good: "#34a853", caution: "#fbbc04", spike: "#ea4335", none: "#888" };
   function AcrChart({ loads }) {
     const pts = loads.map((r, i) => ({ i, v: r.acr })).filter((p) => p.v != null);
     const ewma = loads.map((r, i) => ({ i, v: r.ewma })).filter((p) => p.v != null); // dashed line, squares
@@ -245,7 +173,61 @@
     );
   }
 
+  // ---- the throwing plan as a PDF, and read-only above the program on the Programming tab ------------------------
+  // The athlete's progression, their throwing program (built from it) and what they've logged in it. `progression`
+  // overrides the saved one (the Throwing Program tab passes what it shows, saved or not).
+  function throwingData(athlete, progression) {
+    const store = window.AthleteStore;
+    const tp = progression || (athlete && athlete.throwingProgression) || {};
+    const pid = (athlete && athlete.throwingProgression && athlete.throwingProgression.programId) || tp.programId || "";
+    const program = pid ? store.allPrograms().find((p) => p.id === pid) || null : null;
+    const plan = store.getPeriodization(athlete.id);
+    const log = program && store.programLogFor ? (store.programLogFor(athlete.id, plan) || {})[program.id] || {} : {};
+    return { tp, program, log };
+  }
+  // the calendar with throws and ACR, the ACR chart, what ACR means, then the program day by day; opens in a new tab
+  async function openThrowingPdf(athlete, progression) {
+    const { tp, program, log } = throwingData(athlete, progression);
+    const title = `${athlete.name} - Throwing Plan`;
+    const tab = window.open("", "_blank");
+    if (tab) tab.document.title = `Building ${title}…`;
+    try {
+      const pdf = await window.ThrowingACR.makePdf({ name: athlete.name, progression: tp, program, log, cubs: !!window.isCubsOnlyAthlete && window.isCubsOnlyAthlete(athlete) });
+      pdf.setProperties({ title });
+      if (tab) tab.location.href = pdf.output("bloburl");
+      else pdf.save(`${title.replace(/[\/:*?"<>|]/g, "")}.pdf`);
+    } catch (e) {
+      if (tab) tab.close();
+      throw e;
+    }
+  }
+  // On the Programming tab, when the open phase is the athlete's throwing program: the progression's calendar, ACR by
+  // week and its chart, and what ACR means (in a fold), with Print / Save PDF and a way to the Throwing Program tab
+  function ThrowingOverview({ athlete }) {
+    const [note, setNote] = useState("");
+    const { tp, program, log } = throwingData(athlete);
+    if (!Array.isArray(tp.weeks) || !tp.weeks.length) return null;
+    const sum = window.ThrowingACR.summary(tp, program, log);
+    const first = (athlete.name || "").split(/\s+/)[0] || athlete.name;
+    const pdf = () => { setNote("Building the PDF…"); openThrowingPdf(athlete).then(() => setNote(""), () => setNote("Could not build the PDF. Try again.")); };
+    return (
+      <div className="tp-overview">
+        <div className="tp-overview-head">
+          <strong>Throwing plan</strong>
+          <small>{first}'s throwing progression: the days, ACR by week (✓ is what {first} logged) and what ACR means. The drills for each day are below.</small>
+          <span className="tp-overview-actions">
+            <button className="btn btn-secondary" onClick={pdf} title="The calendar, ACR and what it means, then the program day by day">Print / Save PDF</button>
+            <button className="btn-link" onClick={() => window.dispatchEvent(new CustomEvent("dst-profile-tab", { detail: "throwing" }))}>Edit the progression &rarr;</button>
+          </span>
+        </div>
+        {note && <p className="timestamp-note">{note}</p>}
+        <div dangerouslySetInnerHTML={{ __html: window.ThrowingACR.overviewHtml(sum, { explain: "fold" }) }} />
+      </div>
+    );
+  }
+
   function ThrowingProgressionTab({ athlete }) {
+    const [pdfNote, setPdfNote] = useState("");
     const store = window.AthleteStore;
     const saved = athlete.throwingProgression && Array.isArray(athlete.throwingProgression.weeks) ? athlete.throwingProgression.weeks : null;
     const [weeks, setWeeks] = useState(() => saved || baseWeeks());
@@ -468,6 +450,8 @@
             <button className="btn btn-primary" onClick={addWeek}>+ Add Week</button>
             <button className="btn btn-secondary" onClick={reset}>Reset to base program</button>
             <button className="btn btn-secondary" onClick={clearAll}>Clear all</button>
+            <button className="btn btn-secondary" title="The calendar, ACR and what it means, then the throwing program day by day" onClick={() => { setPdfNote("Building the PDF…"); openThrowingPdf(athlete, { ...((athlete && athlete.throwingProgression) || {}), weeks, weights, start: meta.start, programId: meta.programId }).then(() => setPdfNote(""), () => setPdfNote("Could not build the PDF. Try again.")); }}>Print / Save PDF</button>
+            {pdfNote && <span className="timestamp-note">{pdfNote}</span>}
             <span className="timestamp-note">{isSaved ? `${weeks.length} week${weeks.length === 1 ? "" : "s"} saved for ${athlete.name}.` : "Showing the base program. It saves to this athlete as soon as you change something."}</span>
           </div>
           {/* logged throws strayed from the prescription: the days ahead that keep ACR on its planned path, for the coach to apply */}
@@ -623,5 +607,7 @@
   }
 
   window.ThrowingProgressionTab = ThrowingProgressionTab;
+  window.ThrowingOverview = ThrowingOverview;
+  window.openThrowingPdf = openThrowingPdf;
   window.ThrowingProgressionKit = { throwsOf, weekLoads, scaleText, suggestAdjustments, countedDrill, drillRx };
 })();

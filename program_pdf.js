@@ -324,7 +324,8 @@
   // week on the next, and so on, with the weeks side by side. Up to five weeks go across; more run in rows of up to
   // five (a 10-week program is weeks 1-5 over weeks 6-10). A day is the same place in each week, or on a throwing
   // program laid over the progression, the same weekday. Drawn with buildProgramPdf, one page (or more) per day.
-  async function buildProgramPdfByDay(program, athleteName, cubsLogo) {
+  // `into`: a PDF to add the pages to (after what is already in it), as buildProgramPdf
+  async function buildProgramPdfByDay(program, athleteName, cubsLogo, into = null) {
     const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     const weeks = program.weeks || [];
     const byKey = new Map();
@@ -335,7 +336,7 @@
     }));
     const days = [...byKey.values()].sort((a, b) => a.sort - b.sort);
     const per = weeks.length <= 5 ? weeks.length : Math.ceil(weeks.length / Math.ceil(weeks.length / 5));
-    let pdf = null, pages = 0, fits = true;
+    let pdf = into, pages = 0, fits = true;
     for (const d of days) {
       const rows = [];
       for (let i = 0; i < weeks.length; i += per) {
@@ -352,7 +353,7 @@
       const built = await buildProgramPdf({ name: `${program.name} · ${d.name}`, weeks: rows }, athleteName, cubsLogo, pdf, 13);
       pdf = built.pdf; pages += built.pages; fits = fits && built.fits;
     }
-    if (!pdf) return buildProgramPdf(program, athleteName, cubsLogo);
+    if (!pdf || (pdf === into && !pages)) return buildProgramPdf(program, athleteName, cubsLogo, into);
     return { pdf, pages, fits };
   }
   window.buildProgramPdfByDay = buildProgramPdfByDay;

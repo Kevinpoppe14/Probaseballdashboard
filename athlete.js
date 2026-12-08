@@ -2366,6 +2366,63 @@
     M: { cls: "med", name: "Medium intensity", detail: "90-120 ft · 60-75% RPE · 85% max velo" },
     H: { cls: "high", name: "High intensity", detail: "120+ ft · 80-100% RPE · 90%+ max velo" },
   };
+  // ---- Throwing plan: the athlete's throwing progression (the dashboard's Throwing Program tab) -------------------
+  // Its calendar (each day Low / Medium / High or off, with what was logged), ACR by week and its chart, and what ACR
+  // means (throwing_acr.js, the same as the dashboard shows), with a PDF of it and the program. From the throwing
+  // program's card (Throwing plan) and the Progress page. Loaded after the program: through the server for a link
+  // (api/athlete-throwing.js), from the athlete's record in Coach Mode.
+  let throwingTp = null;
+  async function loadThrowing() {
+    if (!window.ThrowingACR) return;
+    try {
+      let tp = null;
+      if (coachId) {
+        const { data: rows } = await sb.from("athletes").select("data").eq("id", String(coachId)).limit(1);
+        tp = rows && rows[0] && rows[0].data && rows[0].data.throwingProgression;
+      } else if (token) {
+        const r = await fetch("/api/athlete-throwing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
+        tp = r.ok ? (await r.json()).progression : null;
+      }
+      throwingTp = tp && Array.isArray(tp.weeks) && tp.weeks.length ? tp : null;
+    } catch (e) { throwingTp = null; }
+    if (!throwingTp) return;
+    const typing = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+    if (view === "progress" || (view === "program" && !typing && !overlay.className.includes("show"))) { const y = window.scrollY; render(); window.scrollTo(0, y); }
+  }
+  const throwingProgram = () => (throwingTp && throwingTp.programId ? rawProgram(throwingTp.programId) : null);
+  const throwingSummary = () => {
+    const p = throwingProgram();
+    return window.ThrowingACR.summary(throwingTp, p, p && plan ? (plan.programLog || {})[p.id] || {} : {});
+  };
+  function openThrowingPlan() {
+    if (!throwingTp) return;
+    const body = el("div", { class: "tp-app" });
+    body.innerHTML = window.ThrowingACR.overviewHtml(throwingSummary(), { explain: true });
+    overlay.replaceChildren(el("div", { class: "sheet tp-sheet" },
+      el("button", { class: "close", "aria-label": "Close", onclick: closeVideo }, "×"),
+      el("h2", null, "Your throwing plan"),
+      el("div", { class: "card-sub" }, "Each day's throwing (Low, Medium, High or off), your ACR week by week, and what it means. Swipe the table and chart sideways to see every week."),
+      el("div", { class: "swap-actions" }, el("button", { class: "primary", onclick: printThrowing }, "Print / PDF")),
+      body));
+    overlay.className = "overlay show";
+  }
+  const printThrowing = () => makePdf(`${whoFor()}Throwing Plan`, () => {
+    const p = throwingProgram();
+    return window.ThrowingACR.makePdf({ name: data.athlete.name || "", progression: throwingTp, program: p, log: p && plan ? (plan.programLog || {})[p.id] || {} : {}, cubs });
+  });
+  // the Progress page's card: this week's ACR, and the way to the whole plan
+  function throwingCard() {
+    if (!throwingTp || !window.ThrowingACR) return null;
+    const T = window.ThrowingACR, sum = throwingSummary();
+    const wk = sum.nowWeek != null ? sum.nowWeek : null, r = wk != null ? sum.loads[wk] : null;
+    const chip = (lab, v) => el("div", null, el("b", { style: v == null ? "" : `color:${T.ACR_COLORS[T.acrClass(v)]}` }, v == null ? "–" : v.toFixed(2)), el("span", null, lab));
+    return el("div", { class: "card" },
+      el("div", { class: "card-title" }, "Throwing plan"),
+      r ? el("div", { class: "sum-stats" }, el("div", null, el("b", null, `${wk + 1}`), el("span", null, `week of ${sum.weeks.length}`)), chip("ACR (4-wk)", r.acr), chip("ACR (EWMA)", r.ewma))
+        : el("div", { class: "card-sub" }, `${sum.weeks.length} week${sum.weeks.length === 1 ? "" : "s"} of throwing, with your ACR week by week.`),
+      el("div", { class: "swap-actions" }, el("button", { class: "primary", onclick: openThrowingPlan }, "See your throwing plan")));
+  }
+
   function throwBanner(s) {
     const t = THROW_INFO[s.level];
     return el("div", { class: `thr-banner thr-${t ? t.cls : "off"}` },
@@ -4002,6 +4059,8 @@
     const now = currentWeek();
     const wk = weekCount(now), st = streak();
     const weeks = Array.from({ length: now + 1 }, (_, w) => ({ w, ...weekCount(w) })).filter((x) => x.total).slice(-10);
+    const tpCard = throwingCard(); // their throwing plan, when they have one
+    if (tpCard) main.append(tpCard);
     main.append(el("div", { class: "card" },
       el("div", { class: "card-title" }, "Sessions"),
       el("div", { class: "sum-stats" },
@@ -4344,6 +4403,8 @@
         canChange ? el("button", { class: "program-change", title: "Start it another week, swap it, or take it off", onclick: () => window.QuickAssign.open({ overlay, close: closeVideo, status: showStatus, manage: item.block.id, onAssignedSelf: () => setTimeout(() => window.location.reload(), 600) }) }, "Change") : null,
         // the whole program as a PDF, to print or keep (the same one the dashboard prints)
         el("button", { class: "program-change program-pdf", title: "The whole program as a PDF, to print or save", onclick: () => printProgram(item) }, "Print / PDF"),
+        // their throwing program (built from their throwing progression): the calendar, ACR and what it means
+        throwingTp && throwingTp.programId === item.program.id ? el("button", { class: "program-change program-pdf", title: "Your throwing calendar, ACR week by week and what it means", onclick: openThrowingPlan }, "Throwing plan") : null,
         seriesDrop()));
       const rows = s ? (s.exercises || []).filter((e) => (e.name || "").trim()) : [];
       // a throwing day: its intensity (Low, Medium, High) and what that means, in its color
@@ -4519,6 +4580,7 @@
     if (!res.data) { message("This link is no longer active. Ask your coach for a new one."); return; }
     data = res.data;
     markSeen();
+    loadThrowing(); // their throwing progression, for Throwing plan (not waited for)
     // the camera button is for signed-in coaches: Coach Mode always is; a coach's own link once they've signed in here
     if (coachId) canFilm = true;
     else if (staff) { try { const { data: s } = await sb.auth.getSession(); canFilm = !!(s && s.session); } catch (e) { canFilm = false; } }

@@ -4859,3 +4859,9 @@ table.roster-with-plans > tbody > tr:not(.roster-plan-row) > td { border-bottom:
 .roster-plan .period-lane-label { font-size: 11.5px; padding: 0 6px; }
 .roster-plan .period-block { font-size: 11px; padding: 0 6px; }
 .roster-plan .period-block-program { display: none; }
+
+/* Programming tab: the throwing plan (calendar, ACR, what it means) above the throwing program's drills */
+.tp-overview { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 10px 0 12px; }
+.tp-overview-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; }
+.tp-overview-head small { color: var(--text-dim); flex: 1 1 320px; }
+.tp-overview-actions { display: inline-flex; gap: 10px; align-items: center; }

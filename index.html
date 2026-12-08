@@ -100,6 +100,7 @@
 <script src="mocap_queue.js"></script>
 <script type="text/babel" data-presets="react" src="bullpens.js"></script>
 <script type="text/babel" data-presets="react" src="pitching_assessment.js"></script>
+<script src="throwing_acr.js"></script>
 <script type="text/babel" data-presets="react" src="throwing_progression.js"></script>
 <script type="text/babel" data-presets="react" src="bodycomp_sheet.js"></script>
 <script src="foods_db.js"></script>
@@ -8448,6 +8449,8 @@ function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabC
   const isRemote = ((getPeople().find((a) => a.id === athleteId) || {}).dstLocation || "") === "DST Remote Training";
   const activeTab = ((tab === "pitching" || tab === "bullpens" || tab === "design" || tab === "mocap") && !isPitcher) || (tab === "hitmocap" && isPitcher) || (tab === "equipment" && !isRemote) ? "plan" : tab || "plan";
   const setActiveTab = onTabChange;
+  // another part of the profile asking for a tab (the throwing overview on the Programming tab: "throwing")
+  React.useEffect(() => { const on = (e) => { if (e.detail) onTabChange(e.detail); }; window.addEventListener("dst-profile-tab", on); return () => window.removeEventListener("dst-profile-tab", on); }, [onTabChange]);
   React.useEffect(() => { window.scrollTo(0, 0); }, [activeTab]);
   // { laneId, blockId } to open the Programming tab at, from the plan (or a block clicked on the roster's timelines)
   const [programOpen, setProgramOpen] = useState(() => { const o = window.__dstOpenProgram; window.__dstOpenProgram = null; return o && o.id === athleteId ? o.nav : null; });

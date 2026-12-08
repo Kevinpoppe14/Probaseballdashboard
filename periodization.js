@@ -748,6 +748,12 @@
           })}
         </div>
 
+        {/* the athlete's throwing program (built from their Throwing Progression): its calendar, ACR by week and
+            what ACR means, above its drills, with a PDF of the lot (throwing_progression.js ThrowingOverview) */}
+        {block && program && window.ThrowingOverview && athlete.throwingProgression && athlete.throwingProgression.programId === program.id && indivFor !== block.id && (
+          <window.ThrowingOverview athlete={athlete} />
+        )}
+
         {block && program && indivFor === block.id && (
           <kit.ProgramIndividualize
             key={`${block.id}-${program.id}`}
