@@ -314,7 +314,7 @@
   .vl-table input[type=date] { height: 32px; padding: 0 4px; font-size: 12px; color-scheme: dark light; }
   .vl-table textarea { min-height: 58px; padding: 4px 6px; resize: vertical; font-size: 12.5px; }
   .vl-date { min-width: 122px; } .vl-type { min-width: 132px; } .vl-int { min-width: 98px; } .vl-sore { min-width: 66px; } .vl-notes { min-width: 160px; } .vl-x { width: 30px; }
-  .vl-ball { min-width: 150px; }
+  .vl-ball { min-width: 172px; }
   .vl-ball select { height: 28px; font-size: 11.5px; font-weight: 600; margin-bottom: 4px; }
   .vl-reps { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 4px; }
   .vl-reps input { height: 34px; padding: 0 2px; text-align: center; font-size: 15px; font-weight: 700; }
@@ -596,7 +596,7 @@
           !coach ? null : h("button", { class: "vl-btn", type: "button", title: "Add a ball weight column", onclick: addCol }, "+ Weight"),
           h("button", { class: "vl-btn", type: "button", onclick: () => print({ log: log(), name: opts.name, drills: drills() }) }, "Print / Save PDF"), statusEl),
         coach && P.open ? planPanel(cols) : null,
-        h("div", { class: "vl-scroll" }, h("table", { class: "vl-table", style: `min-width: ${430 + 150 * cols.length}px` },
+        h("div", { class: "vl-scroll" }, h("table", { class: "vl-table", style: `min-width: ${430 + 172 * cols.length}px` },
           h("thead", null, h("tr", null,
             h("th", null, "Date"), h("th", null, "Session Type", h("small", null, "Velo / Hybrid")), h("th", null, "Intent", h("small", null, "% Effort")),
             cols.map((b) => h("th", { class: "vl-bh" }, `${b} oz Velo`, h("small", null, "Throws (Peak / Avg)"),
