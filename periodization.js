@@ -601,7 +601,7 @@
   // The panel is the program builder itself: the open tab's program is always editable, like a sheet with one
   // tab per block. `nav` ({ laneId, blockId }) and `dirty` are held by the board, so clicking a row name or a
   // block's Program button on the chart can jump straight to that program.
-  function PlanProgramTabs({ plan, athlete, onLinkProgram, nav, onNav, dirty, setDirty, panelRef, extRev = 0 }) {
+  function PlanProgramTabs({ plan, athlete, onLinkProgram, onAppendBlock, nav, onNav, dirty, setDirty, panelRef, extRev = 0 }) {
     const kit = window.ProgramBuilderKit;
     const store = window.AthleteStore;
     const lanes = plan.lanes.filter((l) => plan.blocks.some((b) => b.lane === l.id));
@@ -699,6 +699,26 @@
       setRev((r) => r + 1);
     };
     const reload = () => { setDirty(false); setRev((r) => r + 1); };
+    // The recommended next program(s) of this phase's program (its "Suggested next programs" on the Programs tab):
+    // "Add this program to the end of the current program" puts the athlete's own copy on a new phase in this row,
+    // starting the week after this one ends, and opens it (where its own recommended next shows, to keep chaining).
+    const upNext = block && program && onAppendBlock && window.suggestedNextPrograms ? window.suggestedNextPrograms(program) : [];
+    const nextBlock = block ? blocks[blocks.indexOf(block) + 1] : null;
+    const nextBlockProgram = nextBlock && nextBlock.start === block.start + block.len ? programById(nextBlock.programId) : null;
+    const isAlreadyNext = (x) => !!nextBlockProgram && (nextBlockProgram.id === x.id || nextBlockProgram.basedOn === x.id);
+    const roomAfter = block ? block.start + block.len < MAX_WEEKS : false;
+    const appendNext = (src) => {
+      if (!src || !roomAfter) return;
+      if (dirty && !window.confirm(`Add “${src.name}” and lose your unsaved changes in the builder?`)) return;
+      const people = typeof getPeople === "function" ? getPeople() : getRoster();
+      const owner = src.athleteId ? people.find((a) => String(a.id) === String(src.athleteId)) : null;
+      const { id, ...rest } = src;
+      const saved = store.saveProgram({ ...rest, name: nameFor(athlete, owner ? blockLabelFor(owner, src.name) : src.name), weeks: cloneWeeks(src.weeks), athleteId: athlete.id, basedOn: src.id, folder: src.folder || "" });
+      const newId = onAppendBlock(block.id, saved.id);
+      if (!newId) return;
+      setDirty(false);
+      onNav({ laneId: lane.id, blockId: newId });
+    };
     // Equipment check (remote athletes): swaps one exercise for another everywhere in this block's program,
     // which is the whole phase, and saves it (as the athlete's own copy when the program is a shared one).
     const changeExercise = (from, to) => {
@@ -791,6 +811,26 @@
               </React.Fragment>
             )}
             {program && !own && <span>Shared program. Saving here makes {athlete.name}'s own copy, “{withLast(program.name)}”, and leaves the shared one unchanged.</span>}
+            {program && upNext.length > 0 && (
+              <span className="ppt-suggest ppt-upnext">
+                Recommended next:
+                {upNext.map((x) => (isAlreadyNext(x) ? (
+                  <span key={x.id} className="ppt-upnext-done"><strong>{x.name}</strong> is already the next phase ✓</span>
+                ) : (
+                  <React.Fragment key={x.id}>
+                    <strong>{x.name}</strong>
+                    <button
+                      className="btn btn-secondary"
+                      disabled={!roomAfter}
+                      title={roomAfter ? `Adds ${x.name} as a new phase starting week ${block.start + block.len + 1}, the week after this program ends` : "The chart has no weeks left after this phase"}
+                      onClick={() => appendNext(x)}
+                    >
+                      Add this program to the end of the current program
+                    </button>
+                  </React.Fragment>
+                )))}
+              </span>
+            )}
             {program && <ProgramSearch onPick={insertProgram} athleteId={athlete.id} />}
             {/* Scrap and start over: the athlete's own program on this phase is deleted and the phase is empty again,
                 ready to build afresh or fill from a saved program. A shared program, or one this athlete also has on
@@ -1638,6 +1678,21 @@
       }
       updateBlock(blockId, patch);
     };
+    // "Add this program to the end of the current program" (the Programming Workbook): a new block in the same row
+    // starting the week after `afterId` ends, as long as the program, with any later blocks in the row slid along
+    // to make room. Returns the new block's id (null when it would start past the chart's last week).
+    const appendBlock = (afterId, programId) => {
+      const cur = planRef.current;
+      const after = cur.blocks.find((x) => x.id === afterId);
+      const program = programId ? programById(programId) : null;
+      if (!after || !program) return null;
+      const start = after.start + after.len;
+      if (start >= MAX_WEEKS) return null;
+      const len = Math.min(Math.max(1, (program.weeks || []).length), MAX_WEEKS - start);
+      const block = { id: uid(), lane: after.lane, start, len, label: blockLabelFor(athlete, program.name), notes: "", color: null, programId: program.id, assignedBy: window.AthleteStore.currentUserEmail() };
+      commit({ ...cur, blocks: pushLaterBlocks([...cur.blocks, block], block, null) });
+      return block.id;
+    };
 
     // ---- editing actions ----
     const copySel = () => {
@@ -2359,7 +2414,7 @@
           </div>
         )}
 
-        {mode === "programming" && <PlanProgramTabs plan={plan} athlete={athlete} onLinkProgram={linkProgram} nav={progNav} onNav={(next) => goProgram(next, false)} dirty={progDirty} setDirty={setProgDirty} panelRef={progPanelRef} extRev={progRev} />}
+        {mode === "programming" && <PlanProgramTabs plan={plan} athlete={athlete} onLinkProgram={linkProgram} onAppendBlock={appendBlock} nav={progNav} onNav={(next) => goProgram(next, false)} dirty={progDirty} setDirty={setProgDirty} panelRef={progPanelRef} extRev={progRev} />}
 
         {/* the athlete's notes (off-season updates and the like) end the Player Plan, so they print and email with it */}
         {mode === "plan" && window.NotesPanel && <div className="panel period-notes-panel"><window.NotesPanel athleteId={athlete.id} embedded /></div>}
