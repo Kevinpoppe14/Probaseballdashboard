@@ -54,11 +54,23 @@ function requireEnv(name) {
 }
 const enc = encodeURIComponent;
 const sbHeaders = (key, extra) => ({ apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...extra });
+// every row of a query, a page at a time; a page that fails is tried twice more (a send time only comes once a day)
 async function sbAll(key, table, query) {
   const out = [];
   for (let from = 0; ; from += 1000) {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}?${query}`, { headers: sbHeaders(key, { Range: `${from}-${from + 999}`, "Range-Unit": "items" }) });
-    if (!res.ok) throw new Error(`Supabase select ${table} failed: HTTP ${res.status} ${await res.text()}`);
+    let res = null, err = "";
+    for (let tries = 0; tries < 3; tries++) {
+      try {
+        res = await fetch(`${SUPABASE_URL}/rest/v1/${table}?${query}`, { headers: sbHeaders(key, { Range: `${from}-${from + 999}`, "Range-Unit": "items" }) });
+        if (res.ok) break;
+        err = `HTTP ${res.status} ${await res.text()}`;
+      } catch (e) {
+        err = e.message || String(e);
+      }
+      res = null;
+      await new Promise((r) => setTimeout(r, 800 * (tries + 1)));
+    }
+    if (!res) throw new Error(`Supabase select ${table} failed: ${err}`);
     const rows = (await res.json()) || [];
     out.push(...rows);
     if (rows.length < 1000) break;
