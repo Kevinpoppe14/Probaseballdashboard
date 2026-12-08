@@ -4639,6 +4639,7 @@ function ReportsPage() {
   const [athleteId, setAthleteId] = useState("");
   const [athleteFilter, setAthleteFilter] = useState("");
   const [weeks, setWeeks] = useState(8);
+  const [throwing, setThrowing] = useState(false); // "Throwing & bullpens": bullpens, the velocity log and throws on the report
   const [html, setHtml] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -4664,10 +4665,10 @@ function ReportsPage() {
 
   const activeTemplate = () => (kind !== "group" ? null : draft || templates.find((t) => t.id === tplId) || E.STANDARD_TEMPLATE); // the standard one shows each athlete's trend too
   const spec = () => {
-    if (kind === "individual") return { kind, weeks, target: { type: "athlete", id: athleteId } };
+    if (kind === "individual") return { kind, weeks, throwing, target: { type: "athlete", id: athleteId } };
     const [t, v] = where.split(/:(.+)/);
     const target = t === "roster" ? { type: "roster", group: v } : t === "pick" ? { type: "athletes", ids: picked.map(String), title: "Selected athletes" } : { type: "location", location: v };
-    return { kind, weeks, target, template: activeTemplate() };
+    return { kind, weeks, throwing, target, template: activeTemplate() };
   };
   const targetText = (s) => (s.target.type === "athlete" ? ((people.find((a) => String(a.id) === String(s.target.id)) || {}).name || "An athlete") : s.target.type === "roster" ? E.ROSTERS[s.target.group] || s.target.group : s.target.type === "location" ? s.target.location : s.target.title || "Selected athletes");
   // the metrics on offer: the fixed ones, every testing result Coach Mode knows (kpiDefs), and any found in the report
@@ -4796,6 +4797,7 @@ function ReportsPage() {
         <select value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} aria-label="Weeks">
           {[4, 8, 12, 26, 52].map((w) => <option key={w} value={w}>Last {w} weeks</option>)}
         </select>
+        <label className="rp-check" title="Adds bullpens (velo, pitches, video), the velocity log, throws logged and the throwing program to the report"><input type="checkbox" checked={throwing} onChange={(e) => setThrowing(e.target.checked)} /> Throwing &amp; bullpens</label>
         <button className="btn btn-primary" disabled={busy} onClick={preview}>{busy ? "Building…" : "Show report"}</button>
         {html && <button className="btn btn-secondary" onClick={() => frame.current && frame.current.contentWindow.print()}>Print / Save PDF</button>}
         {html && shown && <button className="btn btn-secondary" onClick={saveReport}>Save report</button>}
@@ -4985,6 +4987,23 @@ function dstLogoForTheme() {
   return document.documentElement.getAttribute("data-theme") === "light" ? "assets/dst-logo.png" : "assets/dst-logo-light.png";
 }
 
+// Emails (top bar): the signed-in coach's own Email settings page (api/coach-emails.js), the same page the button in
+// each Weekly Progress / Daily Review email opens. The tab opens first so a pop-up blocker lets it through.
+async function openEmailSettings() {
+  const w = window.open("", "_blank");
+  try {
+    const { data } = await window.supabaseClient.auth.getSession();
+    const token = data && data.session && data.session.access_token;
+    const res = await fetch("/api/coach-emails?action=link", { headers: { Authorization: `Bearer ${token}` } });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || !out.url) throw new Error(out.error || `HTTP ${res.status}`);
+    if (w) w.location.href = out.url; else window.location.href = out.url;
+  } catch (e) {
+    if (w) w.close();
+    alert(`Couldn't open email settings: ${e.message || e}`);
+  }
+}
+
 function TopBar({ view, onHome, onGoTeamReport, onGoReports, onGoLeaderboard, onGoPlayers, onGoNews, onGoFacilities, showFacilities, onGoScoutDay, onGoPrograms, onGoHelp, onGoWhatsNew, whatsNewUnseen, onGoIdeas, onTour, userEmail, onLogout, cubsTheme, theme, onToggleTheme }) {
   return (
     <div className={`topbar${cubsTheme ? " cubs-theme" : ""}`}>
@@ -5068,6 +5087,7 @@ function TopBar({ view, onHome, onGoTeamReport, onGoReports, onGoLeaderboard, on
             </button>
           )}
           {onGoIdeas && <button className="btn-link" style={{ marginRight: 10 }} onClick={onGoIdeas} title="Send an idea to make the dashboard or the app better, and see everyone's">Ideas</button>}
+          <button className="btn-link" style={{ marginRight: 10 }} onClick={openEmailSettings} title="Pick which emails you get (Weekly Progress, Daily Review, Program Complete, Sunday roster), when, and for which athletes">Emails</button>
           <button className="btn-link" style={{ marginRight: 10 }} onClick={onGoHelp}>Help</button>
           <button className="btn-link" onClick={onLogout}>Log out</button>
         </div>
@@ -7003,6 +7023,81 @@ function SeasonPicker({ options, picked, onChange }) {
       </div>
       <p className="timestamp-note" style={{ marginTop: 6 }}>Each off-season runs September 1 to March 1. Click one to add it to the graphs (each off-season is its own line), again to take it off. Each player's graphs cover only the off-seasons he has tests in.</p>
     </div>
+  );
+}
+
+// Throwing & bullpens on a Team Report player sheet (the Throwing & bullpens switch above the sheets): his bullpens in
+// the off-seasons picked (pitches, fastball avg / max, each pitch type's velo, video, a link to the report), his
+// velocity log sessions (each ball's peak, velocity_log.js) and the throwing program on his plan this week.
+const TR_FASTBALL = /four|4-?seam|fastball|sinker|two-?seam|2-?seam/i;
+function ThrowingSummary({ athleteId, seasons, onOpen }) {
+  const [velo, setVelo] = useState(null);
+  React.useEffect(() => {
+    let live = true;
+    window.supabaseClient.from("athlete_logs").select("key,value").eq("athlete_id", String(athleteId)).eq("program_id", "velocity-log").neq("value", "").limit(5000)
+      .then(({ data }) => { if (live) setVelo(data || []); }, () => { if (live) setVelo([]); });
+    return () => { live = false; };
+  }, [athleteId]);
+  const inSeasons = (d) => seasons.includes(seasonOf(d));
+  const num = (v) => { const x = parseFloat(v); return Number.isFinite(x) ? x : null; };
+  const r1 = (v) => (v == null ? "–" : String(Math.round(v * 10) / 10));
+  const pens = (window.AthleteStore.getBullpens(athleteId) || []).filter((p) => p && p.date && inSeasons(p.date)).sort((a, b) => b.date.localeCompare(a.date));
+  const vl = {};
+  (velo || []).forEach((r) => { vl[r.key] = r.value; });
+  const sids = [...new Set(Object.keys(vl).map((k) => k.split("|")[0]).filter((s) => /^\d{4}-\d{2}-\d{2}(-\d)?$/.test(s) && inSeasons(s.slice(0, 10))))].sort().reverse();
+  const sessions = sids.map((sid) => {
+    const peaks = {};
+    Object.keys(vl).forEach((k) => { const m = /^[^|]+\|t\|(\d)\|\d+$/.exec(k); if (m && k.startsWith(`${sid}|`)) { const v = num(vl[k]); if (v > 0) peaks[m[1]] = Math.max(peaks[m[1]] || 0, v); } });
+    return { sid, date: sid.slice(0, 10), type: vl[`${sid}|type`] || "", intent: vl[`${sid}|intent`] || "", peaks };
+  }).filter((s) => Object.keys(s.peaks).length);
+  const balls = ["7", "6", "5", "4", "3"].filter((b) => sessions.some((s) => s.peaks[b]));
+  // the throwing program on his plan this week
+  const plan = window.AthleteStore.getPeriodization(athleteId);
+  let prog = null;
+  if (plan && plan.startDate && window.ProgramResults) {
+    const n = new Date(), today = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`, all = window.AthleteStore.allPrograms() || [];
+    (plan.blocks || []).forEach((b) => {
+      const p = b.programId && all.find((x) => String(x.id) === String(b.programId));
+      if (!p || prog) return;
+      const text = `${p.folder || ""} ${p.layout || ""} ${p.name || ""} ${(p.tags || []).join(" ")}`;
+      if (!/throw/i.test(text) || /arm\s*-?\s*care/i.test(text)) return;
+      const { from, to } = window.ProgramResults.blockDates(plan, b);
+      if (today >= from && today <= to) prog = { name: p.name, week: Math.floor((new Date(`${today}T12:00:00`) - new Date(`${from}T12:00:00`)) / (7 * 864e5)) + 1, len: b.len || 1, to };
+    });
+  }
+  const fmt = (d) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "2-digit" });
+  return (
+    <React.Fragment>
+      <p className="tr-timeframe"><b>{seasonsText(seasons)}</b>{prog ? <span> · throwing program now: <b>{prog.name}</b>, week {prog.week} of {prog.len} (ends {fmt(prog.to)})</span> : null}</p>
+      {pens.length ? (
+        <div className="bp-table-wrap"><table className="assess-table ts-table">
+          <thead><tr><th>Bullpen</th><th>Pitches</th><th>FB avg / max</th><th>By pitch (avg mph)</th><th>Video</th></tr></thead>
+          <tbody>{pens.slice(0, 12).map((p) => {
+            const fb = (p.pitches || []).filter((x) => TR_FASTBALL.test(x.type || "") && num(x.speed)).map((x) => num(x.speed));
+            const sum = Array.isArray(p.summary) ? p.summary : [];
+            const made = ((p.video && p.video.made) || []).filter((v) => v && v.link), raw = ((p.video && p.video.files) || []).filter((v) => v && v.link);
+            const vids = made.length ? made : raw;
+            return (
+              <tr key={p.id || p.date}>
+                <td><button type="button" className="btn-link" onClick={onOpen} title="Open the athlete's Bullpens tab">{fmt(p.date)}</button>{p.sessionType ? <small style={{ color: "var(--text-dim)" }}> {p.sessionType}</small> : null}</td>
+                <td>{(p.pitches || []).length || sum.reduce((s, x) => s + (Number(x.qty) || 0), 0) || "–"}</td>
+                <td>{fb.length ? <span><b>{r1(fb.reduce((s, x) => s + x, 0) / fb.length)}</b> / {r1(Math.max(...fb))}</span> : "–"}</td>
+                <td>{sum.filter((s) => num(s.speedAvg) != null).map((s) => `${s.type} ${r1(num(s.speedAvg))}`).join(" · ") || "–"}</td>
+                <td>{vids.length ? vids.slice(0, 3).map((v, i) => <a key={i} href={v.link} target="_blank" rel="noopener noreferrer" style={{ marginRight: 6 }}>{vids.length > 1 ? `Video ${i + 1}` : "Video"}</a>) : <span style={{ color: "var(--text-dim)" }}>none</span>}</td>
+              </tr>
+            );
+          })}</tbody>
+        </table></div>
+      ) : <div className="empty-state">No bullpens in {seasons.length === 1 ? `the ${seasonLabel(seasons[0])} off-season` : "these off-seasons"}.</div>}
+      {sessions.length ? (
+        <div className="bp-table-wrap" style={{ marginTop: 10 }}><table className="assess-table ts-table">
+          <thead><tr><th>Velocity log</th><th>Session</th>{balls.map((b) => <th key={b}>{b} oz</th>)}</tr></thead>
+          <tbody>{sessions.slice(0, 12).map((s) => (
+            <tr key={s.sid}><td>{fmt(s.date)}</td><td>{[s.type, s.intent].filter(Boolean).join(" · ") || "–"}</td>{balls.map((b) => <td key={b}>{s.peaks[b] ? <b>{r1(s.peaks[b])}</b> : "–"}</td>)}</tr>
+          ))}</tbody>
+        </table></div>
+      ) : velo ? null : <p className="timestamp-note">Loading the velocity log…</p>}
+    </React.Fragment>
   );
 }
 
@@ -10122,6 +10217,9 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
   React.useEffect(() => { window.scrollTo(0, 0); }, [selectedTeam]);
   // the off-seasons on each athlete's graphs (SeasonPicker): this off-season to start
   const [seasons, setSeasons] = useState(() => [currentSeasonYear()]);
+  // Throwing & bullpens on each player sheet (bullpens, velocity log, throwing program), remembered on this computer
+  const [showThrowing, setShowThrowing] = useState(() => { try { return localStorage.getItem("trShowThrowing") === "1"; } catch (e) { return false; } });
+  const toggleThrowing = () => setShowThrowing((v) => { try { localStorage.setItem("trShowThrowing", v ? "0" : "1"); } catch (e) { /* private mode */ } return !v; });
 
   const teamsInLeague = useMemo(() => {
     if (!selectedLeague) return [];
@@ -10313,6 +10411,11 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
             </div>
           )}
           <SeasonPicker options={seasonOptions} picked={seasons} onChange={setSeasons} />
+          <div className="no-print pill-tabs" role="group" aria-label="What's on each player sheet" style={{ marginTop: -6, marginBottom: 14 }}>
+            <button type="button" className={`pill-tab ${showThrowing ? "active" : ""}`} aria-pressed={showThrowing} onClick={toggleThrowing} title="Adds each player's bullpens (velo, pitches, video), velocity log and throwing program to his sheet">
+              {showThrowing ? "✓ " : "+ "}Throwing &amp; bullpens
+            </button>
+          </div>
           {rows.length && !shownRows.length ? (
             <div className="panel"><div className="empty-state">No players ticked — tick at least one above to build the report.</div></div>
           ) : rows.length ? (
@@ -10354,6 +10457,13 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
                     <h2>Testing <small>VALD ForceFrame and DynaMo, and Group Testing</small></h2>
                     <TestingSummary athleteId={athlete.id} seasons={seasons} />
                   </div>
+
+                  {showThrowing && (
+                    <div className="panel report-section">
+                      <h2>Throwing &amp; Bullpens</h2>
+                      <ThrowingSummary athleteId={athlete.id} seasons={seasons} onOpen={() => onSelect(athlete.id)} />
+                    </div>
+                  )}
 
                   <div className="panel report-section">
                     <NotesPanel athleteId={athlete.id} embedded />

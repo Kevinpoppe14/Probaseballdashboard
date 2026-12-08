@@ -339,10 +339,15 @@ function jumpTrend(D, a, endDate, weeks) {
   return cols;
 }
 function jumpTable(cols) {
-  const last = cols[cols.length - 1], before = cols.slice(0, -1);
-  const avg = (f) => { const v = before.map(f).filter((x) => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
-  const row = (label, f, unit, dp) => tr([label, ...cols.map((c) => (f(c) == null ? dim("–") : (dp ? f(c).toFixed(dp) : r1(f(c))))), delta(f(last), avg(f), { unit, dp })]);
-  return table(["CMJ", ...cols.map((c, i) => (i === cols.length - 1 ? "This wk" : fmtDay(c.lo))), `vs ${before.length}-wk avg`], [row("Jump height (in)", (c) => c.jh, "in", 1), row("Rel. peak power (W/kg)", (c) => c.rpp, "", 1)]);
+  // the change: the latest week with a jump against the average of the weeks before it
+  const row = (label, f, unit, dp) => {
+    let li = cols.length - 1;
+    while (li >= 0 && f(cols[li]) == null) li--;
+    const v = cols.slice(0, Math.max(0, li)).map(f).filter((x) => x != null);
+    const avg = v.length ? v.reduce((s, x) => s + x, 0) / v.length : null;
+    return tr([label, ...cols.map((c) => (f(c) == null ? dim("–") : (dp ? f(c).toFixed(dp) : r1(f(c))))), li >= 0 ? delta(f(cols[li]), avg, { unit, dp }) : ""]);
+  };
+  return table(["CMJ", ...cols.map((c, i) => (i === cols.length - 1 ? "This wk" : fmtDay(c.lo))), "Latest vs avg before"], [row("Jump height (in)", (c) => c.jh, "in", 1), row("Rel. peak power (W/kg)", (c) => c.rpp, "", 1)]);
 }
 
 // ---- WEEKLY PROGRESS ---------------------------------------------------------------------------------------------
@@ -412,7 +417,7 @@ function buildWeekly(D, prefs, email, today) {
   if (prefs.show.ending) {
     ending.sort((p, q) => p.to.localeCompare(q.to) || lastName(p.a.name).localeCompare(lastName(q.a.name)));
     blocks.push(section(`Programs running out this week (${ending.length})`, ending.length
-      ? table(["Athlete", "Program", "Ends", "Next in that lane"], ending.map((e) => tr([`${nameLink(e.a, "plan")}<div class="m">${escapeHtml(locOf(e.a))}</div>`, `${escapeHtml(e.name)}<div class="m">${escapeHtml(e.lane || "")}</div>`, fmtDay(e.to), e.next ? `${escapeHtml(e.next.name)}<div class="m">from ${fmtDay(e.next.from)}${e.next.hasProgram ? "" : " · no program on it yet"}</div>` : `<b style="color:${BAD}">Nothing scheduled</b>`])))
+      ? table(["Athlete", "Program", "Ends", "Next in that lane"], ending.map((e) => tr([`${nameLink(e.a, "plan")}<div class="m">${escapeHtml(locOf(e.a))}</div>`, `${escapeHtml(e.name)}<div class="m">${escapeHtml(e.lane || "")}</div>`, fmtDay(e.to).replace(" ", "&nbsp;"), e.next ? `${escapeHtml(e.next.name)}<div class="m">from ${fmtDay(e.next.from)}${e.next.hasProgram ? "" : " · no program on it yet"}</div>` : `<b style="color:${BAD}">Nothing scheduled</b>`])))
       : `<div style="${F}font-size:13px;color:#777">No programs end this week.</div>`));
   }
   const byLoc = new Map();
@@ -518,7 +523,8 @@ function buildDaily(D, prefs, email, day) {
           if (!showIt) return;
           const lowerBetter = (label) => /time|sec|^s$/.test(label);
           const rows = extras.filter((x) => x.label !== "throws").map((x) => tr([escapeHtml(x.name), escapeHtml(x.label), `<b>${r1(x.v)}</b>`, x.was != null ? `${r1(x.was)} ${delta(x.v, x.was, { dp: 2, lowerBetter: lowerBetter(x.label) })}` : dim("–")]));
-          parts.push(sub(`${TYPE_LABEL[type]}: ${head}`) + `<div style="${F}font-size:12px;color:#555">${logged.length} of ${ex.length} exercises written in${throws ? ` · <b>${Math.round(throws)} throws</b>` : ""}</div>` + (rows.length ? table(["Drill", "", "Today", "Last week"], rows) : ""));
+          const counts = [logged.length ? `${logged.length} of ${ex.length} exercises written in` : "", throws ? `<b>${Math.round(throws)} throws</b>` : ""].filter(Boolean).join(" · ");
+          parts.push(sub(`${TYPE_LABEL[type]}: ${head}`) + (counts ? `<div class="x">${counts}</div>` : "") + (rows.length ? table(["Drill", "", "Today", "Last week"], rows) : ""));
         }
       });
     });

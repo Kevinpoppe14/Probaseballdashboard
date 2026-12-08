@@ -94,7 +94,7 @@
   const NOT_STRENGTH = /drop|jump|hop|bound|throw|toss|slam|swing|carr(y|ies)|walk|march|sprint|stretch|plank|hold|\biso\b|isometric|extreme|mobility|suspension|trx|inverted|push-?up|chin-?up|pull-?up|\bdips?\b|force plate|test/i;
   const median = (xs) => { const v = xs.filter((x) => x != null && isFinite(x)).sort((a, b) => a - b); if (!v.length) return null; const m = Math.floor(v.length / 2); return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
 
-  function individual(b, { weeks = 8, today }) {
+  function individual(b, { weeks = 8, today, throwing: showThrowing = false }) {
     const a = b.athlete;
     const from = addDays(today, -weeks * 7);
     const inWin = (d) => d >= from && d <= today;
@@ -201,6 +201,46 @@
         program = { name: pick.p.name, week: wkNow - pick.bl.start + 1, weeks: pick.bl.len, compliance: res.compliance, done: res.done, scheduled: res.scheduled, from: res.from, to: res.to };
       }
     }
+    // throwing & bullpens (shown when the report asks for them, spec.throwing; the group metrics read them any time):
+    // each bullpen in the window (pitches, fastball avg / max, each pitch type's velo, video), the velocity log's
+    // sessions (each ball's peak), throws logged in throwing programs a week, and the throwing program running now
+    const bullpens = b.bullpens.filter((p) => inWin(p.date)).sort((x, y) => x.date.localeCompare(y.date)).map((p) => {
+      const sum = Array.isArray(p.summary) ? p.summary : [];
+      const fb = (p.pitches || []).filter((x) => FASTBALL.test(x.type || "") && num(x.speed)).map((x) => num(x.speed));
+      const made = ((p.video && p.video.made) || []).filter((v) => v && v.link), raw = ((p.video && p.video.files) || []).filter((v) => v && v.link);
+      return { date: p.date, n: (p.pitches || []).length || sum.reduce((s, x) => s + (Number(x.qty) || 0), 0), fbMax: fb.length ? Math.max(...fb) : null, fbAvg: fb.length ? r1(mean(fb)) : null,
+        types: sum.filter((s) => num(s.speedAvg) != null).map((s) => ({ type: s.type || "", qty: Number(s.qty) || 0, avg: r1(num(s.speedAvg)), max: r1(num(s.speedMax)) })),
+        video: (made.length ? made : raw).map((v) => v.link).slice(0, 3), sessionType: p.sessionType || "" };
+    });
+    const vl = {};
+    b.logs.forEach((r) => { if (String(r.program_id) === "velocity-log" && r.value) vl[r.key] = r.value; });
+    const sids = [...new Set(Object.keys(vl).map((k) => k.split("|")[0]).filter((s) => /^\d{4}-\d{2}-\d{2}(-\d)?$/.test(s) && inWin(s.slice(0, 10))))].sort();
+    const veloLog = sids.map((sid) => {
+      const peaks = {};
+      Object.keys(vl).forEach((k) => { const m = /^[^|]+\|t\|(\d)\|\d+$/.exec(k); if (m && k.startsWith(`${sid}|`)) { const v = num(vl[k]); if (v > 0) peaks[m[1]] = Math.max(peaks[m[1]] || 0, v); } });
+      const vals = Object.values(peaks);
+      return { date: sid.slice(0, 10), type: vl[`${sid}|type`] || "", intent: vl[`${sid}|intent`] || "", peaks, top: vals.length ? Math.max(...vals) : null };
+    }).filter((s) => s.top);
+    const throwsWk = {};
+    b.logs.forEach((r) => {
+      if (!/\|x\|throws$/.test(r.key || "")) return;
+      const v = num(r.value), at = String(r.updated_at || "").slice(0, 10);
+      if (v > 0 && at && inWin(at)) throwsWk[mondayOf(at)] = (throwsWk[mondayOf(at)] || 0) + v;
+    });
+    const throwsSeries = Object.keys(throwsWk).sort().map((date) => ({ date, v: Math.round(throwsWk[date]) }));
+    let throwProgram = null;
+    if (plan && plan.startDate && PR) {
+      const wkNow = Math.floor(daysBetween(plan.startDate, today) / 7);
+      const isThrow = (p) => { const t = PR.templateOf(p, b.programs, a.name) || p; const text = `${t.folder || ""} ${t.layout || ""} ${t.name || ""} ${(Array.isArray(t.tags) ? t.tags : []).join(" ")}`; return /throw/i.test(text) && !/arm\s*-?\s*care/i.test(text); };
+      const cur = (plan.blocks || []).filter((bl) => bl.programId && bl.start <= wkNow && wkNow < bl.start + bl.len)
+        .map((bl) => ({ bl, p: b.programs.find((x) => String(x.id) === String(bl.programId)) })).find((x) => x.p && (x.p.weeks || []).length && isThrow(x.p));
+      if (cur) {
+        const log = {}; b.logs.filter((r) => String(r.program_id) === String(cur.p.id)).forEach((r) => { if (r.value) log[r.key] = r.value; });
+        const res = PR.blockResult({ plan, block: cur.bl, program: cur.p, kind: "throwing", log, forceTests: [], weighins: [], assessments: [], kpis: [], today });
+        throwProgram = { name: cur.p.name, week: wkNow - cur.bl.start + 1, weeks: cur.bl.len, compliance: res.compliance, done: res.done, scheduled: res.scheduled };
+      }
+    }
+    const throwing = { bullpens, veloLog, throwsSeries, throws: throwsSeries.reduce((s, x) => s + x.v, 0), program: throwProgram };
     // flags
     const flags = [];
     if (!latest) flags.push("No force plate jump on file");
@@ -210,11 +250,11 @@
     if (bodyweight.change != null && bodyweight.latest && Math.abs(bodyweight.change / bodyweight.latest) >= 0.03) flags.push(`Body weight ${bodyweight.change > 0 ? "up" : "down"} ${Math.abs(bodyweight.change)} lb in ${weeks} weeks`);
     // compliance, once the program is into its second week (a first week just started reads as 0%)
     if (program && program.compliance != null && program.week >= 2 && program.scheduled >= 3 && program.compliance < 0.7) flags.push(`Compliance ${Math.round(program.compliance * 100)}%`);
-    return { athlete: a, weeks, from, to: today, cmj, cmjTests: winDays.length, bodyweight, strength, strengthChange, testing, velocity, program, flags };
+    return { athlete: a, weeks, from, to: today, cmj, cmjTests: winDays.length, bodyweight, strength, strengthChange, testing, velocity, program, flags, throwing, showThrowing: !!showThrowing };
   }
 
-  function group(bundles, { weeks = 8, today, title }) {
-    const people = Object.values(bundles).map((b) => individual(b, { weeks, today })).sort((x, y) => lastName(x.athlete.name).localeCompare(lastName(y.athlete.name)));
+  function group(bundles, { weeks = 8, today, title, throwing }) {
+    const people = Object.values(bundles).map((b) => individual(b, { weeks, today, throwing })).sort((x, y) => lastName(x.athlete.name).localeCompare(lastName(y.athlete.name)));
     const m = (k) => people.map((p) => p.cmj.find((c) => c.key === k));
     // the group's weekly average jump height and relative power (each athlete's week averaged first)
     const weekly = {};
@@ -291,6 +331,23 @@ td{padding:3px 4px;border-bottom:1px solid #f1f1f1;vertical-align:middle}td.n{te
   const head = (title, size) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>@page{size:${size};margin:0.3in}${CSS}</style></head><body>`;
   const ageOf = (a) => { const d = a.dob || a.birthDate || a.birthdate; if (!d) return null; const t = new Date(d); return isNaN(t) ? null : Math.floor((Date.now() - t.getTime()) / (365.25 * DAY)); };
 
+  // the Throwing & bullpens card (a report with "Throwing & bullpens" ticked)
+  function throwingCard(R) {
+    const T = R.throwing;
+    if (!T) return "";
+    const parts = [];
+    if (T.program) parts.push(`<div style="font-size:12px;margin-bottom:6px"><b>${esc(T.program.name)}</b> <span class="muted">· week ${T.program.week} of ${T.program.weeks} · compliance ${T.program.compliance != null ? Math.round(T.program.compliance * 100) + "%" : "–"} (${T.program.done} of ${T.program.scheduled} days logged)</span></div>`);
+    if (T.bullpens.length) {
+      parts.push(`<table><tr><th>Bullpen</th><th class="n">Pitches</th><th class="n">FB avg / max</th><th>By pitch (avg mph)</th><th>Video</th></tr>${T.bullpens.slice(-8).map((p) => `<tr><td>${esc(shortDate(p.date))}${p.sessionType ? ` <span class="muted">${esc(p.sessionType)}</span>` : ""}</td><td class="n">${p.n || "–"}</td><td class="n">${p.fbAvg != null ? `<b>${esc(show(p.fbAvg, 1))}</b> / ${esc(show(p.fbMax, 1))}` : "–"}</td><td>${esc(p.types.map((t) => `${t.type} ${show(t.avg, 1)}`).join(" · "))}</td><td>${p.video.length ? p.video.map((l, i) => `<a href="${esc(l)}" style="color:${RED}">${p.video.length > 1 ? `Video ${i + 1}` : "Video"}</a>`).join(" ") : `<span class="muted">none</span>`}</td></tr>`).join("")}</table>`);
+    }
+    if (T.veloLog.length) {
+      const balls = ["7", "6", "5", "4", "3"].filter((b) => T.veloLog.some((s) => s.peaks[b]));
+      parts.push(`<table style="margin-top:6px"><tr><th>Velocity log</th><th>Session</th>${balls.map((b) => `<th class="n">${b} oz</th>`).join("")}</tr>${T.veloLog.slice(-8).map((s) => `<tr><td>${esc(shortDate(s.date))}</td><td class="muted">${esc([s.type, s.intent].filter(Boolean).join(" · "))}</td>${balls.map((b) => `<td class="n">${s.peaks[b] ? `<b>${esc(show(s.peaks[b], 1))}</b>` : "–"}</td>`).join("")}</tr>`).join("")}</table>`);
+    }
+    if (T.throwsSeries.length) parts.push(`<div style="display:flex;gap:14px;align-items:center;margin-top:6px"><div><div class="muted">Throws logged</div><div style="font-size:17px;font-weight:700">${T.throws} <span class="u">in ${R.weeks} wks</span></div></div><div><div class="muted">A week</div>${spark(T.throwsSeries, { w: 260, h: 40, from: R.from, to: R.to, dp: 0 })}</div></div>`);
+    return `<div class="card full"><h2>Throwing &amp; bullpens</h2>${parts.length ? parts.join("") : `<div class="muted">No bullpens, velocity log sessions or throws logged in this window.</div>`}</div>`;
+  }
+
   function renderIndividual(R, { printButton = true, generated } = {}) {
     const a = R.athlete;
     const sub = [a.position, a.team, a.dstLocation, ageOf(a) != null ? `Age ${ageOf(a)}` : ""].filter(Boolean).join(" · ");
@@ -320,6 +377,7 @@ ${spark(bw.series, { w: 330, h: 56, from: R.from, to: R.to, color: INK })}</div>
 <div class="card"><h2>Program</h2>${prog}<h2 style="margin-top:10px">Velocity</h2>${velo}</div>
 <div class="card full"><h2>Strength trends</h2>${strength}</div>
 <div class="card full"><h2>Testing</h2>${tests}</div>
+${R.showThrowing ? throwingCard(R) : ""}
 </div>
 <div class="foot"><span>Force plate numbers are the day's average. Estimated 1RMs (Epley) come from weights logged in the app on sets of 12 or fewer.</span><span>${esc(generated || "")}</span></div>
 </div></body></html>`;
@@ -366,7 +424,11 @@ ${G.people.map(row).join("")}</table></div>
     { key: "bw", label: "Body weight", unit: "lb", group: "Body" }, { key: "fat", label: "Body fat", unit: "%", group: "Body" },
     { key: "strength", label: "Strength (est. 1RM change)", unit: "%", group: "Training" }, { key: "compliance", label: "Program compliance", unit: "%", group: "Training" },
     { key: "fb", label: "Bullpen fastball (max)", unit: "mph", group: "Velocity" },
+    { key: "fbavg", label: "Bullpen fastball (avg)", unit: "mph", group: "Velocity" }, { key: "pens", label: "Bullpens", unit: "", group: "Velocity" },
+    { key: "pulldown", label: "Pull-down peak (velocity log)", unit: "mph", group: "Velocity" }, { key: "throws", label: "Throws logged", unit: "", group: "Velocity" },
   ];
+  // the columns "Throwing & bullpens" adds to a group report
+  const THROWING_METRICS = ["pens", "fb", "fbavg", "pulldown", "throws"];
   const STANDARD_TEMPLATE = { id: "standard", name: "Standard", metrics: ["cmj:jumpHeight", "cmj:mRSI", "cmj:relativePeakPower", "bw", "strength", "compliance"], sections: { averages: true, trend: true, table: true, trends: true, flags: true }, trendMetric: "cmj:jumpHeight", sort: "name" };
   // every metric a template can pick, with the testing results found for these people
   function catalog(people) {
@@ -390,6 +452,17 @@ ${G.people.map(row).join("")}</table></div>
       const s = p.velocity.bullpens, z = s[s.length - 1];
       return { label: "Fastball max", unit: "mph", dp: 1, better: "higher", latest: z ? z.max : null, date: z ? z.date : null, change: s.length > 1 ? r1(z.max - s[0].max) : null, series: s.map((x) => ({ date: x.date, v: x.max })) };
     }
+    const T = p.throwing || { bullpens: [], veloLog: [], throwsSeries: [], throws: 0 };
+    if (src === "fbavg") {
+      const s = T.bullpens.filter((x) => x.fbAvg != null), z = s[s.length - 1];
+      return { label: "Fastball avg", unit: "mph", dp: 1, better: "higher", latest: z ? z.fbAvg : null, date: z ? z.date : null, change: s.length > 1 ? r1(z.fbAvg - s[0].fbAvg) : null, series: s.map((x) => ({ date: x.date, v: x.fbAvg })) };
+    }
+    if (src === "pens") { const z = T.bullpens[T.bullpens.length - 1]; return { label: "Bullpens", unit: "", dp: 0, better: "higher", latest: T.bullpens.length || null, date: z ? z.date : null, change: null, series: [], isChange: true }; }
+    if (src === "pulldown") {
+      const s = T.veloLog, z = s[s.length - 1];
+      return { label: "Pull-down peak", unit: "mph", dp: 1, better: "higher", latest: z ? z.top : null, date: z ? z.date : null, change: s.length > 1 ? r1(z.top - s[0].top) : null, series: s.map((x) => ({ date: x.date, v: x.top })) };
+    }
+    if (src === "throws") return { label: "Throws logged", unit: "", dp: 0, better: "higher", latest: T.throws || null, date: null, change: null, series: T.throwsSeries, isChange: true };
     if (src === "test") {
       const t = p.testing.find((x) => x.name === name);
       if (!t) return { label: name, unit: "", dp: 2, better: "higher", latest: null, date: null, change: null, series: [] };
@@ -465,6 +538,8 @@ ${tpl.sections.table ? table : ""}
       const rows = [...R.cmj.slice(0, 3).map((c) => [c.label, `${show(c.latest, c.dp)} ${c.unit}`, c.sinceStart != null ? signed(c.sinceStart, c.dp) : ""]),
         ["Body weight", R.bodyweight.latest != null ? `${show(R.bodyweight.latest, 1)} lb` : "–", R.bodyweight.change != null ? signed(R.bodyweight.change, 1) : ""],
         ...(R.program ? [["Compliance", R.program.compliance != null ? `${Math.round(R.program.compliance * 100)}%` : "–", R.program.name]] : []),
+        ...(R.showThrowing && R.throwing && R.throwing.bullpens.length ? (() => { const z = R.throwing.bullpens[R.throwing.bullpens.length - 1]; return [["Last bullpen", z.fbAvg != null ? `FB ${show(z.fbAvg, 1)} avg / ${show(z.fbMax, 1)} max` : `${z.n} pitches`, `${shortDate(z.date)} · ${R.throwing.bullpens.length} in ${R.weeks} wks`]]; })() : []),
+        ...(R.showThrowing && R.throwing && R.throwing.veloLog.length ? [["Pull-down peak", `${show(R.throwing.veloLog[R.throwing.veloLog.length - 1].top, 1)} mph`, shortDate(R.throwing.veloLog[R.throwing.veloLog.length - 1].date)]] : []),
         ...R.strength.slice(0, 3).map((l) => [`${l.name} (est. 1RM)`, `${show(l.latest, 0)} lb`, l.change != null ? signed(l.change, 0) : ""])];
       body = `<table style="border-collapse:collapse;width:100%">${rows.map(([a, b2, c]) => `<tr><td style="${cell};color:#555">${esc(a)}</td><td style="${cell};font-weight:700">${esc(b2)}</td><td style="${cell};color:#777">${esc(c)}</td></tr>`).join("")}</table>
 ${R.flags.length ? `<p style="font-family:Arial;font-size:12px;color:#b91c1c">${R.flags.map(esc).join(" · ")}</p>` : ""}`;
@@ -494,9 +569,15 @@ ${G.people.slice(0, 30).map((p) => `<tr><td style="${cell}">${esc(p.athlete.name
     if (spec.kind === "individual") {
       const b = bundles[String(athletes[0] && athletes[0].id)];
       if (!b) return { kind: "individual", data: null };
-      return { kind: "individual", data: individual(b, { weeks, today: day }) };
+      return { kind: "individual", data: individual(b, { weeks, today: day, throwing: !!spec.throwing }) };
     }
-    return { kind: "group", data: group(bundles, { weeks, today: day, title: titleOf(spec.target, athletes) }), athletes, template: spec.template || null };
+    // throwing & bullpens on a group report: the template's columns plus the throwing ones
+    let template = spec.template || null;
+    if (spec.throwing) {
+      const base = template || STANDARD_TEMPLATE;
+      template = { ...base, metrics: [...new Set([...(base.metrics || []), ...THROWING_METRICS])].slice(0, 14) };
+    }
+    return { kind: "group", data: group(bundles, { weeks, today: day, title: titleOf(spec.target, athletes), throwing: !!spec.throwing }), athletes, template };
   }
   const render = (built, opts) => (!built.data ? `<!doctype html><html><body style="font-family:Arial;padding:30px">Nothing to report for this selection.</body></html>` : built.kind === "individual" ? renderIndividual(built.data, opts) : built.template ? renderCustomGroup(built.data, built.template, opts) : renderGroup(built.data, opts));
 
