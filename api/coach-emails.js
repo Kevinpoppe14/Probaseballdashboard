@@ -45,6 +45,7 @@ const SHOW = [
   ["jumps", "Jumps & force plate", "CMJ jump height and relative peak power trend"],
   ["speed", "Speed & KPIs", "Daily: sprint times and Group Testing results against recent ones"],
   ["throwing", "Throwing & bullpens", "Bullpens (velo, video, links), the velocity log and throws logged"],
+  ["appSeen", "App opens", "Daily: who opened their app that day, and who on a program didn't. Weekly: how many days each athlete opened it"],
 ];
 
 function requireEnv(name) {
@@ -187,6 +188,12 @@ async function loadData(key, today) {
     logRows.push(...(await sbAll(key, "athlete_logs", `select=athlete_id,program_id,key,value,updated_at&program_id=in.(${enc(chunk)})&value=neq.`)));
   }
   logRows.push(...(await sbAll(key, "athlete_logs", `select=athlete_id,program_id,key,value,updated_at&program_id=eq.velocity-log&key=gte.${addDays(today, -90)}&value=neq.`)));
+  // app opens (api/app-seen.js): seen[aid][date] = { first, last, n }, the last two weeks
+  const seen = {};
+  (await sbAll(key, "athlete_logs", `select=athlete_id,key,value&program_id=eq.app-seen&key=gte.${addDays(today, -14)}`)).forEach((r) => {
+    const [first, last, n] = String(r.value || "").split(" ");
+    (seen[String(r.athlete_id)] = seen[String(r.athlete_id)] || {})[r.key] = { first, last, n: parseInt(n, 10) || 1 };
+  });
   // logs[aid][pid] = { key: value }; when[aid][pid][key] = the Central date it was last written
   const logs = {}, when = {};
   logRows.forEach((r) => {
@@ -202,7 +209,7 @@ async function loadData(key, today) {
   const force = by(forceRows.filter(isCmj).map((t) => ({ ...t, jumpHeight: num(t.jumpHeight), relativePeakPower: num(t.relativePeakPower) })).filter((t) => t.date));
   const kpis = by(kpiRows.filter((r) => r.data && r.data.date).map((r) => ({ athlete_id: r.athlete_id, ...r.data })));
   const pens = by(penRows.filter((r) => r.date));
-  return { athletes, plans, programs, programById, logs, when, logOf, force, kpis, pens };
+  return { athletes, plans, programs, programById, logs, when, logOf, force, kpis, pens, seen };
 }
 
 // what kind of program a block runs
@@ -432,6 +439,7 @@ function buildWeekly(D, prefs, email, today) {
       ? table(["Athlete", "Program", "Ends", "Next in that lane"], ending.map((e) => tr([`${nameLink(e.a, "plan")}<div class="m">${escapeHtml(locOf(e.a))}</div>`, `${escapeHtml(e.name)}<div class="m">${escapeHtml(e.lane || "")}</div>`, fmtDay(e.to).replace(" ", "&nbsp;"), e.next ? `${escapeHtml(e.next.name)}<div class="m">from ${fmtDay(e.next.from)}${e.next.hasProgram ? "" : " · no program on it yet"}</div>` : `<b style="color:${BAD}">Nothing scheduled</b>`])))
       : `<div style="${F}font-size:13px;color:#777">No programs end this week.</div>`));
   }
+  if (prefs.show.appSeen) blocks.push(appSeenWeek(D, people, mon, today));
   const byLoc = new Map();
   cards.forEach((c) => { const l = locOf(c.a); if (!byLoc.has(l)) byLoc.set(l, []); byLoc.get(l).push(c.html); });
   [...byLoc.keys()].sort((p, q) => LOCATIONS.concat("No location set").indexOf(p) - LOCATIONS.concat("No location set").indexOf(q)).forEach((l) => blocks.push(section(`${escapeHtml(l)} (${byLoc.get(l).length})`, byLoc.get(l).join(""))));
@@ -459,6 +467,33 @@ function penLine(D, a, p) {
   const links = [`<a href="${profileUrl(a, "bullpens")}" style="color:#a52a34;font-weight:700;">Bullpen report</a>`, ...vids.slice(0, 3).map((v, i) => `<a href="${escapeHtml(v.link)}" style="color:#a52a34;">Video${vids.length > 1 ? ` ${i + 1}` : ""}</a>`)];
   return `<div style="${F}font-size:13px;margin:4px 0 2px;"><b>${fmtDay(p.date)}</b> · ${pitches || "?"} pitches${p.sessionType ? ` · ${escapeHtml(p.sessionType)}` : ""} · ${vids.length ? `<span style="color:${GOOD}">✓ video</span>` : `<span style="color:${BAD}">no video</span>`} · ${links.join(" · ")}</div>`
     + (rows.length ? table(["Pitch", "#", "Velo avg / max", "Avg vs last pen", "Spin"], rows) : "");
+}
+
+// ---- app opens (api/app-seen.js) ----------------------------------------------------------------------------------
+// counted when an athlete opens the app on their own link; not in Coach Mode or a browser signed in to the dashboard
+const clock = (hhmm) => { const [h, m] = String(hhmm || "").split(":").map(Number); return Number.isFinite(h) && Number.isFinite(m) ? `${h % 12 || 12}:${String(m).padStart(2, "0")}${h < 12 ? "a" : "p"}` : ""; };
+const SEEN_NOTE = `<div style="${F}font-size:11px;color:#999;margin-top:4px">Opens of the athlete's own app link, Central time. Counted from Dec 8, 2026.</div>`;
+const byLast = (p, q) => lastName(p.name).localeCompare(lastName(q.name));
+function appSeenDay(D, people, day) {
+  const opened = people.filter((a) => (D.seen[String(a.id)] || {})[day]).map((a) => ({ a, s: D.seen[String(a.id)][day] })).sort((p, q) => String(p.s.first).localeCompare(String(q.s.first)));
+  const missed = people.filter((a) => {
+    if ((D.seen[String(a.id)] || {})[day]) return false;
+    const plan = D.plans.get(String(a.id));
+    return plan && (plan.blocks || []).some((b) => b.programId && blockWeek(plan, b, day) != null);
+  }).sort(byLast);
+  const list = opened.map(({ a, s }) => `${escapeHtml(a.name)} <span class="m">${clock(s.first)}${s.n > 1 ? ` to ${clock(s.last)}, ${s.n} times` : ""}</span>`).join(" · ");
+  return section(`App opens (${opened.length})`, `<div style="${F}font-size:13px;color:#333;line-height:1.7">${opened.length ? list : "Nobody opened their app."}</div>`
+    + (missed.length ? `<div style="${F}font-size:13px;color:#555;line-height:1.6;margin-top:6px"><b>On a program, didn't open it (${missed.length}):</b> ${missed.map((a) => escapeHtml(a.name)).join(", ")}</div>` : "") + SEEN_NOTE);
+}
+function appSeenWeek(D, people, mon, today) {
+  const so = Math.min(7, daysBetween(mon, today) + 1), byN = new Map();
+  people.forEach((a) => {
+    const n = Object.keys(D.seen[String(a.id)] || {}).filter((d) => d >= mon && d <= today).length;
+    if (!byN.has(n)) byN.set(n, []);
+    byN.get(n).push(a);
+  });
+  const rows = [...byN.keys()].sort((p, q) => q - p).map((n) => `<div style="${F}font-size:13px;color:#333;line-height:1.6;margin:3px 0"><b>${n ? `${n} of ${so} day${so === 1 ? "" : "s"}` : "Not this week"}</b> <span class="m">(${byN.get(n).length})</span> ${byN.get(n).sort(byLast).map((a) => escapeHtml(a.name)).join(", ")}</div>`);
+  return section("App opens this week", rows.join("") + SEEN_NOTE);
 }
 
 // ---- DAILY REVIEW ------------------------------------------------------------------------------------------------
@@ -590,6 +625,7 @@ function buildDaily(D, prefs, email, day) {
   });
   const blocks = [section(`Who logged what (${cards.length})`, cards.length ? cards.map((c) => c.html).join("") : `<div style="${F}font-size:13px;color:#777">Nothing logged.</div>`)];
   if (quiet.length) blocks.push(section(`On a program, nothing logged (${quiet.length})`, `<div style="${F}font-size:13px;color:#555;line-height:1.6">${quiet.map((a) => nameLink(a, "plan")).join(", ")}</div><div style="${F}font-size:11px;color:#999;margin-top:4px">Not every program has a session every day.</div>`));
+  if (prefs.show.appSeen) blocks.push(appSeenDay(D, people, day));
   const groupText = GROUPS.filter((g) => prefs.daily.groups.includes(g.id)).map((g) => g.label).join(", ");
   return {
     subject: `Daily Review — ${fmtDay(day)} · ${cards.length} athlete${cards.length === 1 ? "" : "s"} logged`,

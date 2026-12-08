@@ -1304,7 +1304,8 @@
 
   // Saved plan for one athlete: progress bar + timeline + goals. Renders nothing if there's nothing saved.
   // `bare` returns just the contents (no card / title); `showGoals={false}` leaves out goals + action plan.
-  function PeriodizationView({ athleteId, onEdit, compact = false, bare = false, showGoals = true }) {
+  // `mini`: just the timeline, smaller (the Team Overview roster's With periodization rows)
+  function PeriodizationView({ athleteId, onEdit, compact = false, bare = false, showGoals = true, mini = false }) {
     const plan = window.AthleteStore.getPeriodization(athleteId);
     const hasBlocks = !!plan && (plan.blocks.length > 0 || notesOf(plan).length > 0);
     const goalsToShow = showGoals && !!plan && hasGoalContent(plan);
@@ -1316,6 +1317,7 @@
         {goalsToShow && <GoalsReadOnly plan={plan} lead={offseasonLead(getPeople().find((a) => a.id === athleteId))} />}
       </React.Fragment>
     );
+    if (mini) return hasBlocks ? <div className="period-mini"><ReadonlyTimeline plan={plan} athlete={getPeople().find((a) => a.id === athleteId)} /></div> : null;
     if (bare) return body;
     if (compact) {
       return (

@@ -4494,6 +4494,21 @@
     }
   }
 
+  // "Seen 8:02a today" on the dashboard roster and in the coach emails: an open of the athlete's own link is posted
+  // to api/app-seen.js (at most every 10 minutes, and again when the app comes back on screen). Not in Coach Mode, on a
+  // coach's own staff link, or in a browser signed in to the dashboard (a coach looking at an athlete's link).
+  let seenAt = 0;
+  async function markSeen() {
+    if (coachId || staff || !token || Date.now() - seenAt < 10 * 60e3) return;
+    seenAt = Date.now();
+    try {
+      const { data: s } = await sb.auth.getSession();
+      if (s && s.session) return;
+      await fetch("/api/app-seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }), keepalive: true });
+    } catch (e) { /* offline: the next open counts */ }
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && data) markSeen(); });
+
   async function start() {
     if (!token && !coachId) { message(standalone() ? "This icon was saved without your code. Delete it, open the link your coach texted you, and add it to your home screen again from there." : "This link is missing its code. Ask your coach to send it again."); return; }
     let res;
@@ -4503,6 +4518,7 @@
     if (res.error) { message("Could not load your program. Check your connection and try again."); return; }
     if (!res.data) { message("This link is no longer active. Ask your coach for a new one."); return; }
     data = res.data;
+    markSeen();
     // the camera button is for signed-in coaches: Coach Mode always is; a coach's own link once they've signed in here
     if (coachId) canFilm = true;
     else if (staff) { try { const { data: s } = await sb.auth.getSession(); canFilm = !!(s && s.session); } catch (e) { canFilm = false; } }
@@ -4516,7 +4532,7 @@
     plan = { ...given, blocks: given.blocks || [], lanes: given.lanes || [], startDate: given.startDate || localDay(), weeks: Number(given.weeks) || 1, programLog: {} };
     // what's been logged: the older entries kept on the plan, then the log table laid over them
     Object.entries(given.programLog || {}).forEach(([pid, one]) => { plan.programLog[pid] = { ...one }; });
-    (data.logs || []).forEach((r) => {
+    (data.logs || []).filter((r) => r.programId !== "app-seen").forEach((r) => { // (app opens: api/app-seen.js)
       const one = (plan.programLog[r.programId] = plan.programLog[r.programId] || {});
       if (r.value) one[r.key] = r.value; else delete one[r.key];
     });
@@ -4584,7 +4600,7 @@
     api.messages().catch(() => []).then((m) => { messages = Array.isArray(m) ? m : []; if (messages.length && view === "program" && !overlay.className.includes("show")) redrawKeep(); messagePopup(); startMessagePoll(); });
     api.logTimes().catch(() => []).then((t) => {
       logTimes = {};
-      (Array.isArray(t) ? t : []).forEach((r) => { logTimes[`${r.programId}|${r.key}`] = r.at; });
+      (Array.isArray(t) ? t : []).filter((r) => r.programId !== "app-seen").forEach((r) => { logTimes[`${r.programId}|${r.key}`] = r.at; });
       // the program's "last time" lines say the day each was done (not redrawn mid-entry or with a sheet open)
       const typing = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
       if (view === "plan" || (view === "program" && !typing && !overlay.className.includes("show"))) { const y = window.scrollY; render(); window.scrollTo(0, y); }

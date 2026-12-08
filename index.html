@@ -5886,6 +5886,38 @@ function CubsCoachBadge({ athlete, onChanged }) {
   );
 }
 
+// When the athlete last opened their app (on their own link, see api/app-seen.js), as a small note under the name
+// on the roster: "Seen 8:02a today". Hover for the days before. Nothing until they've opened it since Dec 8, 2026.
+const centralDayISO = (d) => {
+  const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(d);
+  const g = (t) => (p.find((x) => x.type === t) || {}).value;
+  return `${g("year")}-${g("month")}-${g("day")}`;
+};
+const seenClock = (hhmm) => {
+  const [h, m] = String(hhmm || "").split(":").map(Number);
+  return isNaN(h) || isNaN(m) ? "" : `${h % 12 || 12}:${String(m).padStart(2, "0")}${h < 12 ? "a" : "p"}`;
+};
+function SeenNote({ athleteId }) {
+  const s = window.AthleteStore.appSeenFor && window.AthleteStore.appSeenFor(athleteId);
+  if (!s) return null;
+  const keys = Object.keys(s.days).sort();
+  if (!keys.length) return null;
+  const md = (k) => { const [, mo, d] = k.split("-").map(Number); return `${mo}/${d}`; };
+  const day = keys[keys.length - 1], rec = s.days[day];
+  const today = centralDayISO(new Date()), yesterday = centralDayISO(new Date(Date.now() - 864e5));
+  const age = Math.round((Date.parse(today) - Date.parse(day)) / 864e5);
+  const when = day === today ? "today" : day === yesterday ? "yesterday" : `on ${md(day)}`;
+  const tip = keys.slice(-14).reverse().map((k) => {
+    const r = s.days[k], wd = new Date(`${k}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });
+    return `${wd} ${md(k)}: ${r.n > 1 ? `${r.n} times, ${seenClock(r.first)} to ${seenClock(r.last)}` : seenClock(r.last)}`;
+  }).join("\n");
+  return (
+    <div className={`seen-note${age <= 0 ? " today" : age > 7 ? " stale" : ""}`} title={`Opened their app (Central time):\n${tip}`}>
+      Seen {seenClock(rec.last)} {when}
+    </div>
+  );
+}
+
 function AthleteRow({ athlete, onSelect, onOpenTab, onDataChange, checked, onToggleCheck, showFacility }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(athlete.name);
@@ -5958,6 +5990,7 @@ function AthleteRow({ athlete, onSelect, onOpenTab, onDataChange, checked, onTog
         <Avatar athlete={athlete} />{displayName(athlete)}
         {/* click to switch between active and inactive */}
         <span className="row-status">{showFacility ? <CubsCoachBadge athlete={athlete} onChanged={onDataChange} /> : <StatusBadge athlete={athlete} onChanged={onDataChange} />}</span>
+        <SeenNote athleteId={athlete.id} />
       </td>
       <td><PositionSelect athlete={athlete} onChanged={onDataChange} /></td>
       {showFacility && <td onClick={(e) => e.stopPropagation()}><OffseasonFacilityInline athlete={athlete} onChanged={onDataChange} /></td>}
@@ -6341,6 +6374,27 @@ function TodayPanel({ onOpenTab, dataVersion, hs }) {
   );
 }
 
+// Team Overview, With periodization: the athlete's plan timeline, smaller, in a row under their name. Clicking it
+// (a block included) opens their Programming tab rather than the program pop-up; Back returns to this spot.
+function RosterPlanRow({ athleteId, colSpan, onOpen }) {
+  const plan = window.AthleteStore.getPeriodization(athleteId);
+  const has = !!plan && plan.blocks && plan.blocks.length > 0;
+  return (
+    <tr className="roster-plan-row">
+      <td />
+      <td colSpan={colSpan}>
+        {has && window.PeriodizationView ? (
+          <div className="roster-plan" title="Open their Programming tab" onClickCapture={(e) => { e.stopPropagation(); e.preventDefault(); onOpen(); }}>
+            <window.PeriodizationView athleteId={athleteId} mini />
+          </div>
+        ) : (
+          <span className="roster-plan-none">No periodization yet</span>
+        )}
+      </td>
+    </tr>
+  );
+}
+
 function TeamOverview({ positionFilter, statusFilter, leagueFilter, locationFilter, setLocationFilter, search, rangeDays, onSelect, onOpenTab, dataVersion, onDataChange, filterControls }) {
   const isCubs = (a) => a.rosterGroup === CUBS_ROSTER_GROUP;
   // which roster: Pro Baseball, or High School & Youth (its own athletes and location buttons); remembered
@@ -6354,6 +6408,29 @@ function TeamOverview({ positionFilter, statusFilter, leagueFilter, locationFilt
   const [coachFilter, setCoachFilter] = useState("All"); // Cubs roster: one coach, "none", or "All"
   const cubsCoachCount = (name) => getRoster().filter((a) => isCubs(a) && (a.status || "active").toLowerCase() !== "alumni" && (name ? a.cubsCoach === name : !CUBS_COACHES.some((c) => c.name === a.cubsCoach))).length;
   const [selectedIds, setSelectedIds] = useState(() => new Set());
+  // With periodization: each athlete's plan timeline, smaller, in a row under their name (remembered on this device).
+  // Clicking one opens their Programming tab; Back comes back to the same spot on this list.
+  const [withPlans, setWithPlans] = useState(() => { try { return localStorage.getItem("rosterWithPlans") === "1"; } catch (e) { return false; } });
+  const toggleWithPlans = () => setWithPlans((v) => { try { localStorage.setItem("rosterWithPlans", v ? "0" : "1"); } catch (e) { /* private mode */ } return !v; });
+  const showPlans = withPlans && locationFilter !== COACHES_LABEL;
+  // the table's columns (as in its header below), so a plan row can span all of them after the checkbox
+  const rosterColCount = 3 + (locationFilter === CUBS_LOCATION_LABEL ? 4 : 1) + 2 + ROSTER_COLUMNS.slice(2).filter((c) => c.key !== "roster").length + 1;
+  // Back to this list (the in-app or browser Back) lands where it was scrolled to, not at the top
+  React.useEffect(() => {
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem("rosterScroll") || "null"); } catch (e) { /* none */ }
+    const back = Date.now() - (window.__dstPopAt || 0) < 2000;
+    const t = back && saved && saved.y > 0 ? setTimeout(() => window.scrollTo(0, saved.y), 30) : null;
+    return () => { clearTimeout(t); try { sessionStorage.setItem("rosterScroll", JSON.stringify({ y: window.scrollY })); } catch (e) { /* not kept */ } };
+  }, []);
+  // "Seen 8:02a today" under each name: who opened their app, checked again every 5 minutes while this page is open
+  const [, setSeenTick] = useState(0);
+  React.useEffect(() => {
+    const refresh = () => { if (!document.hidden && window.AthleteStore.refreshAppSeen) window.AthleteStore.refreshAppSeen().then((ok) => ok && setSeenTick((n) => n + 1)).catch(() => {}); };
+    refresh();
+    const iv = setInterval(refresh, 5 * 60e3);
+    return () => clearInterval(iv);
+  }, []);
 
   const handleSort = (key) => {
     setSortConfig((prev) => (prev.key === key ? { key, dir: prev.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
@@ -6558,6 +6635,11 @@ function TeamOverview({ positionFilter, statusFilter, leagueFilter, locationFilt
       <div className="panel" data-tour="status">
         <h2>
           Athlete Status <small>Sorted A-Z by default &middot; click a column header to sort &middot; click a row for detail</small>
+          {locationFilter !== COACHES_LABEL && (
+            <label className="roster-plan-toggle no-print" title="Show each athlete's periodization under their name. Click a timeline to open their Programming tab; Back returns to this spot. Remembered on this device.">
+              <input type="checkbox" checked={withPlans} onChange={toggleWithPlans} /> With periodization
+            </label>
+          )}
         </h2>
         {/* Cubs roster: narrow the list to one coach's players, or put the list in coach order */}
         {locationFilter === CUBS_LOCATION_LABEL && (
@@ -6579,7 +6661,7 @@ function TeamOverview({ positionFilter, statusFilter, leagueFilter, locationFilt
           </div>
         )}
         {sortedRows.length ? (
-          <table>
+          <table className={showPlans ? "roster-with-plans" : undefined}>
             <thead>
               <tr>
                 <th>
@@ -6608,16 +6690,18 @@ function TeamOverview({ positionFilter, statusFilter, leagueFilter, locationFilt
             </thead>
             <tbody>
               {sortedRows.map(({ athlete }) => (
-                <AthleteRow
-                  key={athlete.id}
-                  athlete={athlete}
-                  onSelect={onSelect}
-                  onOpenTab={onOpenTab}
-                  onDataChange={onDataChange}
-                  checked={selectedIds.has(athlete.id)}
-                  onToggleCheck={() => toggleSelect(athlete.id)}
-                  showFacility={locationFilter === CUBS_LOCATION_LABEL}
-                />
+                <React.Fragment key={athlete.id}>
+                  <AthleteRow
+                    athlete={athlete}
+                    onSelect={onSelect}
+                    onOpenTab={onOpenTab}
+                    onDataChange={onDataChange}
+                    checked={selectedIds.has(athlete.id)}
+                    onToggleCheck={() => toggleSelect(athlete.id)}
+                    showFacility={locationFilter === CUBS_LOCATION_LABEL}
+                  />
+                  {showPlans && <RosterPlanRow athleteId={athlete.id} colSpan={rosterColCount - 1} onOpen={() => onOpenTab(athlete.id, "programming")} />}
+                </React.Fragment>
               ))}
             </tbody>
           </table>
@@ -11670,6 +11754,7 @@ function App({ userEmail, onLogout }) {
     const onPop = (e) => {
       const s = e.state;
       if (!s || !s.dst) return;
+      window.__dstPopAt = Date.now(); // the roster uses this to scroll back to where it was
       const nextKey = JSON.stringify(s.programsNav || PROGRAMS_NAV_HOME);
       navFromPop.current = s.view !== navNow.current.view || s.selectedId !== navNow.current.selectedId || nextKey !== navNow.current.programsKey || (s.profileTab || "plan") !== navNow.current.tabKey;
       navIdx.current = s.idx;

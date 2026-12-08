@@ -348,6 +348,7 @@
     athleteLinks = {};
     linkRows.forEach((r) => { athleteLinks[r.athlete_id] = r.token; });
     athleteLogs = {};
+    appSeen = {};
     logRows.forEach(putLogRow);
     const cloudIsEmpty = ![athletes, forceTests, bodyComp, manualWellness, notes, playerPlans, periodization, periodTemplates, assessments]
       .some((rows) => rows.length > 0);
@@ -1108,11 +1109,36 @@
   let athleteLinks = {}; // athleteId -> token
   let athleteLogs = {}; // athleteId -> programId -> key -> value ("" = cleared)
   let athleteLogMeta = {}; // same shape, holding { at, source } for each entry: when it was typed in, and by whom
+  // App opens (api/app-seen.js): rows under the program id "app-seen", one a day ("08:02 19:45 3": first open, last
+  // open, opens), kept apart here so they never count as anything logged. athleteId -> date -> { first, last, n, at }
+  let appSeen = {};
   function putLogRow(r) {
+    if (r.program_id === "app-seen") {
+      const [first, last, n] = String(r.value || "").split(" ");
+      (appSeen[String(r.athlete_id)] = appSeen[String(r.athlete_id)] || {})[r.key] = { first, last, n: parseInt(n, 10) || 1, at: r.updated_at || null };
+      return;
+    }
     const a = (athleteLogs[r.athlete_id] = athleteLogs[r.athlete_id] || {});
     (a[r.program_id] = a[r.program_id] || {})[r.key] = r.value || "";
     const m = (athleteLogMeta[r.athlete_id] = athleteLogMeta[r.athlete_id] || {});
     (m[r.program_id] = m[r.program_id] || {})[r.key] = { at: r.updated_at || null, source: r.source || "" };
+  }
+  // When the athlete last opened their app (ISO time), and the days they did: { last, days: { "YYYY-MM-DD": { first,
+  // last, n } } }, or null before they've opened it since this was added (Dec 2026)
+  function appSeenFor(athleteId) {
+    const days = appSeen[String(athleteId)];
+    if (!days) return null;
+    const last = Object.values(days).map((d) => d.at).filter(Boolean).sort().pop() || null;
+    return { last, days };
+  }
+  // the opens, fresh from the database (the roster checks every few minutes)
+  async function refreshAppSeen() {
+    const since = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+    const { data, error } = await sb().from("athlete_logs").select("athlete_id,program_id,key,value,updated_at").eq("program_id", "app-seen").gte("key", since).limit(10000);
+    if (error || !data) return false;
+    appSeen = {};
+    data.forEach(putLogRow);
+    return true;
   }
   // When anything was last logged for an athlete (a weight, reps, or a finished session), or null if nothing
   // ever has been. Used by the Today panel on the home page.
@@ -1434,6 +1460,8 @@
     refreshAthleteLogs,
     athleteLogEntries,
     lastLoggedAt,
+    appSeenFor,
+    refreshAppSeen,
     overridesFor,
     getEquipment,
     setEquipment,
