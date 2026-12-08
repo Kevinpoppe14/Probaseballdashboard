@@ -168,8 +168,8 @@
     });
     await seekWait(v, 0.01);
   }
-  async function scanVideo(file, onProgress) {
-    const url = URL.createObjectURL(file);
+  async function scanVideo(file, onProgress) { // (file: the File, or a link to it: a video brought down from Drive)
+    const url = typeof file === "string" ? file : URL.createObjectURL(file);
     const v = document.createElement("video");
     v.muted = true; v.defaultMuted = true; v.playsInline = true; v.preload = "auto";
     v.setAttribute("muted", ""); v.setAttribute("playsinline", ""); v.setAttribute("webkit-playsinline", "");
@@ -222,7 +222,7 @@
       return { dur, frames: out };
     } finally {
       v.removeAttribute("src"); v.load(); v.remove();
-      URL.revokeObjectURL(url);
+      if (typeof file !== "string") URL.revokeObjectURL(url);
     }
   }
 
@@ -280,7 +280,7 @@
         const vision = await import(`${TASKS}/vision_bundle.mjs`);
         const files = await vision.FilesetResolver.forVisionTasks(`${TASKS}/wasm`);
         for (const delegate of phone ? ["CPU", "GPU"] : ["GPU", "CPU"]) {
-          try { return await vision.PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: phone ? POSE_LITE : POSE, delegate }, runningMode: "IMAGE", numPoses: 1, minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4 }); } catch (e) { /* the next way */ }
+          try { return await vision.PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: phone ? POSE_LITE : POSE, delegate }, runningMode: "IMAGE", numPoses: 3, minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4 }); } catch (e) { /* the next way */ }
         }
         throw new Error("Couldn't load the pose model. Check the connection and try again.");
       })().catch((e) => { poseP = null; throw e; });
@@ -318,6 +318,23 @@
     for (const p of peaks) { if (out.length >= count) break; if (out.every((q) => Math.abs(q.t - p.t) >= gap)) out.push(p); }
     return out;
   }
+  // the people in one moment's frames ({ t, ps: [pose…] }), each followed from frame to frame by where their hips
+  // are (the nearest to where they were last), as frames of their own ({ t, p }) for readDelivery
+  function tracksOf(frames, W) {
+    const hip = (p) => [(p[23][0] + p[24][0]) / 2, (p[23][1] + p[24][1]) / 2];
+    const tracks = [];
+    frames.forEach((f, i) => {
+      const taken = new Set();
+      (f.ps || []).forEach((p) => {
+        const h = hip(p);
+        let best = null, bd = W * 0.2;
+        tracks.forEach((tr) => { if (taken.has(tr)) return; const d = Math.hypot(h[0] - tr.h[0], h[1] - tr.h[1]); if (d < bd) { bd = d; best = tr; } });
+        if (!best) { best = { f: frames.map((g) => ({ t: g.t, p: null })), h }; tracks.push(best); }
+        best.f[i].p = p; best.h = h; taken.add(best);
+      });
+    });
+    return tracks.map((tr) => tr.f);
+  }
   // one moment through the pose model: { lift (top of the leg lift, s), release (s), score } or null if he wasn't found
   function readDelivery(frames) {
     const ok = (q) => q && q[2] > 0.3;
@@ -350,7 +367,7 @@
       if (h > high) { high = h; lift = f.t; }
     });
     if (lift == null) return null;
-    return { lift, release, score: top * (1 + Math.max(0, Math.min(0.6, high + 0.3))) };
+    return { lift, release, high, score: top * (1 + Math.max(0, Math.min(0.6, high + 0.3))) };
   }
   // the clips for `pitches` (in the order thrown) in `file`: [{ start, end, found }] (found: by the pose model, or
   // false for one kept around the motion), with `seems` (how many moments looked like a pitch)
@@ -358,7 +375,9 @@
     const n = pitches.length;
     if (!n) return { segs: [], seems: 0 };
     const gap = Math.max(3, Math.min(8, (scan.dur / n) * 0.5));
-    const moments = busiest(scan, n + Math.max(4, Math.ceil(n * 0.4)), gap).sort((a, b) => a.t - b.t); // (room for more deliveries than pitches)
+    // about twice as many moments as pitches are looked at: a coach walking past the camera, or talking with his hands,
+    // makes as much motion as a delivery, and those mustn't crowd a real pitch out before the pose model sees it
+    const moments = busiest(scan, n * 2 + 6, gap).sort((a, b) => a.t - b.t);
     const lm = await poseModel();
     const url = typeof file === "string" ? file : URL.createObjectURL(file);
     const v = document.createElement("video");
@@ -382,11 +401,14 @@
           if (t < 0 || t > scan.dur) continue;
           await seekTo(v, t);
           g.drawImage(v, 0, 0, W, H);
-          const res = lm.detect(cv), q = res.landmarks && res.landmarks[0];
-          frames.push({ t, p: q ? q.map((a) => [a.x * W, a.y * H, a.visibility == null ? 1 : a.visibility]) : null });
+          const res = lm.detect(cv);
+          frames.push({ t, ps: (res.landmarks || []).map((q) => q.map((a) => [a.x * W, a.y * H, a.visibility == null ? 1 : a.visibility])) });
           onProgress((k + j / per) / moments.length);
         }
-        const d = readDelivery(frames);
+        // everyone in the picture (up to three: the pitcher, a coach, the catcher), each followed through the moment;
+        // the delivery is the one who makes one
+        let d = null;
+        tracksOf(frames, W).forEach((tr) => { const x = readDelivery(tr); if (x && (!d || x.score > d.score)) d = x; });
         found.push(d ? { ...d, t: m.t, m: m.m } : { t: m.t, m: m.m, score: null });
       }
       // Every delivery found, however many that is (more than the report's pitches, or fewer: the matching sorts
@@ -397,7 +419,10 @@
       real.forEach((f) => { if (deliveries.every((q) => Math.abs(q.release - f.release) > 1.5)) deliveries.push(f); });
       const top = deliveries.slice(0, Math.max(1, Math.min(n, deliveries.length)));
       const typical = top.length ? top[top.length >> 1].score : 0;
-      const kept = deliveries.filter((f) => f.score >= typical * 0.45);
+      // and a real leg lift: the lead knee up near where his pitches have it (the middle of the best ones), not someone
+      // standing or walking (a slide step lifts less than a full windup, so there's room below his usual lift)
+      const highs = top.map((f) => f.high).sort((a, b) => a - b), usualLift = highs.length ? highs[highs.length >> 1] : -Infinity;
+      const kept = deliveries.filter((f) => f.score >= typical * 0.45 && f.high >= usualLift - 0.18);
       // he was hardly found (the camera's angle, the light): the busiest of the rest, kept around their motion
       if (kept.length < n * 0.5) found.filter((f) => f.score == null).sort((a, b) => b.m - a.m).forEach((f) => { if (kept.length < n && kept.every((q) => Math.abs((q.release != null ? q.release : q.t) - f.t) > 1.5)) kept.push(f); });
       kept.sort((a, b) => (a.release != null ? a.release : a.t) - (b.release != null ? b.release : b.t));

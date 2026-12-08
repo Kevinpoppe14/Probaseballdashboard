@@ -131,6 +131,27 @@
       setPlan(null); setBusy("");
       setMsg(`Video added: ${Object.keys(clips).length} of ${nos.length} pitches have a clip${spare.length ? `, and ${spare.length} more clip${spare.length === 1 ? " was" : "s were"} found than pitches (kept as spares)` : ""}. ${spare.length || Object.keys(clips).length < nos.length ? "Use Match clips to pitches to line them up." : "Click 🎥 on a pitch to watch it."}`);
     };
+    // a phone video already saved (in Drive): each delivery found again from the copy kept there, with the finding as it
+    // is now (after it cut coaching moments, or missed pitches), and the clips replaced; the video isn't uploaded again
+    const recut = async () => {
+      const ok = await window.askConfirm({ title: "Find the pitches again?", text: "The saved video is read again to find each delivery, and this bullpen's clips are replaced (any matching done by hand is lost). The video stays as it is. Videos already made from it aren't changed: export again afterward.", ok: "Find them again" });
+      if (!ok) return;
+      setMsg("");
+      let url = null;
+      try {
+        setBusy("Step 1 of 3 · Getting the video from Google Drive… 0%");
+        url = await window.BullpenCut.fetchVideo(video.files[0], (f) => setBusy(`Step 1 of 3 · Getting the video from Google Drive… ${Math.round(f * 100)}%`));
+        setBusy("Step 2 of 3 · Finding the pitches… 0%");
+        const scan = await scanVideo(url, (p) => setBusy(`Step 2 of 3 · Finding the pitches… ${Math.round(p * 100)}%`));
+        const thrown = (session.pitches || []).slice().sort((a, b) => a.no - b.no);
+        setBusy("Step 3 of 3 · Finding each leg lift and release… 0%");
+        const cued = await cueClips(url, scan, thrown, { onProgress: (p) => setBusy(`Step 3 of 3 · Finding each leg lift and release… ${Math.round(p * 100)}%`) });
+        const { clips, spare } = window.BullpenCut.clipsOfSegs(session, cued.segs);
+        onSave({ ...video, clips, spare });
+        setMsg(`Found ${cued.segs.length} deliver${cued.segs.length === 1 ? "y" : "ies"} for ${nos.length} pitches${spare.length ? ` (${spare.length} more than the pitches: kept as spares)` : ""}. Check them in Match clips to pitches.`);
+      } catch (err) { setMsg(err.message || String(err)); }
+      finally { if (url && url.startsWith("blob:")) URL.revokeObjectURL(url); setBusy(""); }
+    };
     // his folder in Google Drive, in a new tab (opened before asking for the link, so it isn't taken for a pop-up)
     const openDrive = async () => {
       const tab = window.open("", "_blank");
@@ -162,6 +183,7 @@
         {video && !plan && !busy && <button type="button" className="btn btn-small-grey" onClick={drop}>Remove video</button>}
         {video && video.files.length === 1 && nos.length > 1 && !plan && !busy && <button type="button" className="btn btn-secondary" title="The clips beside the pitches, to move, delete or put gaps in, with undo" onClick={() => setMatching(true)}>Match clips to pitches</button>}
         {video && !plan && !busy && (video.made || []).some((m) => m.link) && <span className="timestamp-note">Made: {(video.made || []).filter((m) => m.link).map((m, i) => <React.Fragment key={m.drive || i}>{i ? " · " : ""}<a href={m.link} target="_blank" rel="noopener">{m.layout === "vertical" ? "vertical" : "horizontal"} video</a></React.Fragment>)} (in Drive)</span>}
+        {video && !plan && !busy && video.camera === "phone" && video.files.length === 1 && video.files[0].drive && nos.length > 1 && <button type="button" className="btn btn-secondary" title="Read the saved video again to find each delivery (it cut moments that weren't pitches, or missed some), and replace the clips" onClick={recut}>Find the pitches again</button>}
         {video && !plan && !busy && video.files.some((f) => f.drive) && <button type="button" className="btn btn-small-grey" title="His folder in Google Drive: the bullpen video, the videos made from it and his other exports. Every DST coach can open it." onClick={openDrive}>Open in Google Drive</button>}
         {exporting && <ExportDialog session={session} athlete={athlete} onMade={(made) => onSave({ ...video, made })} onClose={() => setExporting(false)} />}
         {matching && <ClipMatcher session={session} onSave={(clips, spare) => { onSave({ ...video, clips, spare }); setMsg(`Matching saved: ${Object.keys(clips).length} of ${nos.length} pitches have a clip${spare.length ? `, ${spare.length} spare clip${spare.length === 1 ? "" : "s"} with no pitch` : ""}.`); }} onClose={() => setMatching(false)} />}
