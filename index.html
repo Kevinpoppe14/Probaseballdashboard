@@ -6374,21 +6374,26 @@ function TodayPanel({ onOpenTab, dataVersion, hs }) {
   );
 }
 
-// Team Overview, With periodization: the athlete's plan timeline, smaller, in a row under their name. Clicking it
-// (a block included) opens their Programming tab rather than the program pop-up; Back returns to this spot.
+// Team Overview, With periodization: the athlete's plan timeline, smaller and editable, in a row under their name
+// (periodization.js PlannerBoard, mode "roster"). Drag across an empty week to add a block, drag a block to move it
+// or its edges to resize it (a new block is named as it goes on); a click on a block opens the Programming tab at that block's
+// program (onOpen(nav)), a click on a row name at that row. Back returns to this spot. No plan yet: Start one here
+// opens an empty timeline (nothing is saved until a block goes on it).
 function RosterPlanRow({ athleteId, colSpan, onOpen }) {
   const plan = window.AthleteStore.getPeriodization(athleteId);
   const has = !!plan && plan.blocks && plan.blocks.length > 0;
+  const [start, setStart] = useState(false);
+  const athlete = getPeople().find((a) => a.id === athleteId);
   return (
     <tr className="roster-plan-row">
       <td />
       <td colSpan={colSpan}>
-        {has && window.PeriodizationView ? (
-          <div className="roster-plan" title="Open their Programming tab" onClickCapture={(e) => { e.stopPropagation(); e.preventDefault(); onOpen(); }}>
-            <window.PeriodizationView athleteId={athleteId} mini />
+        {(has || start) && athlete && window.PeriodizationBoard ? (
+          <div className="roster-plan" onClick={(e) => e.stopPropagation()}>
+            <window.PeriodizationBoard athlete={athlete} mode="roster" onOpenProgram={onOpen} />
           </div>
         ) : (
-          <span className="roster-plan-none">No periodization yet</span>
+          <span className="roster-plan-none">No periodization yet · <button type="button" className="btn-link" onClick={() => setStart(true)}>Start one here</button></span>
         )}
       </td>
     </tr>
@@ -6700,7 +6705,7 @@ function TeamOverview({ positionFilter, statusFilter, leagueFilter, locationFilt
                     onToggleCheck={() => toggleSelect(athlete.id)}
                     showFacility={locationFilter === CUBS_LOCATION_LABEL}
                   />
-                  {showPlans && <RosterPlanRow athleteId={athlete.id} colSpan={rosterColCount - 1} onOpen={() => onOpenTab(athlete.id, "programming")} />}
+                  {showPlans && <RosterPlanRow athleteId={athlete.id} colSpan={rosterColCount - 1} onOpen={(nav) => onOpenTab(athlete.id, "programming", nav)} />}
                 </React.Fragment>
               ))}
             </tbody>
@@ -8444,7 +8449,8 @@ function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabC
   const activeTab = ((tab === "pitching" || tab === "bullpens" || tab === "design" || tab === "mocap") && !isPitcher) || (tab === "hitmocap" && isPitcher) || (tab === "equipment" && !isRemote) ? "plan" : tab || "plan";
   const setActiveTab = onTabChange;
   React.useEffect(() => { window.scrollTo(0, 0); }, [activeTab]);
-  const [programOpen, setProgramOpen] = useState(null); // { laneId, blockId } to open the Programming tab at, from the plan
+  // { laneId, blockId } to open the Programming tab at, from the plan (or a block clicked on the roster's timelines)
+  const [programOpen, setProgramOpen] = useState(() => { const o = window.__dstOpenProgram; window.__dstOpenProgram = null; return o && o.id === athleteId ? o.nav : null; });
   // which assessment tab was open last, so the Assessments tab goes back to it
   const [lastAssessTab, setLastAssessTab] = useState("assessment");
   React.useEffect(() => { if (ASSESSMENT_TABS.includes(activeTab)) setLastAssessTab(activeTab); }, [activeTab]);
@@ -11821,7 +11827,9 @@ function App({ userEmail, onLogout }) {
 
   // Roster-row badge/ticker links (performance ticker, assessment flag) jump straight to that
   // athlete's tab instead of just the overview.
-  const openAthleteTab = (id, tab) => {
+  // (nav: a { laneId, blockId } for the Programming tab to open at, from a block on the roster's timelines)
+  const openAthleteTab = (id, tab, nav) => {
+    window.__dstOpenProgram = nav ? { id, nav } : null;
     setSelectedId(id);
     setProfileTab(tab);
     setView("athlete");

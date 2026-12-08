@@ -13,9 +13,10 @@
 (function () {
   const { useState, useMemo, useRef, useEffect } = React;
 
-  const WEEK_W = 76;   // px per week column
-  const LABEL_W = 138; // px for the lane-name column
-  const ROW_H = 34;    // px per stacked block row inside a lane
+  const PLAN_WEEK_W = 76, PLAN_LABEL_W = 138, PLAN_ROW_H = 34; // the plan board's sizes (a smaller set on the roster, see PlannerBoard)
+  const WEEK_W = PLAN_WEEK_W;   // px per week column
+  const LABEL_W = PLAN_LABEL_W; // px for the lane-name column
+  const ROW_H = PLAN_ROW_H;    // px per stacked block row inside a lane
   const MAX_WEEKS = 60;
   const PALETTE = ["#b5283a", "#f59e0b", "#14b8a6", "#3b82f6", "#8b5cf6", "#22c55e", "#ec4899", "#6b7280"];
   const CLIP_KEY = "dst-period-clipboard";
@@ -1304,8 +1305,7 @@
 
   // Saved plan for one athlete: progress bar + timeline + goals. Renders nothing if there's nothing saved.
   // `bare` returns just the contents (no card / title); `showGoals={false}` leaves out goals + action plan.
-  // `mini`: just the timeline, smaller (the Team Overview roster's With periodization rows)
-  function PeriodizationView({ athleteId, onEdit, compact = false, bare = false, showGoals = true, mini = false }) {
+  function PeriodizationView({ athleteId, onEdit, compact = false, bare = false, showGoals = true }) {
     const plan = window.AthleteStore.getPeriodization(athleteId);
     const hasBlocks = !!plan && (plan.blocks.length > 0 || notesOf(plan).length > 0);
     const goalsToShow = showGoals && !!plan && hasGoalContent(plan);
@@ -1317,7 +1317,6 @@
         {goalsToShow && <GoalsReadOnly plan={plan} lead={offseasonLead(getPeople().find((a) => a.id === athleteId))} />}
       </React.Fragment>
     );
-    if (mini) return hasBlocks ? <div className="period-mini"><ReadonlyTimeline plan={plan} athlete={getPeople().find((a) => a.id === athleteId)} /></div> : null;
     if (bare) return body;
     if (compact) {
       return (
@@ -1442,7 +1441,12 @@
   }
 
   // ---- the board for one athlete -------------------------------------------------------------
+  // mode: "plan" (the Player Plan), "programming" (the timeline over the program builder), or "roster" (Team Overview's
+  // With periodization rows: just the timeline, narrower weeks; drag to add or move blocks, click one to open it in the
+  // Programming tab through onOpenProgram)
   function PlannerBoard({ athlete, headerExtra, mode = "plan", openNav = null, onOpenProgram = null }) {
+    const WEEK_W = mode === "roster" ? 54 : PLAN_WEEK_W; // (shadows the plan board's sizes for this board)
+    const LABEL_W = mode === "roster" ? 112 : PLAN_LABEL_W;
     const store = window.AthleteStore;
     const [plan, setPlanState] = useState(() => store.getPeriodization(athlete.id) || newPlan());
     const [past, setPast] = useState([]);
@@ -2008,7 +2012,7 @@
           <GoalsSection plan={plan} onSave={saveText} lead={offseasonLead(athlete)} />
         </div>)}
 
-        <div className="panel period-toolbar no-print">
+        {mode !== "roster" && <div className="panel period-toolbar no-print">
           <div className="period-toolbar-row">
             <div className="field">
               <label>Start of week 1</label>
@@ -2082,18 +2086,18 @@
             double-click to rename &middot; Shift-click to select several &middot; Ctrl+C / Ctrl+V to copy &amp; paste (works across athletes) &middot;
             Ctrl+Z to undo &middot; Delete to remove &middot; arrow keys nudge a week &middot; click a week in the Notes row to note a day or a week (a wedding, a trip).
           </p>
-        </div>
+        </div>}
 
         {/* one red-outlined section holding the progress bar and the timeline together */}
-        <div className="panel period-visual">
-          <div className="period-visual-top">
+        <div className={mode === "roster" ? "period-visual" : "panel period-visual"}>
+          {mode !== "roster" && <div className="period-visual-top">
             <PlanProgress plan={plan} name={athlete.name} />
             <p className="period-saved no-print">
               {plan.blocks.length || hasGoalContent(plan)
                 ? `✓ Saved automatically — goals, action plan and timeline show on ${athlete.name}'s player profile and above their performance metrics on the team report.`
                 : `Add goals or at least one block and the plan will show on ${athlete.name}'s player profile and team report.`}
             </p>
-          </div>
+          </div>}
 
         <div className="period-scroll">
           <div className="period-grid" style={{ width: gridWidth }}>
@@ -2115,8 +2119,8 @@
               </div>
             </div>
 
-            {/* notes on days or weeks (a wedding, a trip): click a week to add one */}
-            <div className="period-lane period-notes-lane">
+            {/* notes on days or weeks (a wedding, a trip): click a week to add one (not on the roster's timelines) */}
+            {mode !== "roster" && <div className="period-lane period-notes-lane">
               <div className="period-lane-label" style={{ width: LABEL_W }}>
                 <span className="period-lane-name period-notes-name" title="Click a week in this row to add a note (a wedding, a trip, a showcase)">Notes</span>
               </div>
@@ -2141,7 +2145,7 @@
                   </div>
                 ))}
               </div>
-            </div>
+            </div>}
 
             {plan.lanes.map((lane) => {
               const laneBlocks = shownBlocks.filter((b) => b.lane === lane.id);
@@ -2171,7 +2175,7 @@
                         onDoubleClick={() => { clearTimeout(laneClickTimer.current); setRenamingLane(lane.id); }}
                       >{lane.name}</span>
                     )}
-                    <button className="period-lane-x no-print" title="Delete this row" onClick={() => deleteLane(lane)}>×</button>
+                    {mode !== "roster" && <button className="period-lane-x no-print" title="Delete this row" onClick={() => deleteLane(lane)}>×</button>}
                   </div>
                   <div
                     className="period-track"
@@ -2241,10 +2245,10 @@
             })}
           </div>
         </div>
-        <NotesList plan={plan} onOpen={openNote} />
+        {mode !== "roster" && <NotesList plan={plan} onOpen={openNote} />}
         </div>
 
-        {noteOpen && (
+        {mode !== "roster" && noteOpen && (
           <div className="panel period-editor period-note-editor no-print">
             <h2>{noteSaved ? "Edit note" : "New note"} <small>{[noteWeek(plan, noteOpen), noteRange(noteOpen)].filter(Boolean).join(" · ")}</small></h2>
             <div className="period-note-days">
@@ -2287,7 +2291,7 @@
           </div>
         )}
 
-        {single && (
+        {mode !== "roster" && single && (
           <div className="panel period-editor no-print">
             <h2>Edit block <small>{rangeText(single)}</small></h2>
             <div className="period-editor-grid">
@@ -2337,7 +2341,7 @@
           </div>
         )}
 
-        {selectedBlocks.length > 1 && (
+        {mode !== "roster" && selectedBlocks.length > 1 && (
           <div className="panel period-editor no-print">
             <h2>{selectedBlocks.length} blocks selected</h2>
             <div className="period-swatches">
