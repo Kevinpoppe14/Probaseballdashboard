@@ -1593,7 +1593,7 @@
     // builder is on this page (Programming); the page stays where it is. Read by the pointer handlers through a ref.
     const bubbleClickRef = useRef(null);
     bubbleClickRef.current = (blockId) => {
-      if (mode !== "programming") return;
+      if (mode !== "programming" && mode !== "roster") return; // (on the roster's timelines: opens the Programming tab at it)
       const b = planRef.current.blocks.find((x) => x.id === blockId);
       if (b) goProgram({ laneId: b.lane, blockId: b.id }, false);
     };
