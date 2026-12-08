@@ -461,6 +461,7 @@
       while (pl.length && pl[pl.length - 1] == null) pl.pop();
       return { cl, pl };
     };
+    state = tidy(state); // (a spare clip last on the list isn't a gap in the pitches)
     const out = () => {
       const clips = {}, spare = [];
       const rows = Math.max(state.cl.length, state.pl.length);
