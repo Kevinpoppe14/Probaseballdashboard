@@ -4641,6 +4641,7 @@ function ReportsPage() {
   const [athleteFilter, setAthleteFilter] = useState("");
   const [weeks, setWeeks] = useState(8);
   const [throwing, setThrowing] = useState(false); // "Throwing & bullpens": bullpens, the velocity log and throws on the report
+  const [layout, setLayout] = useState("metric"); // a group report: "metric" (a section a metric, every athlete's trend chart in it) or "table" (a row an athlete)
   const [html, setHtml] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -4669,7 +4670,7 @@ function ReportsPage() {
     if (kind === "individual") return { kind, weeks, throwing, target: { type: "athlete", id: athleteId } };
     const [t, v] = where.split(/:(.+)/);
     const target = t === "roster" ? { type: "roster", group: v } : t === "pick" ? { type: "athletes", ids: picked.map(String), title: "Selected athletes" } : { type: "location", location: v };
-    return { kind, weeks, throwing, target, template: activeTemplate() };
+    return { kind, weeks, throwing, layout, target, template: activeTemplate() };
   };
   const targetText = (s) => (s.target.type === "athlete" ? ((people.find((a) => String(a.id) === String(s.target.id)) || {}).name || "An athlete") : s.target.type === "roster" ? E.ROSTERS[s.target.group] || s.target.group : s.target.type === "location" ? s.target.location : s.target.title || "Selected athletes");
   // the metrics on offer: the fixed ones, every testing result Coach Mode knows (kpiDefs), and any found in the report
@@ -4765,7 +4766,7 @@ function ReportsPage() {
 
   return (
     <div className="panel reports-page">
-      <h2>Reports <small>One-page group and athlete reports: performance, body weight, strength, testing and velocity</small></h2>
+      <h2>Reports <small>Group reports (each metric with every athlete's trend) and one-page athlete reports: performance, body weight, strength, testing and velocity</small></h2>
       <div className="rp-controls">
         <div className="rp-seg">
           <button className={kind === "group" ? "on" : ""} onClick={() => setKind("group")}>Group report</button>
@@ -4782,6 +4783,10 @@ function ReportsPage() {
               <option value="standard">Standard report</option>
               {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               {draft && <option value="__draft">{draft.name || "New template"} (editing)</option>}
+            </select>
+            <select value={layout} onChange={(e) => setLayout(e.target.value)} aria-label="Layout" title="By metric: a section for each metric (jump height, 10-yard start…), every athlete with a result listed under it with their own trend chart. Table: a row an athlete, a column a metric.">
+              <option value="metric">By metric (each athlete's trend)</option>
+              <option value="table">Table (a row an athlete)</option>
             </select>
             <button className="btn btn-secondary" onClick={() => setDraft(blankTemplate())}>New template</button>
             {tplId !== "standard" && !draft && <button className="btn btn-secondary" onClick={() => setDraft(JSON.parse(JSON.stringify(templates.find((t) => t.id === tplId) || blankTemplate())))}>Edit template</button>}
@@ -4890,14 +4895,14 @@ function ReportsPage() {
           {outside(String(editing.emailsText || "").split(/[\s,;]+/).filter(Boolean)).length > 0 && <p className="muted rp-warn">Addresses outside DST get only this report, see your name on it and can stop it. Kevin gets a weekly list of reports sent outside DST.</p>}
           <div className="rp-row">
             <button className="btn btn-primary" onClick={saveSchedule}>Save schedule</button>
-            <button className="btn btn-secondary" onClick={() => act({ action: "sendOnce", spec: { kind: editing.kind, target: editing.target, weeks: editing.weeks, template: editing.template || null }, recipients: { ...editing.recipients, emails: String(editing.emailsText || "").split(/[\s,;]+/).filter(Boolean) }, note: editing.note }, (j) => `Sent ${j.sent} email${j.sent === 1 ? "" : "s"}.`)}>Send once now</button>
+            <button className="btn btn-secondary" onClick={() => act({ action: "sendOnce", spec: { kind: editing.kind, target: editing.target, weeks: editing.weeks, throwing: !!editing.throwing, layout: editing.layout, template: editing.template || null }, recipients: { ...editing.recipients, emails: String(editing.emailsText || "").split(/[\s,;]+/).filter(Boolean) }, note: editing.note }, (j) => `Sent ${j.sent} email${j.sent === 1 ? "" : "s"}.`)}>Send once now</button>
             <button className="btn-link" onClick={() => setEditing(null)}>Cancel</button>
           </div>
         </div>
       )}
       {msg && <p className="rp-msg">{msg}</p>}
       <div className="rp-preview">
-        {html ? <iframe ref={frame} title="Report preview" srcDoc={html} /> : <p className="muted">Pick a location, roster or athlete and click Show report. It prints on one page.</p>}
+        {html ? <iframe ref={frame} title="Report preview" srcDoc={html} /> : <p className="muted">Pick a location, roster or athlete and click Show report. A group report by metric runs a section a metric (several pages printed); the table and athlete reports print on one page.</p>}
       </div>
       <h3 className="rp-h3">Scheduled reports</h3>
       {schedules === null ? <p className="muted">Loading…</p> : !schedules.length ? <p className="muted">None yet. Show a report and click Email this report to set one up.</p> : (
@@ -7947,7 +7952,7 @@ function GroupTestingPanel({ athleteId, range }) {
             <LineChart data={rows}>
               <CartesianGrid strokeDasharray="3 3" stroke={grid} />
               <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={day} stroke={axis} fontSize={12} minTickGap={36} />
-              <YAxis stroke={axis} fontSize={12} domain={paddedDomain(rows, ["L", "R"])} reversed={lower} />
+              <YAxis stroke={axis} fontSize={12} domain={paddedDomain(rows, ["L", "R"])} />
               <Tooltip contentStyle={tooltipStyle} labelFormatter={day} formatter={(v, name) => [fmt(v), name]} />
               <Legend />
               <Line type="monotone" dataKey="L" name="Left" stroke={LEFT_COLOR} strokeWidth={2} dot={{ r: 3, fill: LEFT_COLOR, stroke: LEFT_COLOR }} connectNulls />
@@ -7995,7 +8000,7 @@ function GroupTestingPanel({ athleteId, range }) {
                 <LineChart data={rows}>
                   <CartesianGrid strokeDasharray="3 3" stroke={grid} />
                   <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={day} stroke={axis} fontSize={12} minTickGap={36} />
-                  <YAxis stroke={axis} fontSize={12} domain={paddedDomain(rows, ["best", "avg"])} reversed={lower} />
+                  <YAxis stroke={axis} fontSize={12} domain={paddedDomain(rows, ["best", "avg"])} />
                   <Tooltip contentStyle={tooltipStyle} labelFormatter={day} formatter={(v, name) => [fmt(v), name]} />
                   <Legend />
                   <Line type="monotone" dataKey="best" name="Best" stroke={BODYCOMP_WEIGH_COLOR} strokeWidth={2} dot={{ r: 3, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }} connectNulls />

@@ -173,7 +173,7 @@ function clean(s, email, old) {
   return {
     id: (old && old.id) || `rs-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`,
     name: String(s.name || "").slice(0, 80) || (kind === "individual" ? "Athlete report" : "Group report"),
-    kind, target, weeks: Math.max(2, Math.min(52, Number(s.weeks) || 8)), throwing: !!s.throwing,
+    kind, target, weeks: Math.max(2, Math.min(52, Number(s.weeks) || 8)), throwing: !!s.throwing, layout: s.layout === "table" ? "table" : "metric",
     freq: ["daily", "weekly", "biweekly", "monthly"].includes(s.freq) ? s.freq : "weekly",
     dow: Math.max(0, Math.min(6, Number(s.dow) || 1)), dom: Math.max(1, Math.min(28, Number(s.dom) || 1)),
     recipients: { me: !!(s.recipients && s.recipients.me), athletes: !!(s.recipients && s.recipients.athletes), coaches: list(s.recipients && s.recipients.coaches), emails: list(s.recipients && s.recipients.emails) },
@@ -224,7 +224,7 @@ module.exports = async (req, res) => {
       const ctx = { today: t.day, links: await meta(key, "reportLinks", {}), log: await meta(key, "reportLog", []) };
       const results = [];
       for (const s of schedules.filter((x) => isDue(x, t))) {
-        try { const n = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, throwing: !!s.throwing, template: s.template || null }, recipients: s.recipients, sched: s, note: s.note }); s.lastSent = new Date().toISOString(); results.push({ id: s.id, name: s.name, sent: n }); }
+        try { const n = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, throwing: !!s.throwing, layout: s.layout === "table" ? "table" : "metric", template: s.template || null }, recipients: s.recipients, sched: s, note: s.note }); s.lastSent = new Date().toISOString(); results.push({ id: s.id, name: s.name, sent: n }); }
         catch (e) { results.push({ id: s.id, name: s.name, error: e.message || String(e) }); }
       }
       if (results.length) await setMeta(key, "reportSchedules", schedules);
@@ -282,12 +282,12 @@ module.exports = async (req, res) => {
       if (body.action === "send") {
         const s = schedules.find((x) => x.id === body.id);
         if (!s) { res.status(404).json({ error: "no such schedule" }); return; }
-        sent = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, throwing: !!s.throwing, template: s.template || null }, recipients: s.recipients, sched: s, note: s.note });
+        sent = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, throwing: !!s.throwing, layout: s.layout === "table" ? "table" : "metric", template: s.template || null }, recipients: s.recipients, sched: s, note: s.note });
         s.lastSent = new Date().toISOString();
         await setMeta(key, "reportSchedules", schedules);
       } else {
         const s = clean({ ...(body.spec || {}), recipients: body.recipients, note: body.note }, email, null);
-        sent = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, throwing: !!s.throwing, template: s.template || null }, recipients: s.recipients, sched: null, setBy: email, note: s.note });
+        sent = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, throwing: !!s.throwing, layout: s.layout === "table" ? "table" : "metric", template: s.template || null }, recipients: s.recipients, sched: null, setBy: email, note: s.note });
       }
       await save(key, ctx);
       res.status(200).json({ sent });

@@ -327,6 +327,10 @@ td{padding:3px 4px;border-bottom:1px solid #f1f1f1;vertical-align:middle}td.n{te
 .flag{display:inline-block;background:#fdecee;color:${BAD};border-radius:10px;padding:1px 7px;font-size:10px;margin:1px 3px 1px 0}
 .muted{color:${DIM};font-size:11px}.foot{margin-top:10px;font-size:9.5px;color:${DIM};display:flex;justify-content:space-between}
 .bar{height:7px;background:#eee;border-radius:4px;overflow:hidden;width:70px;display:inline-block;vertical-align:middle}.bar i{display:block;height:100%;background:${RED}}
+.msec{margin-top:14px}.msec h2.mh{margin:0 0 7px;font-size:15px;color:${INK};border-bottom:2px solid ${RED};padding-bottom:4px;break-after:avoid}
+.mh-s{font-size:10.5px;color:${DIM};font-weight:400;margin-left:8px}.mgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.mcard{border:1px solid ${LINE};border-radius:8px;padding:6px 8px 4px;break-inside:avoid}.mc-h{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:12px}
+.mc-v{font-size:15px;font-weight:700;white-space:nowrap}.mc-s{font-size:9.5px;color:${DIM};margin:1px 0 2px}
 .noprint{position:sticky;top:0;z-index:2;text-align:center;padding:8px;background:${INK}}
 .noprint button{background:${RED};color:#fff;border:0;border-radius:6px;padding:8px 16px;font-weight:700;cursor:pointer}
 @media print{body{background:#fff}.page{margin:0;box-shadow:none;padding:14px 18px}.noprint{display:none}}`;
@@ -432,7 +436,7 @@ ${G.people.map(row).join("")}</table></div>
   ];
   // the columns "Throwing & bullpens" adds to a group report
   const THROWING_METRICS = ["pens", "fb", "fbavg", "pulldown", "throws"];
-  const STANDARD_TEMPLATE = { id: "standard", name: "Standard", metrics: ["cmj:jumpHeight", "cmj:mRSI", "cmj:relativePeakPower", "bw", "strength", "compliance"], sections: { averages: true, trend: true, table: true, trends: true, flags: true }, trendMetric: "cmj:jumpHeight", sort: "name" };
+  const STANDARD_TEMPLATE = { id: "standard", name: "Standard", metrics: ["cmj:jumpHeight", "cmj:mRSI", "cmj:relativePeakPower", "bw", "strength", "compliance"], sections: { averages: true, trend: true, table: true, trends: false, flags: true }, trendMetric: "cmj:jumpHeight", sort: "name" };
   // every metric a template can pick, with the testing results found for these people
   function catalog(people) {
     const tests = {};
@@ -532,6 +536,71 @@ ${tpl.sections.table ? table : ""}
 </div></body></html>`;
   }
 
+
+  // ---- the group report by metric (the Group Report's usual layout) -----------------------------------------------
+  // A section a metric (jump height, mRSI, ..., then each testing result: 10-yard start, broad jump...), and in it every
+  // athlete with a result in the window, each with their own trend chart: the results joined up, a dashed trend line
+  // through them, their own scale, and the report's dates along the bottom (the same for everyone, so the charts line
+  // up). The axis is never turned over: a time that's coming down (a faster sprint) is a line going down.
+  function trendChart(points, { w = 300, h = 128, from, to, dp = 1, color = RED } = {}) {
+    const pts = (points || []).filter((p) => p.v != null && isFinite(p.v)).sort((a, b) => a.date.localeCompare(b.date));
+    if (!pts.length) return "";
+    const L = 38, Rt = 8, Tp = 8, B = 16; // room for the numbers up the side and the dates along the bottom
+    const t0 = parse(from || pts[0].date).getTime(), t1 = Math.max(parse(to || pts[pts.length - 1].date).getTime(), t0 + DAY);
+    const vs = pts.map((p) => p.v); let lo = Math.min(...vs), hi = Math.max(...vs);
+    const padY = (hi - lo) * 0.15 || Math.abs(hi) * 0.05 || 1; lo -= padY; hi += padY;
+    const X = (ms) => L + ((ms - t0) / (t1 - t0)) * (w - L - Rt), Y = (v) => Tp + (1 - (v - lo) / (hi - lo)) * (h - Tp - B);
+    const at = (d) => parse(d).getTime();
+    const grid = [0, 0.5, 1].map((f) => lo + (hi - lo) * f);
+    const ticks = [t0, (t0 + t1) / 2, t1];
+    let trend = "";
+    if (pts.length >= 3) { // least squares through the results
+      const xs = pts.map((p) => at(p.date)), mx = mean(xs), my = mean(vs);
+      let sxy = 0, sxx = 0; xs.forEach((x, i) => { sxy += (x - mx) * (vs[i] - my); sxx += (x - mx) * (x - mx); });
+      const k = sxx ? sxy / sxx : 0, yv = (x) => my + k * (x - mx), a = xs[0], z = xs[xs.length - 1];
+      trend = `<line x1="${X(a).toFixed(1)}" y1="${Y(yv(a)).toFixed(1)}" x2="${X(z).toFixed(1)}" y2="${Y(yv(z)).toFixed(1)}" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="5 3"/>`;
+    }
+    const path = pts.map((p, i) => `${i ? "L" : "M"}${X(at(p.date)).toFixed(1)},${Y(p.v).toFixed(1)}`).join(" ");
+    return `<svg width="100%" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" style="display:block">
+${grid.map((g) => `<line x1="${L}" y1="${Y(g).toFixed(1)}" x2="${w - Rt}" y2="${Y(g).toFixed(1)}" stroke="${LINE}" stroke-dasharray="3 3"/><text x="${L - 4}" y="${(Y(g) + 3).toFixed(1)}" font-size="9" font-family="Arial" fill="${DIM}" text-anchor="end">${esc(show(g, dp))}</text>`).join("")}
+${ticks.map((t, i) => `<text x="${X(t).toFixed(1)}" y="${h - 3}" font-size="9" font-family="Arial" fill="${DIM}" text-anchor="${i === 0 ? "start" : i === 2 ? "end" : "middle"}">${esc(shortDate(iso(new Date(t))))}</text>`).join("")}
+${trend}<path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+${pts.map((p) => `<circle cx="${X(at(p.date)).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="${pts.length > 16 ? 2 : 2.8}" fill="${color}"/>`).join("")}
+</svg>`;
+  }
+  // the metrics a by-metric report shows: a template's own, or (the standard report) every force plate figure and every
+  // testing result anyone in the group has in the window, plus the throwing ones when Throwing & bullpens is ticked
+  function metricKeysFor(G, T) {
+    if (T && T.id && T.id !== "standard") return (T.metrics || []).filter(Boolean);
+    const tests = [...new Set(G.people.flatMap((p) => (p.testing || []).map((t) => t.name)))].sort((a, b) => a.localeCompare(b));
+    return [...CMJ_METRICS.map((m) => `cmj:${m.key}`), ...tests.map((n) => `test:${n}`), ...((T && T.metrics) || []).filter((k) => THROWING_METRICS.includes(k))];
+  }
+  function renderByMetric(G, T, { printButton = true, generated } = {}) {
+    const tpl = { ...STANDARD_TEMPLATE, ...(T || {}) };
+    const cat = catalog(G.people);
+    const labelOf = (k) => (cat.find((c) => c.key === k) || { label: k.replace(/^test:/, "") }).label;
+    const sections = metricKeysFor(G, T).map((k) => {
+      let rows = G.people.map((p) => ({ p, m: metricOf(p, k) })).filter((r) => r.m && (r.m.series || []).some((s) => s.v != null));
+      if (!rows.length) return "";
+      const m0 = rows[0].m, lower = m0.better === "lower";
+      if (tpl.sort && tpl.sort !== "name" && tpl.sort === k) rows = rows.slice().sort((a, b) => (lower ? a.m.latest - b.m.latest : b.m.latest - a.m.latest));
+      const avg = mean(rows.map((r) => r.m.latest));
+      const cards = rows.map(({ p, m }) => {
+        const vals = m.series.map((s) => s.v).filter((v) => v != null);
+        const best = vals.length ? (m.better === "lower" ? Math.min(...vals) : Math.max(...vals)) : null;
+        const chg = m.change != null && !m.isChange ? `<span style="color:${m.better === "neutral" ? DIM : tone(m.change, m.better)}">${esc(signed(m.change, m.dp))} since ${esc(shortDate(m.series[0].date))}</span>` : "";
+        const sub = [`${vals.length} result${vals.length === 1 ? "" : "s"}`, m.date ? `latest ${shortDate(m.date)}` : "", vals.length > 1 ? `best ${show(best, m.dp)}` : ""].filter(Boolean).map(esc).join(" · ");
+        return `<div class="mcard"><div class="mc-h"><b>${esc(p.athlete.name)}</b><span class="mc-v">${esc(show(m.latest, m.dp))}<span class="u"> ${esc(m.unit === "%" ? "%" : m.unit)}</span></span></div>
+<div class="mc-s">${sub}${chg ? ` · ${chg}` : ""}</div>${trendChart(m.series, { from: G.from, to: G.to, dp: m.dp })}</div>`;
+      }).join("");
+      return `<div class="msec"><h2 class="mh">${esc(labelOf(k))}${m0.unit && m0.unit !== "%" ? ` <span class="u">(${esc(m0.unit)})</span>` : ""}<span class="mh-s">${rows.length} athlete${rows.length === 1 ? "" : "s"} · group average ${esc(show(avg, m0.dp))}${m0.unit && m0.unit !== "%" ? ` ${esc(m0.unit)}` : m0.unit}${lower ? " · lower is better" : ""}</span></h2><div class="mgrid">${cards}</div></div>`;
+    }).filter(Boolean);
+    return `${head(`${G.title} · Group Report`, "letter landscape")}${printButton ? `<div class="noprint"><button onclick="window.print()">Print / Save as PDF</button></div>` : ""}<div class="page p-grp">
+<div class="hd"><div><h1>${esc(G.title)}</h1><div class="sub">${T && T.id && T.id !== "standard" && T.name ? `${esc(T.name)} · ` : ""}${G.people.length} athletes · last ${G.weeks} weeks · ${esc(shortDate(G.from))} – ${esc(shortDate(G.to))}</div></div><div class="brand"><b>Dynamic Sports Training</b>Group Report</div></div>
+${sections.length ? sections.join("") : `<div class="muted">No force plate jumps or testing results for these athletes in this window.</div>`}
+<div class="foot"><span>Each metric lists everyone with a result in the window: their latest, the change since their first one, and their trend (dashed). Force plate numbers are the day's average; a test's number is the day's best.</span><span>${esc(generated || "")}</span></div>
+</div></body></html>`;
+  }
   // ---- the email (no SVG, which most mail apps won't show) --------------------------------------------------------
   function emailSummary({ kind, data, link, setBy, note, unsubscribe }) {
     const cell = "font-family:Arial,sans-serif;font-size:13px;padding:6px 10px;border-bottom:1px solid #eee";
@@ -580,11 +649,11 @@ ${G.people.slice(0, 30).map((p) => `<tr><td style="${cell}">${esc(p.athlete.name
       const base = template || STANDARD_TEMPLATE;
       template = { ...base, metrics: [...new Set([...(base.metrics || []), ...THROWING_METRICS])].slice(0, 14) };
     }
-    return { kind: "group", data: group(bundles, { weeks, today: day, title: titleOf(spec.target, athletes), throwing: !!spec.throwing }), athletes, template };
+    return { kind: "group", data: group(bundles, { weeks, today: day, title: titleOf(spec.target, athletes), throwing: !!spec.throwing }), athletes, template, layout: spec.layout === "table" ? "table" : "metric" };
   }
-  const render = (built, opts) => (!built.data ? `<!doctype html><html><body style="font-family:Arial;padding:30px">Nothing to report for this selection.</body></html>` : built.kind === "individual" ? renderIndividual(built.data, opts) : built.template ? renderCustomGroup(built.data, built.template, opts) : renderGroup(built.data, opts));
+  const render = (built, opts) => (!built.data ? `<!doctype html><html><body style="font-family:Arial;padding:30px">Nothing to report for this selection.</body></html>` : built.kind === "individual" ? renderIndividual(built.data, opts) : built.layout !== "table" ? renderByMetric(built.data, built.template, opts) : built.template ? renderCustomGroup(built.data, built.template, opts) : renderGroup(built.data, opts));
 
-  const api = { LOCATIONS, ROSTERS, athletesFor, gather, individual, group, build, render, renderIndividual, renderGroup, renderCustomGroup, emailSummary, spark, titleOf, catalog, metricOf, FIXED_METRICS, STANDARD_TEMPLATE };
+  const api = { LOCATIONS, ROSTERS, athletesFor, gather, individual, group, build, render, renderIndividual, renderGroup, renderCustomGroup, renderByMetric, emailSummary, spark, titleOf, catalog, metricOf, FIXED_METRICS, STANDARD_TEMPLATE };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.ReportsEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

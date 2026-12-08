@@ -2151,7 +2151,7 @@
     const earlier = (tests || []).filter((x) => x.kpiId === t.kpiId && x.date < t.date).map(testValue).filter((x) => Number.isFinite(x));
     return Number.isFinite(v) && earlier.length > 0 && (t.better === "lower" ? v < Math.min(...earlier) : v > Math.max(...earlier));
   };
-  // a small trend line; `flip` for results where lower is better, so up always means better
+  // a small trend line, drawn as the numbers go (a sprint time coming down is a line going down); `flip` turns it over
   const spark = (vals, flip) => {
     if (vals.length < 2) return null;
     const v = flip ? vals.map((x) => -x) : vals;
@@ -4213,7 +4213,7 @@
           gapTxt = pct ? ` · ${(lower ? a > b : a < b) ? "L" : "R"} ${pct}% behind` : " · even";
         }
         const value = el("span", null, el("span", { class: "lr-l-t" }, `L ${nice(lv)}`), " · ", el("span", { class: "lr-r-t" }, `R ${nice(rv)}`), unit);
-        return el("div", { class: "prog-row" }, el("span", { class: "prog-name" }, base), spark2(L, R, lower), el("span", { class: "prog-val" }, el("b", null, value), el("small", null, `${when}${gapTxt}`)));
+        return el("div", { class: "prog-row" }, el("span", { class: "prog-name" }, base), spark2(L, R, false), el("span", { class: "prog-val" }, el("b", null, value), el("small", null, `${when}${gapTxt}`)));
       };
       main.append(el("div", { class: "card" }, items.map((it) => (it.pair ? pairRow(it.pair) : ((ts) => {
         ts.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -4223,7 +4223,7 @@
         const when = parseISO(t.date).toLocaleDateString(undefined, { month: "short", day: "numeric" });
         // the day's average too, when there was more than one rep (Group Testing keeps both)
         const avg = parseFloat(t.avg), avgTxt = Number.isFinite(avg) && avg !== last ? ` · avg ${nice(avg)}` : "";
-        return row(t.kpiName, spark(vals, lower), `${nice(last)}${unit}`, `${last === best ? (ts.length > 1 ? `best · ${when}` : when) : `best ${nice(best)} · ${when}`}${avgTxt}`);
+        return row(t.kpiName, spark(vals, false), `${nice(last)}${unit}`, `${last === best ? (ts.length > 1 ? `best · ${when}` : when) : `best ${nice(best)} · ${when}`}${avgTxt}`);
       })(it.ts)))));
     }
 
