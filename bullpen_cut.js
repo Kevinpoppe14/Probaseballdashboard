@@ -25,6 +25,8 @@
   }
   let driveOn = null; // whether Drive is set up: asked once
   const useDrive = () => driveOn || (driveOn = driveApi({ action: "status" }).then((r) => !!r.configured, () => false));
+  // the athlete's folder in Google Drive (the whole video folder if they have none yet), for Open in Google Drive
+  const driveFolder = (athleteId) => driveApi({ action: "folder", athleteId: athleteId == null ? "" : String(athleteId) }).then((r) => r.link);
   let readToken = null;
   const driveToken = async () => {
     if (readToken && readToken.expiresAt - Date.now() > 120000) return readToken.accessToken;
@@ -619,5 +621,5 @@
     (segs || []).forEach((s, i) => { if (i < nos.length) clips[nos[i]] = at(s); else spare.push(at(s)); });
     return { clips, spare };
   }
-  window.BullpenCut = { matchClips, clipsOfSegs, upload, saveMade, removeFiles, linkOf, fetchVideo, useDrive, shareLink, driveUpload, scanVideo, splitByMotion, cueClips, shiftClips, pitchSegment, colorOf, fmtDay, flightOf, mb };
+  window.BullpenCut = { matchClips, clipsOfSegs, upload, saveMade, removeFiles, linkOf, fetchVideo, useDrive, shareLink, driveUpload, driveFolder, scanVideo, splitByMotion, cueClips, shiftClips, pitchSegment, colorOf, fmtDay, flightOf, mb };
 })();

@@ -1,7 +1,8 @@
 // Bullpen video kept in the company's Google Drive instead of Supabase storage, so a clip of any size can be kept
 // (bullpen_video.js). The files live in one Drive folder (DRIVE_VIDEO_FOLDER_ID: best a folder in a Shared Drive),
 // a folder per athlete inside it, and in each a folder per type of video (Bullpens, Sprints, Jumps, Pitching…). Each video is opened to anyone with its link once it's up (action share), so it can be
-// sent to the athlete; the folders and anything not shared stay private to signed-in dashboard coaches.
+// sent to the athlete. The folder (and so everything in it) is shared with every DST coach (the company domain) as
+// viewers, so they can open the videos and exports in Google Drive too (ensureCoachAccess).
 //
 // It uses the service account the athlete emails already use (GMAIL_SERVICE_ACCOUNT_JSON), either
 //   as itself: add its client_email to the Shared Drive (or folder) as a Content manager, or
@@ -17,6 +18,9 @@
 //   token                                   -> { accessToken, expiresAt }: read-only, about an hour, for watching
 //   share  { id }                           -> { link }: the video opened to anyone with its link (to send it)
 //   delete { ids }                          -> { deleted }
+//   folder { athleteId }                    -> { link }: the athlete's folder in Drive (the whole video folder if they
+//                                              have none yet), for Open in Google Drive; every DST coach can open it
+//                                              (see ensureCoachAccess)
 // Google stopped taking an access token in a download link in 2020, so the browser fetches a clip with this token in
 // its Authorization header and plays it from memory.
 
@@ -80,6 +84,31 @@ async function typeFolder(token, parent, type) {
   return made.id;
 }
 
+// Every DST coach can open the video folder in Google Drive itself (the raw bullpen video, the videos made from it and
+// the Motion Capture exports: everything here is inside it). The folder is shared with the whole company domain
+// (DRIVE_VIDEO_DOMAIN, dynamicsportstraining.com) as viewers, findable in Drive's search; the athlete folders and files
+// inside it inherit that, so it reaches what's already there and everything added later. It's checked once per server
+// start, on the first upload, watch or folder link, and added if it's missing. A video's own link to send to the
+// athlete (action share) is separate and unchanged.
+const COACH_DOMAIN = process.env.DRIVE_VIDEO_DOMAIN || "dynamicsportstraining.com";
+let coachAccess = null;
+function ensureCoachAccess(token) {
+  if (!coachAccess) {
+    coachAccess = (async () => {
+      const root = process.env.DRIVE_VIDEO_FOLDER_ID;
+      const { permissions = [] } = await drive(token, `files/${root}/permissions`, { query: { fields: "permissions(id,type,domain,role)" } });
+      if (permissions.some((x) => x.type === "domain" && String(x.domain).toLowerCase() === COACH_DOMAIN)) return true;
+      await drive(token, `files/${root}/permissions`, { method: "POST", query: { sendNotificationEmail: "false" }, body: { role: "reader", type: "domain", domain: COACH_DOMAIN, allowFileDiscovery: true } });
+      return true;
+    })().catch((e) => {
+      coachAccess = null; // tried again next time
+      console.error(`drive-video: couldn't share the video folder with ${COACH_DOMAIN}: ${e.message || e}`);
+      return false;
+    });
+  }
+  return coachAccess;
+}
+
 module.exports = async (req, res) => {
   if (req.method !== "POST") { res.status(405).json({ error: "method not allowed" }); return; }
   const coach = await signedIn((req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
@@ -92,6 +121,7 @@ module.exports = async (req, res) => {
     if (action === "start") {
       if (!p.name || !p.size || !p.athleteId) { res.status(400).json({ error: "name, size and athleteId are required" }); return; }
       const { token } = await accessToken(DRIVE);
+      await ensureCoachAccess(token);
       const own = await athleteFolder(token, p.athleteId, p.athleteName);
       const parent = p.folder ? await typeFolder(token, own, p.folder) : own;
       // the upload is started here and finished by the browser: Google lets the page that started it (its Origin)
@@ -115,6 +145,7 @@ module.exports = async (req, res) => {
     }
 
     if (action === "token") {
+      if (!coachAccess) { try { await ensureCoachAccess((await accessToken(DRIVE)).token); } catch (e) { /* watching still works */ } }
       const { token, expiry } = await accessToken(DRIVE_READ);
       res.status(200).json({ accessToken: token, expiresAt: expiry });
       return;
@@ -132,6 +163,21 @@ module.exports = async (req, res) => {
       }
       const f = await drive(token, `files/${p.id}`, { query: { fields: "webViewLink" } });
       res.status(200).json({ link: f.webViewLink || `https://drive.google.com/file/d/${p.id}/view` });
+      return;
+    }
+
+    // the athlete's folder (or the whole video folder, when they have none yet), for Open in Google Drive
+    if (action === "folder") {
+      const { token } = await accessToken(DRIVE);
+      await ensureCoachAccess(token);
+      const root = process.env.DRIVE_VIDEO_FOLDER_ID;
+      let id = root;
+      if (p.athleteId) {
+        const q = `'${root}' in parents and mimeType = '${FOLDER_TYPE}' and appProperties has { key='athleteId' and value='${String(p.athleteId).replace(/'/g, "")}' } and trashed = false`;
+        const found = await drive(token, "files", { query: { q, fields: "files(id)", includeItemsFromAllDrives: "true", corpora: "allDrives", pageSize: "1" } });
+        if (found.files && found.files.length) id = found.files[0].id;
+      }
+      res.status(200).json({ link: `https://drive.google.com/drive/folders/${id}` });
       return;
     }
 

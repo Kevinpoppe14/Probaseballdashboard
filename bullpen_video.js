@@ -131,6 +131,14 @@
       setPlan(null); setBusy("");
       setMsg(`Video added: ${Object.keys(clips).length} of ${nos.length} pitches have a clip${spare.length ? `, and ${spare.length} more clip${spare.length === 1 ? " was" : "s were"} found than pitches (kept as spares)` : ""}. ${spare.length || Object.keys(clips).length < nos.length ? "Use Match clips to pitches to line them up." : "Click 🎥 on a pitch to watch it."}`);
     };
+    // his folder in Google Drive, in a new tab (opened before asking for the link, so it isn't taken for a pop-up)
+    const openDrive = async () => {
+      const tab = window.open("", "_blank");
+      try {
+        const link = await window.BullpenCut.driveFolder(athlete.id);
+        if (tab) tab.location.href = link; else window.location.href = link;
+      } catch (err) { if (tab) tab.close(); setMsg(err.message || String(err)); }
+    };
     const drop = async () => {
       const ok = await window.askConfirm({ title: "Remove this bullpen's video?", text: "The clips are deleted from storage. The pitches and their numbers stay.", ok: "Remove video", danger: true });
       if (!ok) return;
@@ -154,6 +162,7 @@
         {video && !plan && !busy && <button type="button" className="btn btn-small-grey" onClick={drop}>Remove video</button>}
         {video && video.files.length === 1 && nos.length > 1 && !plan && !busy && <button type="button" className="btn btn-secondary" title="The clips beside the pitches, to move, delete or put gaps in, with undo" onClick={() => setMatching(true)}>Match clips to pitches</button>}
         {video && !plan && !busy && (video.made || []).some((m) => m.link) && <span className="timestamp-note">Made: {(video.made || []).filter((m) => m.link).map((m, i) => <React.Fragment key={m.drive || i}>{i ? " · " : ""}<a href={m.link} target="_blank" rel="noopener">{m.layout === "vertical" ? "vertical" : "horizontal"} video</a></React.Fragment>)} (in Drive)</span>}
+        {video && !plan && !busy && video.files.some((f) => f.drive) && <button type="button" className="btn btn-small-grey" title="His folder in Google Drive: the bullpen video, the videos made from it and his other exports. Every DST coach can open it." onClick={openDrive}>Open in Google Drive</button>}
         {exporting && <ExportDialog session={session} athlete={athlete} onMade={(made) => onSave({ ...video, made })} onClose={() => setExporting(false)} />}
         {matching && <ClipMatcher session={session} onSave={(clips, spare) => { onSave({ ...video, clips, spare }); setMsg(`Matching saved: ${Object.keys(clips).length} of ${nos.length} pitches have a clip${spare.length ? `, ${spare.length} spare clip${spare.length === 1 ? "" : "s"} with no pitch` : ""}.`); }} onClose={() => setMatching(false)} />}
         <input ref={fileRef} type="file" accept="video/*,.mov,.mp4,.m4v" multiple hidden onChange={pick} />
