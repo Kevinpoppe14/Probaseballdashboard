@@ -2173,7 +2173,12 @@
     { key: "fat", label: "Fat mass", unit: "lb", evolt: (s) => s.bodyFatLb, sheet: (m) => m.fatLb },
     { key: "muscle", label: "Muscle", unit: "lb", evolt: (s) => s.smmLb, sheet: (m) => m.muscleLb },
   ];
-  const BC_RANGES = [{ key: "90d", label: "90 days", days: 90 }, { key: "6m", label: "6 months", days: 183 }, { key: "1y", label: "1 year", days: 365 }, { key: "all", label: "All time", days: 0 }];
+  // the graphs' time windows: this off-season (from Sep 1: this year's from September on, last year's before) to start,
+  // or counted back from today. (rangeOs, bwRangeOs: the choices remembered since they began opening on this off-season)
+  const offseasonFrom = () => { const d = new Date(); return new Date(d.getMonth() >= 8 ? d.getFullYear() : d.getFullYear() - 1, 8, 1).getTime(); };
+  const bcFrom = (range) => (range.offseason ? offseasonFrom() : range.days ? Date.now() - range.days * 86400000 : -Infinity);
+  const bcWhen = (range) => (range.offseason ? "this off-season (since Sep 1)" : `the last ${range.label.toLowerCase()}`);
+  const BC_RANGES = [{ key: "os", label: "This off-season", days: 0, offseason: true }, { key: "90d", label: "90 days", days: 90 }, { key: "6m", label: "6 months", days: 183 }, { key: "1y", label: "1 year", days: 365 }, { key: "all", label: "All time", days: 0 }];
   const BC_SHEET_COLOR = "#f59e0b";
   let bcView = (() => { try { return JSON.parse(localStorage.getItem("bodyCompView") || "{}") || {}; } catch (e) { return {}; } })();
   const setBcView = (patch) => {
@@ -2232,8 +2237,8 @@
     // weigh-ins alone (no scan or sheet yet): just Weight
     const metrics = has.evolt || has.sheet ? BC_METRICS : BC_METRICS.filter((m) => m.key === "weight");
     const metric = metrics.find((m) => m.key === bcView.metric) || metrics[0];
-    const range = BC_RANGES.find((x) => x.key === bcView.range) || BC_RANGES[BC_RANGES.length - 1];
-    const from = range.days ? Date.now() - range.days * 86400000 : -Infinity;
+    const range = BC_RANGES.find((x) => x.key === bcView.rangeOs) || BC_RANGES[0];
+    const from = bcFrom(range);
     const at = (d, time) => new Date(`${d}T${time || "12:00"}:00`).getTime();
     const num = (v) => (typeof v === "number" && isFinite(v) ? Math.round(v * 10) / 10 : null);
     // anything entered in kilograms before Evolt came in pounds is shown in pounds
@@ -2249,8 +2254,8 @@
     const card = el("div", { class: "card" },
       has.evolt && has.sheet ? chips(Object.entries(BC_SOURCES), source, (k) => setBcView({ source: k })) : null,
       metrics.length > 1 ? chips(metrics.map((m) => [m.key, m.label]), metric.key, (k) => setBcView({ metric: k })) : null,
-      chips(BC_RANGES.map((x) => [x.key, x.label]), range.key, (k) => setBcView({ range: k })),
-      shown.length ? bcGraph(shown, metric.unit, source === "both") : el("div", { class: "card-sub" }, `No ${metric.label.toLowerCase()} in the last ${range.label.toLowerCase()}. All time shows everything.`),
+      chips(BC_RANGES.map((x) => [x.key, x.label]), range.key, (k) => setBcView({ rangeOs: k })),
+      shown.length ? bcGraph(shown, metric.unit, source === "both") : el("div", { class: "card-sub" }, `No ${metric.label.toLowerCase()} in ${bcWhen(range)}. All time shows everything.`),
       // the latest of each, and the change across the window
       shown.map((s) => {
         const a = s.points[0], z = s.points[s.points.length - 1], d = Math.round((z.v - a.v) * 10) / 10;
@@ -2268,8 +2273,8 @@
     const every = weighIns();
     if (!every.length) return null;
     const dayMs = 86400000, at = (d) => new Date(`${d}T12:00:00`).getTime(), r1 = (v) => Math.round(v * 10) / 10;
-    const range = BC_RANGES.find((x) => x.key === bcView.bwRange) || BC_RANGES[0];
-    const from = range.days ? Date.now() - range.days * dayMs : -Infinity;
+    const range = BC_RANGES.find((x) => x.key === bcView.bwRangeOs) || BC_RANGES[0];
+    const from = bcFrom(range);
     const pts = every.map((w) => ({ t: at(w.date), v: r1(w.lb) })).filter((p) => p.t >= from);
     const z = every[every.length - 1];
     const avg = (list) => (list.length ? r1(list.reduce((n, w) => n + w.lb, 0) / list.length) : null);
@@ -2282,8 +2287,8 @@
         el("div", null, el("b", null, `${nice(z.lb)} lb`), el("span", null, `latest · ${bcDay(at(z.date))}`)),
         el("div", null, el("b", null, `${nice(a7)} lb`), el("span", null, "7-day average")),
         el("div", null, el("b", null, dWk == null ? "–" : signed(dWk)), el("span", null, "vs the week before"))),
-      el("div", { class: "chips bc-chips" }, BC_RANGES.map((x) => el("button", { class: `chip${range.key === x.key ? " on" : ""}`, onclick: () => setBcView({ bwRange: x.key }) }, x.label))),
-      pts.length ? bcGraph([{ name: "Weigh-ins", color: BC_WEIGH_COLOR, points: pts }], "lb", false, "Body weight graph") : el("div", { class: "card-sub" }, `No weigh-ins in the last ${range.label.toLowerCase()}. All time shows everything.`),
+      el("div", { class: "chips bc-chips" }, BC_RANGES.map((x) => el("button", { class: `chip${range.key === x.key ? " on" : ""}`, onclick: () => setBcView({ bwRangeOs: x.key }) }, x.label))),
+      pts.length ? bcGraph([{ name: "Weigh-ins", color: BC_WEIGH_COLOR, points: pts }], "lb", false, "Body weight graph") : el("div", { class: "card-sub" }, `No weigh-ins in ${bcWhen(range)}. All time shows everything.`),
       el("div", { class: "bw-list" }, recent.map((w) => {
         const i = every.indexOf(w), d = i > 0 ? r1(w.lb - every[i - 1].lb) : null;
         return el("div", { class: "prog-row" }, el("span", { class: "prog-name" }, parseISO(w.date).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })), el("span"),
@@ -2333,8 +2338,8 @@
     const offered = CMJ_METRICS.filter((m) => days.some((t) => m.get(t) != null));
     const metric = offered.find((m) => m.key === cmjView.metric) || offered[0];
     if (!metric) return null;
-    const range = BC_RANGES.find((x) => x.key === cmjView.range) || BC_RANGES[BC_RANGES.length - 1];
-    const from = range.days ? Date.now() - range.days * 86400000 : -Infinity;
+    const range = BC_RANGES.find((x) => x.key === cmjView.rangeOs) || BC_RANGES[0];
+    const from = bcFrom(range);
     const points = days.map((t) => ({ t: new Date(`${t.date}T12:00:00`).getTime(), v: metric.get(t) })).filter((p) => p.v != null && p.t >= from);
     const chips = (items, on, pick) => el("div", { class: "chips bc-chips" }, items.map(([k, label]) => el("button", { class: `chip${on === k ? " on" : ""}`, onclick: () => pick(k) }, label)));
     const u = (v) => `${nice(v)}${metric.unit ? ` ${metric.unit}` : ""}`;
@@ -2347,8 +2352,8 @@
     }
     const card = el("div", { class: "card" },
       chips(offered.map((m) => [m.key, m.label]), metric.key, (k) => setCmjView({ metric: k })),
-      chips(BC_RANGES.map((x) => [x.key, x.label]), range.key, (k) => setCmjView({ range: k })),
-      points.length ? bcGraph([{ name: metric.label, color: "var(--label, var(--accent))", points }], metric.unit, true, "Countermovement jump graph") : el("div", { class: "card-sub" }, `No jumps in the last ${range.label.toLowerCase()}. All time shows everything.`),
+      chips(BC_RANGES.map((x) => [x.key, x.label]), range.key, (k) => setCmjView({ rangeOs: k })),
+      points.length ? bcGraph([{ name: metric.label, color: "var(--label, var(--accent))", points }], metric.unit, true, "Countermovement jump graph") : el("div", { class: "card-sub" }, `No jumps in ${bcWhen(range)}. All time shows everything.`),
       summary,
       points.length > 1 ? el("div", { class: "card-sub" }, "One point per test day (the best jump that day), with the dashed line showing the trend.") : null);
     return [el("h2", { class: "section" }, "Countermovement jump", el("small", null, `${days.length} test day${days.length === 1 ? "" : "s"}`)), card];

@@ -303,8 +303,14 @@ function paddedDomain(rows, keys, include) {
   return [fix(Math.floor(lo / step) * step), fix(Math.ceil(hi / step) * step)];
 }
 
-// Date-range options for the Statcast / Performance tabs.
+// The off-season the performance graphs open on: from September 1 (this year's from September on, last year's before)
+function offseasonStartKey(now = new Date()) {
+  return `${now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1}-09-01`;
+}
+
+// Date-range options for the Statcast / Performance tabs (the performance graphs open on This off-season).
 const RANGE_OPTIONS = [
+  { key: "os", label: "This off-season (since 9/1)" },
   { key: "90d", label: "Last 90 days" },
   { key: "6m", label: "Last 6 months" },
   { key: "1y", label: "Last year" },
@@ -324,6 +330,7 @@ function parseRange(range) {
 function rangeCutoffKey(range) {
   const r = parseRange(range);
   if (r.key === "custom") return r.from || null;
+  if (r.key === "os") return offseasonStartKey();
   const d = new Date();
   if (r.key === "90d") d.setDate(d.getDate() - 90);
   else if (r.key === "6m") d.setMonth(d.getMonth() - 6);
@@ -7394,6 +7401,7 @@ const BODYCOMP_METRICS = [
 ];
 const BODYCOMP_SOURCES = { evolt: "Evolt", sheet: "Manual sheet", both: "Together" };
 const BODYCOMP_RANGES = [
+  { key: "os", label: "This off-season", days: 0, offseason: true },
   { key: "90d", label: "90 days", days: 90 },
   { key: "6m", label: "6 months", days: 183 },
   { key: "1y", label: "1 year", days: 365 },
@@ -7436,10 +7444,11 @@ function BodyCompTrends({ athleteId }) {
   const withWeighs = metric.key === "weight" && weighs.length > 0;
   if (withWeighs) weighs.forEach((w) => rows.push({ t: at(w.date), weigh: num(w.lb) }));
   rows.sort((a, b) => a.t - b.t);
-  // the time window, counted back from today
-  const range = BODYCOMP_RANGES.find((r) => r.key === view.range) || BODYCOMP_RANGES[BODYCOMP_RANGES.length - 1];
-  if (range.days) {
-    const from = Date.now() - range.days * 86400000;
+  // the time window: this off-season (since Sep 1) to start, or counted back from today. (rangeOs: the choice
+  // remembered since the graphs began opening on this off-season; an older remembered one is let go)
+  const range = BODYCOMP_RANGES.find((r) => r.key === view.rangeOs) || BODYCOMP_RANGES[0];
+  if (range.days || range.offseason) {
+    const from = range.offseason ? localDateMs(offseasonStartKey()) : Date.now() - range.days * 86400000;
     while (rows.length && rows[0].t < from) rows.shift();
   }
   // Together: every measurement, Evolt or sheet, as one series in date order (just for the graph)
@@ -7482,7 +7491,7 @@ function BodyCompTrends({ athleteId }) {
           </div>
         )}
         <div className="pill-tabs bc-pills" role="group" aria-label="Time window">
-          {BODYCOMP_RANGES.map((r) => <button key={r.key} className={`pill-tab ${range.key === r.key ? "active" : ""}`} onClick={() => setView({ range: r.key })}>{r.label}</button>)}
+          {BODYCOMP_RANGES.map((r) => <button key={r.key} className={`pill-tab ${range.key === r.key ? "active" : ""}`} onClick={() => setView({ rangeOs: r.key })}>{r.label}</button>)}
         </div>
       </div>
       {rows.length ? (
@@ -7502,7 +7511,7 @@ function BodyCompTrends({ athleteId }) {
           </LineChart>
         </ResponsiveContainer>
       ) : (
-        <div className="empty-state">No {metric.label.toLowerCase()} recorded on the {source === "sheet" ? "manual sheets" : source === "evolt" ? "Evolt scans" : "scans or sheets"}{range.days ? ` in the last ${range.label.toLowerCase()}. All time shows everything on file` : ""}.</div>
+        <div className="empty-state">No {metric.label.toLowerCase()} recorded on the {source === "sheet" ? "manual sheets" : source === "evolt" ? "Evolt scans" : "scans or sheets"}{range.offseason ? " this off-season (since Sep 1). All time shows everything on file" : range.days ? ` in the last ${range.label.toLowerCase()}. All time shows everything on file` : ""}.</div>
       )}
       {weighText && <p className="bc-note bc-weigh">{weighText}. The nutrition plan follows the weigh-ins between scans.</p>}
       {source === "both" && (
@@ -8128,7 +8137,7 @@ function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabC
   const [sprintOpenId, setSprintOpenId] = useState(null); // a sprint clip to open on the Sprint tab (from Sprint Assessment)
   React.useEffect(() => { if (MOVEMENT_TABS.includes(activeTab)) setLastMoveTab(activeTab); }, [activeTab]);
   const [dataRange, setDataRange] = useState("all"); // date range for the Statcast tab
-  const [perfRange, setPerfRange] = useState("1y"); // date range for the Performance Metrics tab's charts — defaults to last year rather than All-Time so the charts aren't overwhelmed on first look
+  const [perfRange, setPerfRange] = useState("os"); // date range for the Performance Metrics tab's charts: this off-season (since Sep 1) to start; the other ranges are a click away
   const athlete = getPeople().find((a) => a.id === athleteId);
   // Cubs 40-man, not also a DST client — every tab on this profile goes Cubs-branded, not just
   // the Player Plan (see PlanHeader in periodization.js for that one's own independent check).
@@ -9995,7 +10004,7 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
   const [selectedLeague, setSelectedLeague] = useState("");
   const [selectedTeam, setSelectedTeam] = useState("");
   React.useEffect(() => { window.scrollTo(0, 0); }, [selectedTeam]);
-  const [perfRange, setPerfRange] = useState("all"); // date range for each athlete's performance graphs
+  const [perfRange, setPerfRange] = useState("os"); // date range for each athlete's performance graphs: this off-season (since Sep 1) to start
 
   const teamsInLeague = useMemo(() => {
     if (!selectedLeague) return [];
