@@ -1604,6 +1604,7 @@
       name: data.athlete.name || "",
       drills: () => veloDrills || [],
       addDrill: coachId ? (done) => addVeloDrill((d) => done(d)) : null,
+      fixedBalls: !coachId, // the ball weights (columns) are the coach's to change
     });
     derived.push(() => sheet.refresh());
     if (coachId && window.parent !== window) {

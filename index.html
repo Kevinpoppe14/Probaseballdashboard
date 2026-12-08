@@ -7151,10 +7151,10 @@ function ThrowingSummary({ athleteId, seasons, onOpen }) {
   const sids = [...new Set(Object.keys(vl).map((k) => k.split("|")[0]).filter((s) => /^\d{4}-\d{2}-\d{2}(-\d)?$/.test(s) && inSeasons(s.slice(0, 10))))].sort().reverse();
   const sessions = sids.map((sid) => {
     const peaks = {};
-    Object.keys(vl).forEach((k) => { const m = /^[^|]+\|t\|(\d)\|\d+$/.exec(k); if (m && k.startsWith(`${sid}|`)) { const v = num(vl[k]); if (v > 0) peaks[m[1]] = Math.max(peaks[m[1]] || 0, v); } });
+    Object.keys(vl).forEach((k) => { const m = /^[^|]+\|t\|(\d{1,2}(?:\.\d)?)\|\d+$/.exec(k); if (m && k.startsWith(`${sid}|`)) { const v = num(vl[k]); if (v > 0) peaks[m[1]] = Math.max(peaks[m[1]] || 0, v); } });
     return { sid, date: sid.slice(0, 10), type: vl[`${sid}|type`] || "", intent: vl[`${sid}|intent`] || "", peaks };
   }).filter((s) => Object.keys(s.peaks).length);
-  const balls = ["7", "6", "5", "4", "3"].filter((b) => sessions.some((s) => s.peaks[b]));
+  const balls = [...new Set(sessions.flatMap((s) => Object.keys(s.peaks)))].sort((p, q) => parseFloat(q) - parseFloat(p)); // heaviest first
   // the throwing program on his plan this week
   const plan = window.AthleteStore.getPeriodization(athleteId);
   let prog = null;

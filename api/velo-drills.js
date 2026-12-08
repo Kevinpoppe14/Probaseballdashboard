@@ -9,8 +9,9 @@
 const SUPABASE_URL = "https://avgfxwhxglftftmlydiz.supabase.co";
 const TAG = "Velocity Drill";
 const PID = "velocity-log";
-// the sheet's keys: a session (its date, or "-2" for a second that day) and a part, or the training block
-const KEY = /^(\d{4}-\d{2}-\d{2}(-\d)?\|(type|intent|sore|n\|\d{1,2}|d\|[3-7]|t\|[3-7]\|\d{1,2})|meta\|block)$/;
+// the sheet's keys: a session (its date, or "-2" for a second that day) and a part, or the training block. A ball is
+// its weight in oz ("7", "10", "2.5"): the coach picks the sheet's weights (meta|balls, a coach's page only)
+const KEY = /^(\d{4}-\d{2}-\d{2}(-\d)?\|(type|intent|sore|n\|\d{1,2}|d\|\d{1,2}(\.\d)?|t\|\d{1,2}(\.\d)?\|\d{1,2})|meta\|block)$/;
 const MAX_ROWS = 6000; // a ceiling on the sheet's rows per athlete, so a leaked link can't fill the table
 
 module.exports = async (req, res) => {

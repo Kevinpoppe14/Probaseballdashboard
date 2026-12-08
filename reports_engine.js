@@ -217,7 +217,7 @@
     const sids = [...new Set(Object.keys(vl).map((k) => k.split("|")[0]).filter((s) => /^\d{4}-\d{2}-\d{2}(-\d)?$/.test(s) && inWin(s.slice(0, 10))))].sort();
     const veloLog = sids.map((sid) => {
       const peaks = {};
-      Object.keys(vl).forEach((k) => { const m = /^[^|]+\|t\|(\d)\|\d+$/.exec(k); if (m && k.startsWith(`${sid}|`)) { const v = num(vl[k]); if (v > 0) peaks[m[1]] = Math.max(peaks[m[1]] || 0, v); } });
+      Object.keys(vl).forEach((k) => { const m = /^[^|]+\|t\|(\d{1,2}(?:\.\d)?)\|\d+$/.exec(k); if (m && k.startsWith(`${sid}|`)) { const v = num(vl[k]); if (v > 0) peaks[m[1]] = Math.max(peaks[m[1]] || 0, v); } });
       const vals = Object.values(peaks);
       return { date: sid.slice(0, 10), type: vl[`${sid}|type`] || "", intent: vl[`${sid}|intent`] || "", peaks, top: vals.length ? Math.max(...vals) : null };
     }).filter((s) => s.top);
@@ -348,7 +348,7 @@ td{padding:3px 4px;border-bottom:1px solid #f1f1f1;vertical-align:middle}td.n{te
       parts.push(`<table><tr><th>Bullpen</th><th class="n">Pitches</th><th class="n">FB avg / max</th><th>By pitch (avg mph)</th><th>Video</th></tr>${T.bullpens.slice(-8).map((p) => `<tr><td>${esc(shortDate(p.date))}${p.sessionType ? ` <span class="muted">${esc(p.sessionType)}</span>` : ""}</td><td class="n">${p.n || "–"}</td><td class="n">${p.fbAvg != null ? `<b>${esc(show(p.fbAvg, 1))}</b> / ${esc(show(p.fbMax, 1))}` : "–"}</td><td>${esc(p.types.map((t) => `${t.type} ${show(t.avg, 1)}`).join(" · "))}</td><td>${p.video.length ? p.video.map((l, i) => `<a href="${esc(l)}" style="color:${RED}">${p.video.length > 1 ? `Video ${i + 1}` : "Video"}</a>`).join(" ") : `<span class="muted">none</span>`}</td></tr>`).join("")}</table>`);
     }
     if (T.veloLog.length) {
-      const balls = ["7", "6", "5", "4", "3"].filter((b) => T.veloLog.some((s) => s.peaks[b]));
+      const balls = [...new Set(T.veloLog.flatMap((s) => Object.keys(s.peaks)))].sort((p, q) => parseFloat(q) - parseFloat(p)); // heaviest first
       parts.push(`<table style="margin-top:6px"><tr><th>Velocity log</th><th>Session</th>${balls.map((b) => `<th class="n">${b} oz</th>`).join("")}</tr>${T.veloLog.slice(-8).map((s) => `<tr><td>${esc(shortDate(s.date))}</td><td class="muted">${esc([s.type, s.intent].filter(Boolean).join(" · "))}</td>${balls.map((b) => `<td class="n">${s.peaks[b] ? `<b>${esc(show(s.peaks[b], 1))}</b>` : "–"}</td>`).join("")}</tr>`).join("")}</table>`);
     }
     if (T.throwsSeries.length) parts.push(`<div style="display:flex;gap:14px;align-items:center;margin-top:6px"><div><div class="muted">Throws logged</div><div style="font-size:17px;font-weight:700">${T.throws} <span class="u">in ${R.weeks} wks</span></div></div><div><div class="muted">A week</div>${spark(T.throwsSeries, { w: 260, h: 40, from: R.from, to: R.to, dp: 0 })}</div></div>`);
