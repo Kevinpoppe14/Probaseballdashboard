@@ -448,7 +448,7 @@
   //   matchClips(box, { session, src, onSave(clips, spare), onCancel })  with Save and Cancel (the dashboard)
   //   matchClips(box, { session, src, onChange(clips, spare) })           every change passed on at once (the phone app)
   // src: the video to play the clips from (all of a session's clips are in its one video)
-  function matchClips(box, { session, src, onSave, onCancel, onChange }) {
+  function matchClips(box, { session, src, onSave, onCancel, onChange, onRetag }) {
     const el = (tag, attrs, ...kids) => {
       const n = document.createElement(tag);
       Object.entries(attrs || {}).forEach(([k, v]) => {
@@ -461,41 +461,85 @@
       return n;
     };
     const clock = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
-    const pitches = (session.pitches || []).slice().sort((a, b) => a.no - b.no);
+    // (copies: a pitch re-tagged here shows its new type at once; onRetag(no, type) keeps it on the bullpen)
+    const pitches = (session.pitches || []).map((p) => ({ ...p })).sort((a, b) => a.no - b.no);
+    const TYPES = ["Fastball", "Sinker", "Cutter", "Slider", "Sweeper", "Slurve", "Curveball", "ChangeUp", "Splitter", "Knuckleball"];
+    const num1 = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v).toFixed(1));
+    // a pitch's numbers after its type: velo, then its movement (induced vertical and horizontal break, inches)
+    const numbers = (p) => [num1(p.speed) != null ? `${num1(p.speed)} mph` : "", num1(p.ivb) != null ? `IVB ${num1(p.ivb)}″` : "", num1(p.hb) != null ? `HB ${num1(p.hb)}″` : ""].filter(Boolean).join(" · ");
+    const typePick = (p) => {
+      if (!onRetag) return ` ${p.type || "Untagged"}`;
+      const all = [...new Set([...TYPES, ...pitches.map((q) => q.type).filter(Boolean)])];
+      const s = el("select", { class: "bpm-type", "aria-label": `Pitch #${p.no} type`, title: `Re-tag pitch #${p.no}` },
+        el("option", { value: "" }, "Untagged"), ...all.map((t) => el("option", { value: t }, t)), el("option", { value: "__other" }, "Other…"));
+      s.value = p.type || "";
+      s.addEventListener("change", () => {
+        let t = s.value;
+        if (t === "__other") { t = (window.prompt("The pitch type's name, e.g. Gyro Slider.", "") || "").trim().slice(0, 30); if (!t) { s.value = p.type || ""; return; } }
+        p.type = t; p.typeGuessed = false; p.retagged = true;
+        onRetag(p.no, t);
+        render();
+      });
+      return s;
+    };
     const pitchOf = new Map(pitches.map((p) => [p.no, p]));
     const order = new Map(pitches.map((p, i) => [p.no, i]));
     const given = (session.video && session.video.clips) || {};
     const spareGiven = (session.video && session.video.spare) || [];
     const keyOf = (c) => `${c.f || 0}:${c.start}`;
     // the rows to start from: every clip in the order filmed with the pitch it's on (or none), and each pitch without a
-    // clip put in after the pitch before it
-    let state = (() => {
+    // clip put in after the pitch before it. A clip saved as locked to its pitch (locked: a number typed) stays locked.
+    const initial = (() => {
       const all = [...Object.entries(given).filter(([no]) => pitchOf.has(Number(no))).map(([no, c]) => ({ c, no: Number(no) })), ...spareGiven.map((c) => ({ c, no: null }))]
         .sort((a, b) => (a.c.f || 0) - (b.c.f || 0) || (a.c.start || 0) - (b.c.start || 0));
-      const cl = all.map((x) => x.c), pl = all.map((x) => x.no);
+      const cl = all.map((x) => x.c), pl = all.map((x) => x.no), lk = {};
+      all.forEach((x) => { if (x.no != null && x.c.locked) lk[keyOf(x.c)] = x.no; });
       pitches.forEach((p) => {
         if (pl.includes(p.no)) return;
         let at = -1;
         pl.forEach((no, i) => { if (no != null && order.get(no) < order.get(p.no)) at = i; });
         cl.splice(at + 1, 0, null); pl.splice(at + 1, 0, p.no);
       });
-      return { cl, pl };
+      return { cl, pl, lk };
     })();
     let past = [], future = [], playing = null;
+    const pad = (a, i) => { while (a.length <= i) a.push(null); };
     const tidy = (s) => {
       const cl = s.cl.slice(), pl = s.pl.slice();
       while (cl.length && !cl[cl.length - 1]) cl.pop();
       while (pl.length && pl[pl.length - 1] == null) pl.pop();
-      return { cl, pl };
+      return { cl, pl, lk: { ...(s.lk || {}) } };
     };
-    state = tidy(state); // (a spare clip last on the list isn't a gap in the pitches)
+    // The locks: a pitch number typed against a clip keeps that pitch beside that clip whatever else is moved, gapped or
+    // deleted, until the number is changed or cleared (lk: clip -> pitch number). After every change each locked pitch
+    // is put back on its clip's row, trading places with whatever is there; a lock whose clip or pitch has gone (deleted,
+    // or taken out of the matching) goes with it.
+    const rowOf = (s, k) => s.cl.findIndex((c) => c && keyOf(c) === k);
+    const enforce = (s) => {
+      const lk = { ...(s.lk || {}) };
+      Object.entries(lk).forEach(([k, no]) => { if (rowOf(s, k) < 0 || !s.pl.includes(no)) delete lk[k]; });
+      for (let guard = 0; guard < 1000; guard++) {
+        let moved = false;
+        Object.entries(lk).forEach(([k, no]) => {
+          const i = rowOf(s, k), j = s.pl.indexOf(no);
+          if (i !== j) { pad(s.pl, i); [s.pl[i], s.pl[j]] = [s.pl[j], s.pl[i]]; moved = true; }
+        });
+        if (!moved) break;
+      }
+      s.lk = lk;
+      return s;
+    };
+    const lockedAt = (s, i) => !!(s.cl[i] && s.pl[i] != null && s.lk[keyOf(s.cl[i])] === s.pl[i]);
+    let state = tidy(enforce(initial)); // (a spare clip last on the list isn't a gap in the pitches)
     const out = () => {
       const clips = {}, spare = [];
       const rows = Math.max(state.cl.length, state.pl.length);
       for (let i = 0; i < rows; i++) {
         const c = state.cl[i], no = state.pl[i];
-        if (c && no != null) clips[no] = c;
-        else if (c) spare.push(c);
+        if (!c) continue;
+        const { locked, ...plain } = c; // (kept on the saved clip, so it's still locked the next time)
+        if (no != null) clips[no] = lockedAt(state, i) ? { ...plain, locked: true } : plain;
+        else spare.push(plain);
       }
       return { clips, spare };
     };
@@ -503,25 +547,26 @@
     const commit = (next) => { past.push(state); future = []; state = tidy(next); render(); tell(); };
     const undo = () => { if (!past.length) return; future.push(state); state = past.pop(); render(); tell(); };
     const redo = () => { if (!future.length) return; past.push(state); state = future.pop(); render(); tell(); };
-    const edit = (fn) => { const s = { cl: state.cl.slice(), pl: state.pl.slice() }; fn(s); commit(s); };
-    const pad = (a, i) => { while (a.length <= i) a.push(null); };
-    // the pitches
-    const movePitch = (i, d) => edit((s) => { const j = i + d; if (j < 0) return; pad(s.pl, Math.max(i, j)); [s.pl[i], s.pl[j]] = [s.pl[j], s.pl[i]]; });
+    const edit = (fn) => { const s = { cl: state.cl.slice(), pl: state.pl.slice(), lk: { ...state.lk } }; fn(s); commit(enforce(s)); };
+    // the pitches (a pitch moved up or down skips over a locked row)
+    const movePitch = (i, d) => edit((s) => { let j = i + d; while (j >= 0 && lockedAt(s, j)) j += d; if (j < 0) return; pad(s.pl, Math.max(i, j)); [s.pl[i], s.pl[j]] = [s.pl[j], s.pl[i]]; });
     const gapPitch = (i) => edit((s) => { pad(s.pl, i); s.pl.splice(i, 0, null); });
     const dropPitch = (i) => edit((s) => { s.pl.splice(i, 1); });
-    // a pitch number typed against a clip: that pitch onto its row. On another row, the two trade places; taken out of
-    // the matching, it comes back in here (a pitch already on this row moves down a row with the ones below)
+    // a pitch number typed against a clip: that pitch onto its row, locked there. On another row, the two trade places;
+    // taken out of the matching, it comes back in here (a pitch already on this row moves down a row with the ones
+    // below). A pitch is locked to one clip at a time, and a clip to one pitch.
     let focusRow = null; // the row whose number box takes the typing next (down the list, one clip after another)
-    const setPitch = (i, no) => {
-      if (state.pl[i] === no) return;
-      edit((s) => {
-        pad(s.pl, i);
-        const j = s.pl.indexOf(no);
-        if (j >= 0) [s.pl[i], s.pl[j]] = [s.pl[j], s.pl[i]];
-        else if (s.pl[i] == null) s.pl[i] = no;
-        else s.pl.splice(i, 0, no);
-      });
-    };
+    const lockPitch = (i, no) => edit((s) => {
+      Object.keys(s.lk).forEach((k) => { if (s.lk[k] === no) delete s.lk[k]; });
+      s.lk[keyOf(s.cl[i])] = no;
+      pad(s.pl, i);
+      const j = s.pl.indexOf(no);
+      if (j === i) return;
+      if (j >= 0) [s.pl[i], s.pl[j]] = [s.pl[j], s.pl[i]];
+      else if (s.pl[i] == null) s.pl[i] = no;
+      else s.pl.splice(i, 0, no);
+    });
+    const unlock = (i) => edit((s) => { delete s.lk[keyOf(s.cl[i])]; });
     // the clips
     const gapClip = (i) => edit((s) => { pad(s.cl, i); s.cl.splice(i, 0, null); });
     const dropClip = (i) => edit((s) => { s.cl.splice(i, 1); });
@@ -591,23 +636,26 @@
               btn("✕", "Delete this clip (not a pitch): the clips below move up", () => dropClip(i), false, " bpm-del")))
           : el("div", { class: "bpm-clip bpm-none" }, el("span", null, i < cl.length ? "No video (a gap)" : "No video"),
             i < cl.length ? el("div", { class: "bpm-tools" }, btn("✕", "Take the gap out: the clips below move up", () => dropClip(i), false, " bpm-del")) : null);
-        // a clip's row: type the pitch number it is (Enter), and the box on the next clip's row is ready for the next
-        const typeNo = c ? el("input", { class: "bpm-no", type: "text", inputmode: "numeric", enterkeyhint: "next", autocomplete: "off", placeholder: "#", "data-row": i, "aria-label": `Pitch number for clip ${i + 1}`, title: "Type the pitch number this clip is, then Enter" }) : null;
+        // a clip's row: type the pitch number it is (Enter) and it's locked to that pitch (🔒) until the number is
+        // changed or cleared; the box on the next clip's row is then ready for the next
+        const locked = lockedAt(state, i), lockNo = c ? state.lk[keyOf(c)] : null;
+        const typeNo = c ? el("input", { class: `bpm-no${locked ? " locked" : ""}`, type: "text", inputmode: "numeric", enterkeyhint: "next", autocomplete: "off", placeholder: "#", value: lockNo != null ? String(lockNo) : null, "data-row": i, "aria-label": `Pitch number for clip ${i + 1}`, title: locked ? `Locked to pitch #${lockNo}: nothing else moves it off this clip. Change the number, or clear it to unlock.` : "Type the pitch number this clip is, then Enter: it's locked to this clip" }) : null;
         if (typeNo) typeNo.addEventListener("change", () => {
-          const n = parseInt(typeNo.value.replace(/[^\d]/g, ""), 10);
-          if (!typeNo.value.trim()) return;
-          if (!pitchOf.has(n)) { typeNo.classList.add("bad"); typeNo.title = `There's no pitch #${typeNo.value.trim()} in this bullpen (1 to ${pitches.length ? pitches[pitches.length - 1].no : 0}).`; typeNo.select(); return; }
+          const typed = typeNo.value.trim();
           const next = cl.findIndex((x, k) => k > i && x);
+          if (!typed) { if (lockNo != null) unlock(i); return; }
+          const n = parseInt(typed.replace(/[^\d]/g, ""), 10);
+          if (!pitchOf.has(n)) { typeNo.classList.add("bad"); typeNo.title = `There's no pitch #${typed} in this bullpen (1 to ${pitches.length ? pitches[pitches.length - 1].no : 0}).`; typeNo.select(); return; }
           focusRow = next >= 0 ? next : null;
-          if (pl[i] === n) render(); else setPitch(i, n);
+          if (locked && lockNo === n) render(); else lockPitch(i, n);
         });
         const right = p
-          ? el("div", { class: "bpm-pitch" },
-            el("span", { class: "bpm-pitch-name" }, el("b", null, `#${p.no}`), el("i", { style: `background:${colorOf(p.type)}` }), ` ${p.type || "Untagged"}`, p.speed != null ? el("small", null, ` ${Number(p.speed).toFixed(1)} mph`) : null, p.removed ? el("small", null, " (taken out)") : null),
+          ? el("div", { class: `bpm-pitch${locked ? " locked" : ""}` },
+            el("span", { class: "bpm-pitch-name" }, el("b", null, `#${p.no}`), el("i", { style: `background:${colorOf(p.type)}` }), typePick(p), numbers(p) ? el("small", null, ` ${numbers(p)}`) : null, p.removed ? el("small", null, " (taken out)") : null, locked ? el("span", { class: "bpm-lock", title: "Locked to this clip" }, "🔒") : null),
             el("div", { class: "bpm-tools" }, typeNo,
-              btn("↑", `Move pitch #${p.no} up a row`, () => movePitch(i, -1), i === 0),
-              btn("↓", `Move pitch #${p.no} down a row`, () => movePitch(i, 1), i >= rows - 1),
-              btn("+ gap", `Put a gap above pitch #${p.no} (a clip that isn't a pitch in the report): this pitch and the ones below move down`, () => gapPitch(i)),
+              btn("↑", locked ? `Pitch #${p.no} is locked to this clip` : `Move pitch #${p.no} up a row`, () => movePitch(i, -1), locked || i === 0),
+              btn("↓", locked ? `Pitch #${p.no} is locked to this clip` : `Move pitch #${p.no} down a row`, () => movePitch(i, 1), locked || i >= rows - 1),
+              btn("+ gap", locked ? `Pitch #${p.no} is locked to this clip` : `Put a gap above pitch #${p.no} (a clip that isn't a pitch in the report): this pitch and the ones below move down`, () => gapPitch(i), locked),
               btn("✕", `Take pitch #${p.no} out of the matching (no video for it; it stays in his bullpen): the pitches below move up`, () => dropPitch(i), false, " bpm-del")))
           : el("div", { class: "bpm-pitch bpm-extra" }, el("span", null, i < pl.length ? "No pitch (a gap)" : c ? "No pitch: a spare clip" : "No pitch"),
             typeNo || i < pl.length ? el("div", { class: "bpm-tools" }, typeNo, i < pl.length ? btn("✕", "Take the gap out: the pitches below move up", () => dropPitch(i), false, " bpm-del") : null) : null);
@@ -615,7 +663,7 @@
       }
       const playIdx = playing ? cl.findIndex((c) => c && keyOf(c) === keyOf(playing)) : -1;
       const pp = playIdx >= 0 && pl[playIdx] != null ? pitchOf.get(pl[playIdx]) : null;
-      caption.textContent = playIdx >= 0 ? `Clip ${playIdx + 1}${pp ? `: pitch #${pp.no} ${pp.type || ""}${pp.speed != null ? `, ${Number(pp.speed).toFixed(1)} mph` : ""}` : ": no pitch (a spare clip)"}` : "Tap a clip to watch it.";
+      caption.textContent = playIdx >= 0 ? `Clip ${playIdx + 1}${pp ? `: pitch #${pp.no} ${pp.type || "Untagged"}${numbers(pp) ? `, ${numbers(pp)}` : ""}${lockedAt(state, playIdx) ? " 🔒" : ""}` : ": no pitch (a spare clip)"}` : "Tap a clip to watch it.";
       box.replaceChildren(el("div", { class: "bpm" },
         el("div", { class: "bpm-stage" }, player, caption),
         el("div", { class: "bpm-bar" },

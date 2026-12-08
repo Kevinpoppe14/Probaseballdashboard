@@ -1560,7 +1560,7 @@
           </div>,
           document.body
         )}
-        {BV && <BV.VideoBar session={session} athlete={athlete} onSave={(v) => saveVideo(session.id, v)} />}
+        {BV && <BV.VideoBar session={session} athlete={athlete} onSave={(v) => saveVideo(session.id, v)} onRetag={(no, type) => editPitches([no], { type, typeGuessed: false, retagged: true })} />}
         {untagged > 0 && <p className="bp-untagged">{untagged} pitch{untagged === 1 ? " isn't" : "es aren't"} tagged. Click one on a chart, pick a type for each under Every pitch, or check several and tag them at once.</p>}
         <div className="bp-mods">
           {order.filter((k) => modules[k] && !hidden[k]).map((k) => {

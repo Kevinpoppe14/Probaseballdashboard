@@ -58,7 +58,7 @@
   const CAMERAS = [["edgertronic", "Edgertronic"], ["phone", "Phone"]];
 
   // ---- adding video to a session ---------------------------------------------------------------------------------
-  function VideoBar({ session, athlete, onSave }) {
+  function VideoBar({ session, athlete, onSave, onRetag }) {
     const nos = pitchNos(session);
     const video = session.video && session.video.files && session.video.files.length ? session.video : null;
     const matched = video ? nos.filter((n) => video.clips[n]).length : 0;
@@ -186,7 +186,7 @@
         {video && !plan && !busy && video.camera === "phone" && video.files.length === 1 && video.files[0].drive && nos.length > 1 && <button type="button" className="btn btn-secondary" title="Read the saved video again to find each delivery (it cut moments that weren't pitches, or missed some), and replace the clips" onClick={recut}>Find the pitches again</button>}
         {video && !plan && !busy && video.files.some((f) => f.drive) && <button type="button" className="btn btn-small-grey" title="His folder in Google Drive: the bullpen video, the videos made from it and his other exports. Every DST coach can open it." onClick={openDrive}>Open in Google Drive</button>}
         {exporting && <ExportDialog session={session} athlete={athlete} onMade={(made) => onSave({ ...video, made })} onClose={() => setExporting(false)} />}
-        {matching && <ClipMatcher session={session} onSave={(clips, spare) => { onSave({ ...video, clips, spare }); setMsg(`Matching saved: ${Object.keys(clips).length} of ${nos.length} pitches have a clip${spare.length ? `, ${spare.length} spare clip${spare.length === 1 ? "" : "s"} with no pitch` : ""}.`); }} onClose={() => setMatching(false)} />}
+        {matching && <ClipMatcher session={session} onRetag={onRetag} onSave={(clips, spare) => { onSave({ ...video, clips, spare }); setMsg(`Matching saved: ${Object.keys(clips).length} of ${nos.length} pitches have a clip${spare.length ? `, ${spare.length} spare clip${spare.length === 1 ? "" : "s"} with no pitch` : ""}.`); }} onClose={() => setMatching(false)} />}
         <input ref={fileRef} type="file" accept="video/*,.mov,.mp4,.m4v" multiple hidden onChange={pick} />
         {busy && <span className="assess-row-note" role="status">{busy}</span>}
         {msg && !busy && <span className="assess-row-note" role="status">{msg}</span>}
@@ -366,14 +366,14 @@
   }
 
   // ---- matching a long video's clips to the pitches (bullpen_cut.js matchClips), in a box over the page --------------
-  function ClipMatcher({ session, onSave, onClose }) {
+  function ClipMatcher({ session, onSave, onClose, onRetag }) {
     const ref = useRef(null);
     const [err, setErr] = useState("");
     useEffect(() => {
       let off = false, inst = null;
       linkOf(session.video.files[0]).then((src) => {
         if (off || !ref.current) return;
-        inst = window.BullpenCut.matchClips(ref.current, { session, src, onSave: (clips, spare) => { onSave(clips, spare); onClose(); }, onCancel: onClose });
+        inst = window.BullpenCut.matchClips(ref.current, { session, src, onSave: (clips, spare) => { onSave(clips, spare); onClose(); }, onCancel: onClose, onRetag });
       }, (e) => { if (!off) setErr(e.message || String(e)); });
       return () => { off = true; if (inst) inst.destroy(); };
     }, []); // eslint-disable-line
@@ -384,7 +384,7 @@
             <h3 className="bp-video-title">Match clips to pitches</h3>
             <button type="button" className="bp-mod-btn bp-zoom-close" onClick={onClose}>✕ Close</button>
           </div>
-          <p className="timestamp-note">The video's clips on the left in the order filmed, the report's pitches on the right in the order thrown. Move a clip up or down, delete one that isn't a pitch in the report, or put a gap above one where the video missed a pitch. Undo and Redo go back and forth; nothing changes until Save.</p>
+          <p className="timestamp-note">The video's clips on the left in the order filmed, the report's pitches on the right in the order thrown. Tap a clip to watch it, then type its pitch number in the # box and press Enter: that pitch goes beside it and stays locked there (🔒) whatever else moves, until the number is changed or cleared. Or move a pitch up or down, delete a clip that isn't a pitch, or put a gap where the video missed one. The pitch type can be re-tagged right there. Undo and Redo go back and forth; the matching changes nothing until Save (a re-tag is saved straight away).</p>
           {err ? <p className="assess-row-note">{err}</p> : <div ref={ref}><p className="assess-row-note">Loading the video…</p></div>}
         </div>
       </div>,
@@ -466,7 +466,7 @@
                 <button type="button" className="bp-mod-btn" onClick={() => setMatching(true)}>Match clips to pitches</button>
               </span>
             )}
-            {matching && <ClipMatcher session={session} onSave={(clips, spare) => onChange({ ...session.video, clips, spare })} onClose={() => setMatching(false)} />}
+            {matching && <ClipMatcher session={session} onRetag={onRetag} onSave={(clips, spare) => onChange({ ...session.video, clips, spare })} onClose={() => setMatching(false)} />}
           </div>
           <p className="timestamp-note">← → step through the pitches with video, , and . step a frame, Esc closes.</p>
         </div>

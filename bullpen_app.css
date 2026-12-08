@@ -112,3 +112,7 @@
 .bpm-no { width: 48px; min-height: 32px; padding: 0 6px; border: 1px solid var(--bpm-line); border-radius: 8px; background: none; color: inherit; font-size: 15px; font-weight: 700; text-align: center; }
 .bpm-no:focus { outline: none; border-color: var(--bpm-accent); }
 .bpm-no.bad { border-color: #f5b942; }
+.bpm-no.locked { border-color: var(--bpm-accent); background: var(--bpm-accent); color: #fff; }
+.bpm-pitch.locked .bpm-pitch-name b { color: var(--bpm-accent); }
+.bpm-lock { font-size: 12px; }
+.bpm-type { min-height: 28px; padding: 0 4px; border: 1px solid var(--bpm-line); border-radius: 6px; background: transparent; color: inherit; font-size: 13px; color-scheme: dark; }

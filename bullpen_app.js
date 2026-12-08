@@ -231,7 +231,7 @@
           // mounted once and kept (its undo history and player with it) however often the page is drawn again
           if (!e.holder) {
             e.holder = el("div", { class: "bpa-match" });
-            e.matcher = BC().matchClips(e.holder, { session: { ...e.session, video: { files: [{ url: e.url }], clips: e.clips, spare: e.spare || [] } }, src: e.url, onChange: (clips, spare) => { e.clips = clips; e.spare = spare; const had = e.made; e.made = null; saveClips(e); if (had) render(); } });
+            e.matcher = BC().matchClips(e.holder, { session: { ...e.session, video: { files: [{ url: e.url }], clips: e.clips, spare: e.spare || [] } }, src: e.url, onChange: (clips, spare) => { e.clips = clips; e.spare = spare; const had = e.made; e.made = null; saveClips(e); if (had) render(); }, onRetag: (no, type) => { e.session = { ...e.session, pitches: (e.session.pitches || []).map((q) => (q.no === no ? { ...q, type, typeGuessed: false, retagged: true } : q)) }; const had = e.made; e.made = null; data.save(e.session).catch((err) => { e.err = err.message; render(); }); if (had) render(); } });
           }
           kids.push(e.holder);
         } else if (e.matcher) { e.matcher.destroy(); e.matcher = null; e.holder = null; }
