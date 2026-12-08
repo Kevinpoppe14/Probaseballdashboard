@@ -1630,7 +1630,14 @@
       if (scroll && progPanelRef.current) progPanelRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
     };
     // opened from the Player Plan at a block: bring the builder into view
-    useEffect(() => { if (mode === "programming" && openNav && openNav.blockId && progPanelRef.current) progPanelRef.current.scrollIntoView({ block: "start" }); }, []); // eslint-disable-line
+    // (after a moment: the profile and the app each put the page back at the top when a tab or athlete opens, and
+    // their effects run after this one, so an immediate scroll was undone and the program looked like it hadn't opened)
+    useEffect(() => {
+      if (mode !== "programming" || !openNav || !openNav.blockId) return undefined;
+      const go = () => { if (progPanelRef.current) progPanelRef.current.scrollIntoView({ block: "start" }); };
+      const timers = [60, 450].map((ms) => setTimeout(go, ms));
+      return () => timers.forEach(clearTimeout);
+    }, []); // eslint-disable-line
     const setOpenProgramBlock = (blockId) => {
       const b = planRef.current.blocks.find((x) => x.id === blockId);
       if (b) goProgram({ laneId: b.lane, blockId: b.id }, true);
