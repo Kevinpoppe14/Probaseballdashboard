@@ -108,3 +108,7 @@
 .bpm-pitch-name { display: inline-flex; align-items: center; gap: 4px; }
 .bpm-pitch .bpm-tools { margin-left: auto; }
 @media (max-width: 600px) { .bpm-thumb .bpm-play + span { display: inline; } }
+/* the pitch number typed against a clip, in Match clips to pitches */
+.bpm-no { width: 48px; min-height: 32px; padding: 0 6px; border: 1px solid var(--bpm-line); border-radius: 8px; background: none; color: inherit; font-size: 15px; font-weight: 700; text-align: center; }
+.bpm-no:focus { outline: none; border-color: var(--bpm-accent); }
+.bpm-no.bad { border-color: #f5b942; }

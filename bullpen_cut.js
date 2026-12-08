@@ -509,6 +509,19 @@
     const movePitch = (i, d) => edit((s) => { const j = i + d; if (j < 0) return; pad(s.pl, Math.max(i, j)); [s.pl[i], s.pl[j]] = [s.pl[j], s.pl[i]]; });
     const gapPitch = (i) => edit((s) => { pad(s.pl, i); s.pl.splice(i, 0, null); });
     const dropPitch = (i) => edit((s) => { s.pl.splice(i, 1); });
+    // a pitch number typed against a clip: that pitch onto its row. On another row, the two trade places; taken out of
+    // the matching, it comes back in here (a pitch already on this row moves down a row with the ones below)
+    let focusRow = null; // the row whose number box takes the typing next (down the list, one clip after another)
+    const setPitch = (i, no) => {
+      if (state.pl[i] === no) return;
+      edit((s) => {
+        pad(s.pl, i);
+        const j = s.pl.indexOf(no);
+        if (j >= 0) [s.pl[i], s.pl[j]] = [s.pl[j], s.pl[i]];
+        else if (s.pl[i] == null) s.pl[i] = no;
+        else s.pl.splice(i, 0, no);
+      });
+    };
     // the clips
     const gapClip = (i) => edit((s) => { pad(s.cl, i); s.cl.splice(i, 0, null); });
     const dropClip = (i) => edit((s) => { s.cl.splice(i, 1); });
@@ -578,16 +591,26 @@
               btn("✕", "Delete this clip (not a pitch): the clips below move up", () => dropClip(i), false, " bpm-del")))
           : el("div", { class: "bpm-clip bpm-none" }, el("span", null, i < cl.length ? "No video (a gap)" : "No video"),
             i < cl.length ? el("div", { class: "bpm-tools" }, btn("✕", "Take the gap out: the clips below move up", () => dropClip(i), false, " bpm-del")) : null);
+        // a clip's row: type the pitch number it is (Enter), and the box on the next clip's row is ready for the next
+        const typeNo = c ? el("input", { class: "bpm-no", type: "text", inputmode: "numeric", enterkeyhint: "next", autocomplete: "off", placeholder: "#", "data-row": i, "aria-label": `Pitch number for clip ${i + 1}`, title: "Type the pitch number this clip is, then Enter" }) : null;
+        if (typeNo) typeNo.addEventListener("change", () => {
+          const n = parseInt(typeNo.value.replace(/[^\d]/g, ""), 10);
+          if (!typeNo.value.trim()) return;
+          if (!pitchOf.has(n)) { typeNo.classList.add("bad"); typeNo.title = `There's no pitch #${typeNo.value.trim()} in this bullpen (1 to ${pitches.length ? pitches[pitches.length - 1].no : 0}).`; typeNo.select(); return; }
+          const next = cl.findIndex((x, k) => k > i && x);
+          focusRow = next >= 0 ? next : null;
+          if (pl[i] === n) render(); else setPitch(i, n);
+        });
         const right = p
           ? el("div", { class: "bpm-pitch" },
             el("span", { class: "bpm-pitch-name" }, el("b", null, `#${p.no}`), el("i", { style: `background:${colorOf(p.type)}` }), ` ${p.type || "Untagged"}`, p.speed != null ? el("small", null, ` ${Number(p.speed).toFixed(1)} mph`) : null, p.removed ? el("small", null, " (taken out)") : null),
-            el("div", { class: "bpm-tools" },
+            el("div", { class: "bpm-tools" }, typeNo,
               btn("↑", `Move pitch #${p.no} up a row`, () => movePitch(i, -1), i === 0),
               btn("↓", `Move pitch #${p.no} down a row`, () => movePitch(i, 1), i >= rows - 1),
               btn("+ gap", `Put a gap above pitch #${p.no} (a clip that isn't a pitch in the report): this pitch and the ones below move down`, () => gapPitch(i)),
               btn("✕", `Take pitch #${p.no} out of the matching (no video for it; it stays in his bullpen): the pitches below move up`, () => dropPitch(i), false, " bpm-del")))
           : el("div", { class: "bpm-pitch bpm-extra" }, el("span", null, i < pl.length ? "No pitch (a gap)" : c ? "No pitch: a spare clip" : "No pitch"),
-            i < pl.length ? el("div", { class: "bpm-tools" }, btn("✕", "Take the gap out: the pitches below move up", () => dropPitch(i), false, " bpm-del")) : null);
+            typeNo || i < pl.length ? el("div", { class: "bpm-tools" }, typeNo, i < pl.length ? btn("✕", "Take the gap out: the pitches below move up", () => dropPitch(i), false, " bpm-del") : null) : null);
         list.push(el("div", { class: `bpm-row${c && !p ? " extra" : ""}` }, el("span", { class: "bpm-i" }, i + 1), left, right));
       }
       const playIdx = playing ? cl.findIndex((c) => c && keyOf(c) === keyOf(playing)) : -1;
@@ -605,6 +628,7 @@
         el("div", { class: "bpm-head" }, el("span", null, ""), el("span", null, "Video (in the order filmed)"), el("span", null, "TrackMan (in the order thrown): move these to line up")),
         el("div", { class: "bpm-rows" }, list)));
       restore();
+      if (focusRow != null) { const nx = box.querySelector(`.bpm-no[data-row="${focusRow}"]`); focusRow = null; if (nx) { nx.focus({ preventScroll: true }); const b = nx.getBoundingClientRect(); if (b.bottom > window.innerHeight - 20 || b.top < 0) nx.scrollIntoView({ block: "center" }); } }
       makeThumbs();
     }
     const cleanup = () => { if (still) { still.removeAttribute("src"); still.load(); still.remove(); } player.pause(); player.removeAttribute("src"); player.load(); };
