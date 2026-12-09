@@ -230,9 +230,12 @@
   .swap-actions .primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
   .coach-menu .swap-actions { flex-direction: column; }
   /* a left/right test pair on Progress: one line each */
-  .spark-lr .lr-l { stroke: #3b82f6; fill: none; } .spark-lr circle.lr-l { fill: #3b82f6; stroke: none; }
-  .spark-lr .lr-r { stroke: #ef4444; fill: none; } .spark-lr circle.lr-r { fill: #ef4444; stroke: none; }
-  .lr-l-t { color: #3b82f6; } .lr-r-t { color: #ef4444; }
+  /* left and right in two neutral colors (red means worse elsewhere in the app) */
+  :root { --side-l: #8fa3bf; --side-r: #c9a978; }
+  :root[data-theme="light"] { --side-l: #4f6a8f; --side-r: #9a7432; }
+  .spark-lr .lr-l { stroke: var(--side-l); fill: none; } .spark-lr circle.lr-l { fill: var(--side-l); stroke: none; }
+  .spark-lr .lr-r { stroke: var(--side-r); fill: none; } .spark-lr circle.lr-r { fill: var(--side-r); stroke: none; }
+  .lr-l-t { color: var(--side-l); } .lr-r-t { color: var(--side-r); }
   /* Coach tools, in groups: Open, Programs, Video; two across */
   .cm-group { margin-top: 14px; }
   .cm-label { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 0 2px 6px; }
@@ -288,7 +291,7 @@
   .blk-done { min-height: 34px; padding: 6px 14px; border-radius: 17px; border: 1px solid var(--border); background: var(--panel-2); font-size: 13px; color: var(--dim); }
   .group.done .blk-done { color: var(--text); }
   .sets { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
-  .set { display: flex; flex-direction: column; text-align: center; flex: 0 0 calc((100% - 30px) / 4); min-width: 68px; }
+  .set { display: flex; flex-direction: column; text-align: center; flex: 0 0 calc((100% - 20px) / 3); min-width: 104px; }
   .set.fail { flex-basis: calc((100% - 10px) / 2); min-width: 140px; }
   .set .reps { font-weight: 700; font-size: 15px; padding-bottom: 3px; }
   .set .boxes { display: flex; }
@@ -303,17 +306,33 @@
   /* faster logging: -5 / +5 under the weight box, last week's numbers as a tap-to-copy button, no box on unloaded drills */
   .set .steps { display: flex; }
   /* Per set (athlete.js setBox): a box for each set of a group, stacked, instead of one for them all */
-  .set .per-set-toggle { background: none; border: none; font: inherit; font-size: 11px; font-weight: 700; color: var(--accent); padding: 4px 0 0; cursor: pointer; text-decoration: underline; }
+  .set .per-set-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: none; border: none; font: inherit; font-size: 11px; font-weight: 600; color: var(--dim); padding: 6px 0 0; cursor: pointer; }
+  .set .per-set-toggle::before { content: ""; width: 24px; height: 14px; border-radius: 7px; background: var(--line); box-shadow: inset 0 0 0 2px var(--line); flex: 0 0 auto;
+    background-image: radial-gradient(circle at 7px 7px, var(--text) 4px, transparent 4.5px); transition: background-position 0.15s; }
+  .set .per-set-toggle.on { color: var(--text); }
+  .set .per-set-toggle.on::before { background-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); background-image: radial-gradient(circle at 17px 7px, #fff 4px, transparent 4.5px); }
   .set .per-set-boxes { flex-direction: column; margin-top: 4px; }
   .set .per-set-boxes input { height: 36px; font-size: 15px; }
   .set .per-set-boxes input + input { border-left: 1px solid var(--line); border-top: none; }
   .set [hidden] { display: none !important; }
-  .set .step { flex: 1; height: 28px; padding: 0; font-size: 12px; font-weight: 700; color: var(--dim); background: var(--panel); border: 1px solid var(--line); border-top: none; }
-  .set .step + .step { border-left: none; }
+  /* − [ weight ] +, the target written small at the top of the box */
+  .set .step { flex: 0 0 28px; height: 44px; padding: 0; font-size: 18px; font-weight: 700; color: var(--dim); background: var(--panel); border: 1px solid var(--line); }
+  .set .step:first-child { border-right: none; border-radius: 8px 0 0 8px; }
+  .set .wbox + .step { border-left: none; border-radius: 0 8px 8px 0; }
+  .set.fail .wbox + .step { border-radius: 0; }
+  .set .wbox { position: relative; flex: 1 1 auto; min-width: 0; display: flex; }
+  .set .wbox input { padding-top: 10px; }
+  .set .tgt { position: absolute; top: 3px; left: 0; right: 0; font-size: 10px; font-weight: 700; color: var(--dim); pointer-events: none; line-height: 1; }
   .set .step:active { background: var(--accent); color: #fff; }
   .set button.last { background: none; border: none; font: inherit; font-size: 11px; color: var(--dim); padding: 4px 0 0; cursor: pointer; white-space: normal; line-height: 1.25; display: flex; flex-direction: column; align-items: center; max-width: 100%; overflow-wrap: anywhere; }
-  .set button.last .last-when { font-size: 10px; opacity: 0.85; }
-  .set button.last b { color: var(--accent); font-weight: 700; }
+  .set button.last { display: inline-block; align-self: center; margin-top: 5px; padding: 3px 9px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); color: var(--dim); font-size: 11px; line-height: 1.3; }
+  .set button.last b { color: var(--text); font-weight: 700; }
+  .bw-head { margin-top: 22px; }
+  /* a wide screen (a tablet, Coach Mode on a laptop): the day's blocks two side by side */
+  @media (min-width: 900px) {
+    main:has(> .group) { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-items: start; }
+    main:has(> .group) > :not(.group) { grid-column: 1 / -1; }
+  }
   /* timed sets: a timer button under the set, and the countdown sheet */
   .set .timer-btn { margin-top: 4px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--label, var(--accent)); background: transparent; color: var(--text); font: inherit; font-size: 13px; font-weight: 700; }
   .timer-sheet { text-align: center; }
@@ -804,6 +823,18 @@
   .slot-info { color: var(--dim, #9a9a9a); font-size: 13px; margin-top: 8px; }
   .slot-msg { min-height: 22px; margin-top: 10px; font-size: 15px; font-weight: 600; }
   .slot-msg.win { color: #f0c040; font-size: 17px; }
+  /* Progress: a drop-down for what the graph shows and five time buttons, on one line */
+  .prog-pick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+  .prog-select { flex: 1 1 150px; min-width: 0; min-height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 14px; }
+  .prog-pick-name { flex: 1 1 auto; font-weight: 600; font-size: 14px; }
+  .prog-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; flex: 0 0 auto; }
+  .prog-seg button { min-height: 36px; padding: 0 9px; border: 0; background: none; color: var(--dim); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .prog-seg button + button { border-left: 1px solid var(--border); }
+  .prog-seg button.on { background: var(--text); color: var(--bg); }
+  /* tests grouped by kind, with the one-offs from long ago folded away */
+  .prog-kind { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); margin: 14px 2px 6px; }
+  .prog-older summary { cursor: pointer; font-weight: 600; padding: 2px 0 6px; }
+  .prog-older summary small { color: var(--dim); font-weight: 400; }
 </style>
 <link rel="stylesheet" href="mocap.css" />
 <link rel="stylesheet" href="sprint_assessment.css" />

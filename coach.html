@@ -8,11 +8,21 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-title" content="Coach Mode" />
 <title>Coach Mode</title>
+<script>try { if (localStorage.getItem("appTheme") === "light") document.documentElement.setAttribute("data-theme", "light"); } catch (e) { /* storage blocked */ }</script>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@800&display=swap" />
 <style>
-  :root { --bg: #0a0a0a; --panel: #161616; --panel-2: #1f1f1f; --border: #2c2c2c; --text: #f2f2f2; --dim: #9a9a9a; --accent: #c8102e; }
+  :root { --bg: #0a0a0a; --panel: #161616; --panel-2: #1f1f1f; --border: #2c2c2c; --text: #f2f2f2; --dim: #9a9a9a; --accent: #c8102e;
+    --line: #444; --line-2: #555; --line-hover: #888; --hover: #262626; --soft: #b9b9b9; --scheme: dark; }
+  /* light, when the coach has chosen light in the app (the same setting, "appTheme", kept on this device) */
+  :root[data-theme="light"] { --bg: #f2f3f5; --panel: #ffffff; --panel-2: #eceef1; --border: #d8dbe0; --text: #16181b; --dim: #5d636b;
+    --line: #c2c7ce; --line-2: #b0b6bf; --line-hover: #7d848e; --hover: #e6e8ec; --soft: #3d434a; --scheme: light; }
+  :root[data-theme="light"] .kpi-btn.on, :root[data-theme="light"] .login button:not(.google-btn) { color: #fff; }
+  :root[data-theme="light"] .who.done:not(.on) .who-pick, :root[data-theme="light"] .who.done:not(.on) small { color: #1f8a45; }
+  :root[data-theme="light"] .tools[open] .modes { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); }
+  .theme-btn { flex: 0 0 auto; width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; border: 1px solid var(--line); background: none; color: inherit; cursor: pointer; }
+  .theme-btn:hover { border-color: var(--line-hover); }
   :root[data-holiday] { --accent: var(--hol-1); }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; -webkit-text-size-adjust: 100%; }
@@ -26,7 +36,7 @@
   .login h1 { font-size: 34px; margin: 0 0 6px; }
   .login p { color: var(--dim); font-size: 13px; margin: 0 0 18px; }
   .login label { display: block; text-align: left; font-size: 12px; color: var(--dim); margin: 12px 0 4px; }
-  .login input { width: 100%; height: 46px; font-size: 16px; background: var(--panel-2); border: 1px solid #444; border-radius: 8px; padding: 0 12px; }
+  .login input { width: 100%; height: 46px; font-size: 16px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; }
   .login button { width: 100%; height: 48px; margin-top: 18px; border: none; border-radius: 10px; background: var(--accent); font-size: 16px; font-weight: 700; }
   .login .err { color: #ff8a8a; font-size: 13px; margin-top: 12px; min-height: 18px; }
   .login .google-btn { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 0; background: #fff; color: #1f1f1f; border: 1px solid #ccc; }
@@ -49,24 +59,24 @@
   .mode-switch.off { background: #555; }
   .mode-switch.off span { transform: none; }
   /* the ? that plays the tour again, and the tour: the part being shown is lit, everything else dimmed */
-  .tour-btn { flex: 0 0 24px; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 1px solid #555; border-radius: 50%; background: none; color: var(--dim); font-size: 13px; font-weight: 700; line-height: 1; }
+  .tour-btn { flex: 0 0 24px; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 1px solid var(--line-2); border-radius: 50%; background: none; color: var(--dim); font-size: 13px; font-weight: 700; line-height: 1; }
   .tour { position: fixed; inset: 0; z-index: 1000; }
   .tour.dim { background: rgba(0, 0, 0, 0.74); }
   .tour-spot { position: fixed; border-radius: 12px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.74), 0 0 0 2px var(--accent); transition: top 0.3s, left 0.3s, width 0.3s, height 0.3s; pointer-events: none; }
-  .tour-card { position: fixed; width: 360px; padding: 18px 18px 14px; background: var(--panel); border: 1px solid #3a3a3a; border-top: 3px solid var(--accent); border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7); transition: top 0.3s, left 0.3s; }
+  .tour-card { position: fixed; width: 360px; padding: 18px 18px 14px; background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7); transition: top 0.3s, left 0.3s; }
   .tour-count { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
   .tour-card h2 { margin: 4px 0 6px; font-family: "Barlow Condensed", "Arial Narrow", Impact, sans-serif; font-weight: 800; font-size: 24px; text-transform: uppercase; letter-spacing: 0.04em; line-height: 1.05; }
-  .tour-card p { margin: 0 0 14px; font-size: 14px; line-height: 1.45; color: #d0d0d0; }
+  .tour-card p { margin: 0 0 14px; font-size: 14px; line-height: 1.45; color: var(--soft); }
   .tour-foot { display: flex; align-items: center; gap: 8px; }
   .tour-foot button { height: 40px; padding: 0 16px; border-radius: 8px; font-size: 14px; font-weight: 700; }
   .tour-skip { margin-right: auto; padding: 0 !important; border: none; background: none; color: var(--dim); font-weight: 400 !important; text-decoration: underline; }
-  .tour-back { border: 1px solid #555; background: none; }
+  .tour-back { border: 1px solid var(--line-2); background: none; }
   .tour-next { margin-left: auto; border: none; background: var(--accent); }
   .tour-back + .tour-next { margin-left: 0; }
   .add { position: relative; padding: 0 14px 10px; }
-  .add input { width: 100%; height: 44px; font-size: 16px; background: var(--panel-2); border: 1px solid #444; border-radius: 10px; padding: 0 12px; }
-  .add select { width: 100%; height: 40px; margin-bottom: 8px; font-size: 15px; color: var(--text); background: var(--panel-2); border: 1px solid #444; border-radius: 10px; padding: 0 10px; color-scheme: dark; }
-  .results { position: absolute; left: 14px; right: 14px; top: calc(100% - 8px); z-index: 10; max-height: 60vh; overflow-y: auto; background: var(--panel-2); border: 1px solid #444; border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6); }
+  .add input { width: 100%; height: 44px; font-size: 16px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; }
+  .add select { width: 100%; height: 40px; margin-bottom: 8px; font-size: 15px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; color-scheme: var(--scheme); }
+  .results { position: absolute; left: 14px; right: 14px; top: calc(100% - 8px); z-index: 10; max-height: 60vh; overflow-y: auto; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6); }
   .result { display: block; width: 100%; text-align: left; padding: 10px 12px; background: none; border: none; border-bottom: 1px solid var(--border); font-size: 14px; }
   .result:last-child { border-bottom: none; }
   .result:hover, .result:focus { background: var(--panel); outline: none; }
@@ -78,7 +88,7 @@
   .search-row input { flex: 1; min-width: 0; }
   .new-ath { flex: 0 0 auto; height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--accent); background: none; color: var(--text); font-size: 14px; font-weight: 700; white-space: nowrap; }
   .result-bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; background: var(--panel); border-bottom: 1px solid #444; }
-  .result-bar button { height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid #555; background: none; color: var(--text); font-size: 13px; font-weight: 700; }
+  .result-bar button { height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-2); background: none; color: var(--text); font-size: 13px; font-weight: 700; }
   .result-bar .rb-add { flex: 1 1 auto; border-color: var(--accent); background: var(--accent); }
   .result-bar button:disabled { opacity: 0.45; }
   .result-bar .rb-add:disabled { background: none; }
@@ -88,19 +98,19 @@
   .result.result-new small { font-weight: 400; }
   /* a new athlete, made in Coach Mode */
   .na-wrap { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-start; justify-content: center; padding: 24px 12px; overflow-y: auto; background: rgba(0, 0, 0, 0.6); }
-  .na-card { position: relative; width: 100%; max-width: 520px; padding: 18px; border-radius: 14px; border: 1px solid #444; background: var(--panel); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6); }
+  .na-card { position: relative; width: 100%; max-width: 520px; padding: 18px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6); }
   .na-card h2 { margin: 0 0 12px; font-size: 20px; }
   .na-x { position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; border-radius: 8px; border: none; background: none; color: var(--dim); font-size: 22px; }
   .na-body { display: flex; flex-direction: column; gap: 12px; }
   .na-seg { display: flex; gap: 6px; }
-  .na-seg button { flex: 1; min-height: 44px; padding: 6px 8px; border-radius: 10px; border: 1px solid #555; background: none; color: var(--text); font-size: 14px; font-weight: 700; }
+  .na-seg button { flex: 1; min-height: 44px; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--line-2); background: none; color: var(--text); font-size: 14px; font-weight: 700; }
   .na-seg button small { display: block; font-weight: 400; font-size: 11px; color: var(--dim); }
   .na-seg button.on { border-color: var(--accent); background: var(--accent); }
   .na-seg button.on small { color: inherit; opacity: 0.85; }
   .na-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .na-field > span { font-size: 12px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; }
   .na-req { color: #f5b942; font-weight: 700; text-transform: none; letter-spacing: 0; }
-  .na-in { width: 100%; box-sizing: border-box; height: 42px; padding: 0 10px; font-size: 16px; color: var(--text); background: var(--panel-2); border: 1px solid #444; border-radius: 10px; color-scheme: dark; }
+  .na-in { width: 100%; box-sizing: border-box; height: 42px; padding: 0 10px; font-size: 16px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; color-scheme: var(--scheme); }
   .na-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
   .na-wide { grid-column: 1 / -1; }
   .na-pair { display: flex; gap: 6px; }
@@ -109,14 +119,15 @@
   .na-msg:empty { display: none; }
   .na-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
   .na-actions button { height: 44px; padding: 0 16px; border-radius: 10px; font-size: 15px; font-weight: 700; }
-  .na-cancel { border: 1px solid #555; background: none; color: var(--text); }
+  .na-cancel { border: 1px solid var(--line-2); background: none; color: var(--text); }
   .na-go { border: none; background: var(--accent); color: var(--text); }
   .na-go:disabled { opacity: 0.6; }
   .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px; }
   .list-hint { color: var(--dim); font-size: 13px; padding: 12px 8px; }
   .who { display: flex; align-items: center; gap: 6px; width: 100%; margin-bottom: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
-  .who.on { border-color: var(--accent); background: var(--accent); }
-  .who.on small { color: rgba(255, 255, 255, 0.8); }
+  /* the athlete being looked at: a bar down the left, not a solid red row */
+  .who.on { border-color: var(--accent); background: var(--panel-2); box-shadow: inset 4px 0 0 var(--accent); }
+  .who.on .who-pick { font-weight: 800; }
   .who.done { border-color: #2fb463; box-shadow: inset 4px 0 0 #2fb463; }
   .who.done:not(.on) { background: rgba(47, 180, 99, 0.16); }
   .who.done:not(.on) .who-pick, .who.done:not(.on) small { color: #5fdc8f; }
@@ -133,20 +144,30 @@
   .stage .empty { height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--dim); padding: 24px; font-size: 15px; }
 
   /* KPI sheet: athletes down the side, trials across */
+  .side-row { display: flex; gap: 6px; padding: 0 14px 8px; position: relative; }
+  .side-row select { flex: 1 1 auto; min-width: 0; height: 38px; font-size: 14px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 0 8px; color-scheme: var(--scheme); }
+  .tools { flex: 0 0 auto; }
+  .tools summary { list-style: none; height: 38px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 10px; font-size: 13px; font-weight: 700; cursor: pointer; user-select: none; }
+  .tools summary::-webkit-details-marker { display: none; }
+  .tools summary::after { content: "▾"; font-size: 11px; color: var(--dim); }
+  .tools:has(.kpi-btn.on) summary { border-color: var(--accent); color: var(--text); box-shadow: inset 0 -3px 0 var(--accent); }
+  .tools[open] .modes { position: absolute; z-index: 30; left: 14px; top: 44px; width: 200px; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
+  .tools[open] .modes .kpi-btn { height: 36px; text-align: left; padding: 0 10px; border-color: transparent; font-size: 13px; }
+  .tools[open] .modes .kpi-btn:hover { border-color: var(--line-2); }
   .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 14px 10px; }
   .modes .kpi-btn { flex: 1; height: 38px; }
-  .kpi-btn { white-space: nowrap; height: 34px; padding: 0 6px; border: 1px solid #555; border-radius: 8px; background: none; font-size: 13px; font-weight: 700; }
+  .kpi-btn { white-space: nowrap; height: 34px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 8px; background: none; font-size: 13px; font-weight: 700; }
   .kpi-btn.on { background: var(--accent); border-color: var(--accent); }
   .kpi { position: absolute; inset: 0; overflow-y: auto; padding: 18px; }
   .kpi-note { color: var(--dim); padding: 24px 0; font-size: 15px; }
   .kpi-head, .kpi-new, .kpi-foot { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: 14px; }
   .kpi label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
-  .kpi select, .kpi-head input, .kpi-new input { height: 44px; font-size: 16px; color: var(--text); background: var(--panel-2); border: 1px solid #444; border-radius: 8px; padding: 0 10px; color-scheme: dark; }
+  .kpi select, .kpi-head input, .kpi-new input { height: 44px; font-size: 16px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; color-scheme: var(--scheme); }
   .kpi-new { padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
-  .kpi-ghost { height: 44px; padding: 0 14px; background: none; border: 1px solid #555; border-radius: 8px; font-size: 14px; }
+  .kpi-ghost { height: 44px; padding: 0 14px; background: none; border: 1px solid var(--line-2); border-radius: 8px; font-size: 14px; }
   .kpi-save { height: 44px; padding: 0 18px; background: var(--accent); border: none; border-radius: 8px; font-size: 15px; font-weight: 700; }
   .mp-overlay { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
-  .mp-card { background: #1d1d1f; border: 1px solid #444; border-radius: 12px; padding: 18px 20px; width: min(620px, 100%); max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  .mp-card { background: #1d1d1f; border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; width: min(620px, 100%); max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
   .mp-card h3 { margin: 0; font-size: 19px; }
   .mp-day { border-top: 1px solid #333; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
   .mp-day small { color: #aaa; }
@@ -180,14 +201,14 @@
   .log-row.ready .log-state { color: var(--text); font-weight: 600; }
   .modes .kpi-btn { padding: 0 4px; font-size: 12px; }
   /* Speed: the group's session for the day */
-  .speed label > input[type="text"], .speed-area { height: 44px; font-size: 16px; color: var(--text); background: var(--panel-2); border: 1px solid #444; border-radius: 8px; padding: 0 10px; }
+  .speed label > input[type="text"], .speed-area { height: 44px; font-size: 16px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; }
   .speed-area { width: 100%; max-width: 760px; height: auto; padding: 8px 10px; font-family: inherit; resize: vertical; }
   .speed-edit > label { margin-bottom: 14px; max-width: 760px; }
   .speed-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; max-width: 900px; }
-  .speed-row input { min-width: 0; height: 44px; font-size: 15px; background: var(--panel-2); border: 1px solid #444; border-radius: 8px; padding: 0 10px; }
+  .speed-row input { min-width: 0; height: 44px; font-size: 15px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; }
   .speed-n { flex: 0 0 22px; text-align: right; color: var(--dim); font-size: 13px; }
   .speed-name { flex: 3; } .speed-detail { flex: 2; } .speed-notes { flex: 3; }
-  .speed-move { flex: 0 0 38px; height: 44px; background: none; border: 1px solid #444; border-radius: 8px; font-size: 16px; }
+  .speed-move { flex: 0 0 38px; height: 44px; background: none; border: 1px solid var(--line); border-radius: 8px; font-size: 16px; }
   .speed-move:disabled { opacity: 0.3; }
   .speed-edit .kpi-foot { margin-top: 10px; }
   .speed-h { font-size: 22px; margin: 4px 0 12px; }
@@ -206,7 +227,7 @@
   .speed-list li.ticked > label { opacity: 0.45; }
   .speed-list li { display: flex; flex-wrap: wrap; align-items: center; }
   .speed-list li > label { flex: 1; min-width: 0; }
-  .speed-swap { flex: 0 0 44px; height: 44px; margin-right: 6px; background: none; border: 1px solid #555; border-radius: 8px; font-size: 18px; }
+  .speed-swap { flex: 0 0 44px; height: 44px; margin-right: 6px; background: none; border: 1px solid var(--line-2); border-radius: 8px; font-size: 18px; }
   .speed-swap.on { border-color: var(--accent); background: var(--accent); }
   .speed-swap-form { flex: 0 0 100%; padding: 4px 12px 2px; border-top: 1px solid var(--border); }
   .speed-swap-form .speed-row { margin-top: 10px; }
@@ -221,7 +242,7 @@
   .speed-pick { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
   .speed-pick > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .speed-pick span { flex: 0 0 100%; font-size: 12px; color: var(--dim); }
-  .speed-chip { min-height: 40px; padding: 8px 14px; border: 1px solid #555; border-radius: 10px; background: var(--panel); font-size: 14px; }
+  .speed-chip { min-height: 40px; padding: 8px 14px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel); font-size: 14px; }
   .speed-chip.on { background: var(--accent); border-color: var(--accent); font-weight: 700; }
   @media (max-width: 780px) {
     .speed-row { flex-wrap: wrap; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
@@ -233,23 +254,23 @@
   @media (min-width: 1000px) {
     .stage { --page: clamp(380px, calc(100% - 300px), 680px); } /* the preview gets about 300px on a tablet on its side; a desktop gives the page its full 680 */
     .stage iframe { left: 0; transform: none; width: var(--page); border-left: none; }
-    .preview { display: block; position: absolute; top: 0; bottom: 0; left: var(--page); width: calc(100% - var(--page)); max-width: 340px; overflow-y: auto; padding: 16px 16px; color: #b9b9b9; font-size: 13px; line-height: 1.35; }
-    .preview h3 { margin: 0 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #8a8a8a; }
+    .preview { display: block; position: absolute; top: 0; bottom: 0; left: var(--page); width: calc(100% - var(--page)); max-width: 340px; overflow-y: auto; padding: 16px 16px; color: var(--soft); font-size: 13px; line-height: 1.35; }
+    .preview h3 { margin: 0 0 4px; font-size: 18px; font-weight: 800; color: var(--text); }
     .preview p { margin: 0; }
-    .pv-title { font-size: 15px; font-weight: 700; color: #d6d6d6; }
-    .pv-sub { color: #8a8a8a; font-size: 11px; }
+    .pv-title { font-size: 15px; font-weight: 700; color: var(--text); }
+    .pv-sub { color: var(--dim); font-size: 11px; }
     .pv-warm { margin-top: 10px !important; }
     .pv-row { margin-top: 3px; }
     .pv-row.first { margin-top: 12px; }
-    .pv-label { display: inline-block; min-width: 30px; color: #8a8a8a; }
-    .pv-name { color: #d6d6d6; }
+    .pv-label { display: inline-block; min-width: 30px; color: var(--dim); }
+    .pv-name { color: var(--text); }
     .pv-rx { margin-left: 10px; white-space: nowrap; }
     .pv-rx::before { content: "— "; color: #6a6a6a; }
-    .pv-row small { display: block; margin-left: 30px; font-size: 11px; color: #8a8a8a; }
+    .pv-row small { display: block; margin-left: 30px; font-size: 11px; color: var(--dim); }
     /* a speed or throwing day: its sections (time, description) and series as headings over the drills */
-    .pv-sec { margin-top: 14px; padding-bottom: 2px; border-bottom: 1px solid #3a3a3a; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #e04848; }
-    .pv-sec small { margin-left: 8px; font-weight: 500; text-transform: none; letter-spacing: 0; color: #8a8a8a; }
-    .pv-sec p { margin: 2px 0 0; font-size: 11.5px; font-weight: 400; text-transform: none; letter-spacing: 0; color: #9a9a9a; }
+    .pv-sec { margin-top: 14px; padding-bottom: 2px; border-bottom: 1px solid var(--line); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #e04848; }
+    .pv-sec small { margin-left: 8px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--dim); }
+    .pv-sec p { margin: 2px 0 0; font-size: 11.5px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--dim); }
     .pv-ser { margin-top: 6px; font-size: 12px; font-weight: 700; color: #cfcfcf; }
     .pv-row.no-label .pv-label { display: none; }
     .pv-row.no-label small { margin-left: 0; }
@@ -257,28 +278,30 @@
 
   /* the side bars fold away: the athletes to a slim edge on the left (‹ / ›), the day summary on the right (› / ‹) */
   .side-close, .side-rail, .pv-toggle { display: none; }
+  /* one way to fold the side bar away: « at the top (the old ‹ Hide at the bottom is gone) */
+  .side-foot .side-close { display: none !important; }
   /* « at the top collapses the side menu at any size; on a phone or a tablet held upright, where the menu is across
      the top, it folds to a slim "Show the menu" bar */
-  .side-collapse { flex: 0 0 auto; width: 30px; height: 30px; padding: 0; margin-left: auto; border-radius: 7px; border: 1px solid #444; background: none; color: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
-  .side-collapse:hover { border-color: #888; }
+  .side-collapse { flex: 0 0 auto; width: 30px; height: 30px; padding: 0; margin-left: auto; border-radius: 7px; border: 1px solid var(--line); background: none; color: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
+  .side-collapse:hover { border-color: var(--line-hover); }
   .side-head .side-collapse + .tour-btn { margin-left: 0; }
   .board.side-closed .side > *:not(.side-rail) { display: none; }
   .board.side-closed .side-rail { display: block; width: 100%; height: 100%; padding: 0; border: none; background: var(--panel); color: inherit; font-size: 20px; cursor: pointer; }
-  .board.side-closed .side-rail:hover { background: #262626; }
+  .board.side-closed .side-rail:hover { background: var(--hover); }
   @media (max-width: 780px) {
     .board.side-closed .side-rail { height: 40px; font-size: 15px; font-weight: 700; }
     .board.side-closed .side-rail::after { content: " Show the menu"; }
   }
   @media (min-width: 781px) {
-    .side-close { display: block; flex: 0 0 auto; height: 26px; padding: 0 9px; margin-right: 8px; border-radius: 7px; border: 1px solid #444; background: none; color: inherit; font-size: 12px; font-weight: 700; line-height: 1; cursor: pointer; }
-    .side-close:hover, .pv-toggle:hover { border-color: #888; }
+    .side-close { display: block; flex: 0 0 auto; height: 26px; padding: 0 9px; margin-right: 8px; border-radius: 7px; border: 1px solid var(--line); background: none; color: inherit; font-size: 12px; font-weight: 700; line-height: 1; cursor: pointer; }
+    .side-close:hover, .pv-toggle:hover { border-color: var(--line-hover); }
     .board.side-closed { grid-template-columns: 30px 1fr; }
     .board.side-closed .side > *:not(.side-rail) { display: none; }
     .board.side-closed .side-rail { display: block; width: 100%; height: 100%; padding: 0; border: none; background: var(--panel); color: inherit; font-size: 20px; cursor: pointer; }
-    .board.side-closed .side-rail:hover { background: #262626; }
+    .board.side-closed .side-rail:hover { background: var(--hover); }
   }
   @media (min-width: 1000px) {
-    .pv-toggle { display: block; position: fixed; top: 10px; right: 12px; z-index: 5; width: 26px; height: 26px; padding: 0; border-radius: 7px; border: 1px solid #444; background: var(--panel); color: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
+    .pv-toggle { display: block; position: fixed; top: 10px; right: 12px; z-index: 5; width: 26px; height: 26px; padding: 0; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
     .board.pv-closed .preview { display: none; }
     .board:not(:has(.stage .preview)) .pv-toggle { display: none; } /* only beside an athlete's program, where the summary is */
     .board.pv-closed .stage { --page: min(680px, 100%); }
@@ -304,7 +327,7 @@
     .side-foot { display: none; }
     .stage iframe { max-width: none; border-left: none; border-right: none; }
   }
-/* Team today: everyone on the board, one row each */  .team-actions { display: flex; gap: 8px; margin-bottom: 12px; }  .team-actions .kpi-btn { padding: 0 12px; }  .team-table { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 12px; }  .team-row { display: grid; grid-template-columns: minmax(130px, 1.4fr) 0.9fr 1.1fr 0.9fr 1.3fr 0.7fr 1.1fr; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: 14px; }  .team-row:last-child { border-bottom: none; }  .team-head { background: none; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; }  .team-name { text-align: left; background: none; border: none; padding: 0; font: inherit; font-weight: 700; color: inherit; cursor: pointer; }  .team-cell.ok { color: #5fdc8f; font-weight: 600; }  .team-cell.mid { color: #f5b942; font-weight: 600; }  .team-cell.dim { opacity: 0.55; }  .team-msg { display: flex; align-items: center; gap: 8px; }  .team-msg small { opacity: 0.7; font-size: 12px; }  .team-msg-btn { width: 34px; height: 30px; border-radius: 8px; border: 1px solid #555; background: none; font-size: 15px; cursor: pointer; }  .team-compose { max-width: 620px; margin-bottom: 14px; padding: 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--panel); }  .team-compose-to { font-weight: 700; margin-bottom: 8px; }  .team-msg-box { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: inherit; resize: vertical; }  .team-throw-chip { display: inline-block; padding: 2px 8px; border-radius: 6px; font-weight: 700; font-size: 13px; background: rgba(148, 163, 184, 0.25); }  .team-throw-chip.thr-low { background: #34a853; color: #fff; }  .team-throw-chip.thr-med { background: #fbbc04; color: #1a1a1a; }  .team-throw-chip.thr-high { background: #ea4335; color: #fff; }  .team-throw small { opacity: 0.75; font-size: 12px; }  .kpi-cancel { height: 44px; padding: 0 16px; background: none; border: 1px solid #555; border-radius: 8px; font-size: 15px; font-weight: 700; margin-left: 8px; }  @media (max-width: 760px) {    .team-row { grid-template-columns: 1fr 1fr; }    .team-head { display: none; }    .team-name, .team-who { grid-column: 1 / -1; }    .team-cell[data-h]::before { content: attr(data-h) ": "; opacity: 0.6; font-weight: 400; }  }
+/* Team today: everyone on the board, one row each */  .team-actions { display: flex; gap: 8px; margin-bottom: 12px; }  .team-actions .kpi-btn { padding: 0 12px; }  .team-table { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 12px; }  .team-row { display: grid; grid-template-columns: minmax(130px, 1.4fr) 0.9fr 1.1fr 0.9fr 1.3fr 0.7fr 1.1fr; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: 14px; }  .team-row:last-child { border-bottom: none; }  .team-head { background: none; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; }  .team-name { text-align: left; background: none; border: none; padding: 0; font: inherit; font-weight: 700; color: inherit; cursor: pointer; }  .team-cell.ok { color: #5fdc8f; font-weight: 600; }  .team-cell.mid { color: #f5b942; font-weight: 600; }  .team-cell.dim { opacity: 0.55; }  .team-msg { display: flex; align-items: center; gap: 8px; }  .team-msg small { opacity: 0.7; font-size: 12px; }  .team-msg-btn { width: 34px; height: 30px; border-radius: 8px; border: 1px solid var(--line-2); background: none; font-size: 15px; cursor: pointer; }  .team-compose { max-width: 620px; margin-bottom: 14px; padding: 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--panel); }  .team-compose-to { font-weight: 700; margin-bottom: 8px; }  .team-msg-box { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: inherit; resize: vertical; }  .team-throw-chip { display: inline-block; padding: 2px 8px; border-radius: 6px; font-weight: 700; font-size: 13px; background: rgba(148, 163, 184, 0.25); }  .team-throw-chip.thr-low { background: #34a853; color: #fff; }  .team-throw-chip.thr-med { background: #fbbc04; color: #1a1a1a; }  .team-throw-chip.thr-high { background: #ea4335; color: #fff; }  .team-throw small { opacity: 0.75; font-size: 12px; }  .kpi-cancel { height: 44px; padding: 0 16px; background: none; border: 1px solid var(--line-2); border-radius: 8px; font-size: 15px; font-weight: 700; margin-left: 8px; }  @media (max-width: 760px) {    .team-row { grid-template-columns: 1fr 1fr; }    .team-head { display: none; }    .team-name, .team-who { grid-column: 1 / -1; }    .team-cell[data-h]::before { content: attr(data-h) ": "; opacity: 0.6; font-weight: 400; }  }
 /* drag to reorder: the ⋮⋮ grip on a board, Team today or Group Testing row */
   .grip { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; align-self: stretch; color: var(--dim); font-size: 13px; letter-spacing: -2px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
   .grip:hover { color: var(--text); }
@@ -316,7 +339,7 @@
   .kpi-who .grip { margin-left: -8px; }
   /* Motion Capture: who has been filmed for a movement (coach.js), and the tool for one athlete */
   .mocap-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
-  .mocap-variant { height: 40px; padding: 0 10px; font-size: 14px; color: var(--text); background: var(--panel-2); border: 1px solid #444; border-radius: 10px; color-scheme: dark; }
+  .mocap-variant { height: 40px; padding: 0 10px; font-size: 14px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; color-scheme: var(--scheme); }
   .mocap-row { grid-template-columns: minmax(140px, 1.5fr) 1fr 1.1fr repeat(var(--mc-k, 1), 0.9fr) 96px; }
   .mocap-row .team-name small { display: block; font-weight: 400; font-size: 11px; opacity: 0.6; }
   .mocap-go { height: 34px; padding: 0 12px; }
@@ -350,11 +373,15 @@
   <aside class="side">
     <!-- the side bar folds away to a slim edge (‹), and comes back from it (›); remembered on this device -->
     <button class="side-rail" id="side-open" type="button" title="Show the athletes" aria-label="Show the athletes side bar">›</button>
-    <div class="side-head"><img src="assets/dst-logo-light.png" alt="Dynamic Sports Training" /><strong>Coach Mode</strong><button class="side-collapse" id="side-collapse" type="button" title="Collapse the menu (more room for the program)" aria-label="Collapse the menu">«</button><button class="tour-btn" id="tour-btn" type="button" title="Take the tour" aria-label="Take the Coach Mode tour">?</button><a class="mode-switch" href="index.html" role="switch" aria-checked="true" title="Switch back to the dashboard" aria-label="Coach Mode is on. Switch back to the dashboard."><span></span></a></div>
-    <div class="modes"><button id="speed-btn" class="kpi-btn" type="button">Speed</button><button id="kpi-btn" class="kpi-btn" type="button">Group Testing</button><button id="log-btn" class="kpi-btn" type="button">Log lifts</button><button id="team-btn" class="kpi-btn" type="button">Team today</button><button id="mocap-btn" class="kpi-btn" type="button">Motion Capture</button></div>
+    <div class="side-head"><img src="assets/dst-logo-light.png" alt="Dynamic Sports Training" /><strong>Coach Mode</strong><button class="side-collapse" id="side-collapse" type="button" title="Collapse the menu (more room for the program)" aria-label="Collapse the menu">«</button><button class="theme-btn" id="theme-btn" type="button"></button><button class="tour-btn" id="tour-btn" type="button" title="Take the tour" aria-label="Take the Coach Mode tour">?</button><a class="mode-switch" href="index.html" role="switch" aria-checked="true" title="Switch back to the dashboard" aria-label="Coach Mode is on. Switch back to the dashboard."><span></span></a></div>
+    <!-- one row: the tools (Speed, Group Testing...) in a Tools menu, and one Show picker for a location or a saved group -->
+    <div class="side-row">
+      <details class="tools" id="tools"><summary>Tools</summary><div class="modes"><button id="speed-btn" class="kpi-btn" type="button">Speed</button><button id="kpi-btn" class="kpi-btn" type="button">Group Testing</button><button id="log-btn" class="kpi-btn" type="button">Log lifts</button><button id="team-btn" class="kpi-btn" type="button">Team today</button><button id="mocap-btn" class="kpi-btn" type="button">Motion Capture</button></div></details>
+      <select id="show" aria-label="Show a location, or put a saved group on the board"><option value="loc:">All locations</option></select>
+    </div>
     <div class="add">
-      <select id="grp" aria-label="Groups"><option value="">Groups</option></select>
-      <select id="loc" aria-label="Location"><option value="">All locations</option></select>
+      <select id="grp" aria-label="Groups" hidden><option value="">Groups</option></select>
+      <select id="loc" aria-label="Location" hidden><option value="">All locations</option></select>
       <div class="search-row"><input id="search" type="search" placeholder="Add athletes…" aria-label="Add athletes" autocomplete="off" /><button class="new-ath" id="new-athlete" type="button" title="Add someone who isn't on file yet: a single session or a full profile">+ New</button></div>
       <div class="results" id="results" hidden></div>
     </div>

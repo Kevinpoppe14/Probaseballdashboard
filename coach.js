@@ -162,6 +162,9 @@
         el("button", { class: "who-pick", onclick: () => show(id), "aria-pressed": id === active ? "true" : "false" }, el("span", null, done ? "✓ " : "", a.name), el("small", null, done ? `Done today${a.sub ? ` · ${a.sub}` : ""}` : a.sub)),
         el("button", { class: "who-x", title: `Take ${a.name} off the board`, "aria-label": `Take ${a.name} off the board`, onclick: () => remove(id) }, "×"));
     }));
+    // the one being looked at stays in view in a long list
+    const on = list.querySelector(".who.on");
+    if (on) on.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   // ---- workout preview -------------------------------------------------------------------------------
@@ -1280,6 +1283,21 @@
       el("option", { value: "" }, groups.some((g) => (g.members || []).length) ? "Load a group…" : "Groups"),
       ...groups.filter((g) => (g.members || []).length).map((g) => el("option", { value: g.id }, `${g.name} (${g.members.length})`)),
       el("option", { value: "__save__" }, "Save these athletes as a group…"));
+    fillShow();
+  }
+  // One Show picker in the side bar for both: a location (who the search lists) or a saved group (put on the board).
+  // The two old selects stay, hidden, and do the work.
+  function fillShow() {
+    const s = $("show");
+    if (!s) return;
+    const locs = [...$("loc").options].filter((o) => o.value);
+    const grps = [...$("grp").options].filter((o) => o.value && o.value !== "__save__");
+    s.replaceChildren(
+      el("option", { value: "loc:" }, "All locations"),
+      locs.length ? el("optgroup", { label: "Location" }, locs.map((o) => el("option", { value: `loc:${o.value}` }, o.textContent))) : null,
+      grps.length ? el("optgroup", { label: "Put a group on the board" }, grps.map((o) => el("option", { value: `grp:${o.value}` }, o.textContent))) : null,
+      el("option", { value: "grp:__save__" }, "Save these athletes as a group…"));
+    s.value = `loc:${locFilter}`;
   }
   // (ids: the athletes ticked in the search list; otherwise whoever is on the board.) Returns the name it was saved as.
   async function saveGroup(ids) {
@@ -1322,6 +1340,7 @@
     try { locFilter = localStorage.getItem(locKey()) || ""; } catch (e) { locFilter = ""; }
     if (!places.includes(locFilter)) locFilter = "";
     $("loc").replaceChildren(el("option", { value: "" }, "All locations"), ...places.map((p) => el("option", { value: p, selected: p === locFilter }, `${p} (${athletes.filter((a) => a.wheres.includes(p)).length})`)));
+    fillShow();
   }
   // The list stays open while athletes are ticked (typing more, or another location, keeps the ticks), then "Add"
   // puts everyone ticked on the board in one go, and "Save as a group" saves them as a group without needing them
@@ -1537,17 +1556,14 @@
   // does. The ? beside the switch plays it again.
   const TOUR = [
     { title: "Welcome to Coach Mode", text: "Run a session for a whole group from a tablet, a phone or a computer: everyone's program in one place, logged as you go. Here's a quick look around." },
-    { sel: ".add", title: "Add your athletes", text: "Search for anyone active (athletes and coaches), or pick a location to list everyone there. Tick as many as you like, then add them all at once or save them as a group. Groups loads a saved group in one tap. + New adds someone not on file yet: a single session (just a name) or a full profile." },
+    { sel: ".side-row", title: "Tools and Show", text: "Tools opens Speed (a group speed program), Group Testing (a sheet of trials, best and average saved, PRs flagged), Log lifts (log today for everyone on the board at once), Team today and Motion Capture. Show picks a location to list everyone there, or puts a saved group on the board in one tap." },
+    { sel: ".add", title: "Add your athletes", text: "Search for anyone active (athletes and coaches). Tick as many as you like, then add them all at once or save them as a group. + New adds someone not on file yet: a single session (just a name) or a full profile." },
     { sel: "#list", title: "Your board", text: "Tap a name to open their program. A name turns green once they finish a workout today, and × takes them off. The board is remembered on this device." },
     { sel: "#stage", title: "Their program", text: "The same program the athlete sees on their phone. Log weights and reps as they go, and tap an exercise's name for its video. On a wide screen the whole day shows as text beside it." },
     // these two point at a button on the program that's open, or at the program area when there isn't one
     { sel: "#stage", inFrame: "button.swap", title: "Switch an exercise", text: "Tap ⇄ beside an exercise to swap it for another or change its sets and reps; the exercise library fills in names as you type. If it comes up on that day in later weeks, you're asked whether to change those too. The change is folded into their program on the dashboard." },
     { sel: "#stage", inFrame: "button.film:not(.check)", title: "Add a video to the library", text: "A red camera means the exercise has no video yet. Tap it to film a short clip, and it becomes that exercise's video everywhere it's programmed, for every athlete. Swapping in an exercise the library doesn't have offers to film it, or to add it without a video." },
-    { sel: "#speed-btn", title: "Speed", text: "Run a group speed program assigned from the Programs page: tick drills off, swap a drill, and log the session for the group or send it to athletes' apps." },
-    { sel: "#kpi-btn", title: "Group Testing", text: "A sheet with athletes down the side and trials across. The best and average are saved for each athlete, with new PRs flagged." },
-    { sel: "#log-btn", title: "Log lifts", text: "Everyone on the board in one list: log today's session for the whole group in one tap, without opening each program." },
-    { sel: "#mocap-btn", title: "Motion Capture", text: "Who has had a sprint (or jump, swing, delivery or screen) filmed and who hasn't, for the board or everyone, with their latest numbers. Tap a name to film them, or open and compare their saved captures." },
-    { sel: ".mode-switch", title: "Back to the dashboard", text: "Flip the switch to go back. The ? beside it plays this tour again." },
+    { sel: ".mode-switch", title: "Back to the dashboard", text: "Flip the switch to go back. The ? beside it plays this tour again. The sun and moon switch between light and dark, the same setting as your app." },
   ];
   // It plays by itself on a coach's first TOUR_TIMES visits to Coach Mode, counted on their login and on this
   // device (whichever is higher). The count started over in October 2026, so coaches who had already seen it once
@@ -1707,6 +1723,16 @@
   $("log-btn").addEventListener("click", () => { if (logOpen) show(active); else openLog(); });
   $("team-btn").addEventListener("click", () => { if (teamOpen) show(active); else openTeam(); });
   $("mocap-btn").addEventListener("click", () => { if (mocapOpen) show(active); else openMocap(); });
+  $("show").addEventListener("change", (e) => {
+    const v = e.target.value, i = v.indexOf(":"), kind = v.slice(0, i), val = v.slice(i + 1);
+    const target = $(kind === "grp" ? "grp" : "loc");
+    target.value = val;
+    target.dispatchEvent(new Event("change"));
+    fillShow();
+  });
+  // a tool picked from the Tools menu closes the menu; so does a tap anywhere else
+  $("tools").addEventListener("click", (e) => { if (e.target.closest(".kpi-btn")) $("tools").open = false; });
+  document.addEventListener("click", (e) => { if ($("tools").open && !e.target.closest("#tools")) $("tools").open = false; });
   $("grp").addEventListener("change", (e) => { const v = e.target.value; e.target.value = ""; if (v === "__save__") saveGroup(); else if (v) loadGroup(v); });
   $("loc").addEventListener("change", (e) => { locFilter = e.target.value; try { localStorage.setItem(locKey(), locFilter); } catch (ex) { /* private window */ } $("search").value = ""; if (locFilter) $("search").focus(); search(); });
   // the two side bars fold away for more room: the athletes (left) and the day summary (right), remembered here
@@ -1723,6 +1749,28 @@
   $("side-close").addEventListener("click", () => { panes.side = true; drawPanes(); });
   $("side-collapse").addEventListener("click", () => { panes.side = true; drawPanes(); }); // « at the top (any size; the menu across the top on a tablet held upright)
   $("side-open").addEventListener("click", () => { panes.side = false; drawPanes(); });
+  // light or dark: the same setting as the coach's app ("appTheme" on this device). The athletes' pages open here
+  // read it too, and change along with it when it's switched (athlete.js listens for the change).
+  const SUN = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  const MOON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
+  const coachTheme = () => { try { return localStorage.getItem("appTheme") === "light" ? "light" : "dark"; } catch (e) { return "dark"; } };
+  const applyCoachTheme = (t) => {
+    if (t === "light") document.documentElement.setAttribute("data-theme", "light"); else document.documentElement.removeAttribute("data-theme");
+    document.querySelectorAll('.side-head img, .login img[src*="dst-logo"]').forEach((img) => { img.src = t === "light" ? "assets/dst-logo.png" : "assets/dst-logo-light.png"; });
+    const bar = document.querySelector('meta[name="theme-color"]');
+    if (bar) bar.setAttribute("content", t === "light" ? "#f2f3f5" : "#0a0a0a");
+    const b = $("theme-btn");
+    b.innerHTML = t === "light" ? MOON : SUN;
+    b.title = t === "light" ? "Dark mode" : "Light mode";
+    b.setAttribute("aria-label", t === "light" ? "Switch to dark mode" : "Switch to light mode");
+  };
+  applyCoachTheme(coachTheme());
+  $("theme-btn").addEventListener("click", () => {
+    const t = coachTheme() === "light" ? "dark" : "light";
+    try { localStorage.setItem("appTheme", t); } catch (e) { /* private window: for now only */ }
+    applyCoachTheme(t);
+  });
+  window.addEventListener("storage", (e) => { if (e.key === "appTheme") applyCoachTheme(coachTheme()); });
   $("pv-toggle").addEventListener("click", () => { panes.pv = !panes.pv; drawPanes(); });
   drawPanes();
   $("new-athlete").addEventListener("click", () => newAthlete(""));

@@ -317,6 +317,17 @@
     if (bar) bar.setAttribute("content", theme === "light" ? (cubs ? "#eef2fa" : "#f2f3f5") : (cubs ? "#06122b" : "#0a0a0a"));
   };
   applyTheme();
+  // switched somewhere else on this device (Coach Mode's sun and moon, another tab): this page follows
+  window.addEventListener("storage", (e) => {
+    if (e.key !== "appTheme") return;
+    const t = e.newValue === "light" ? "light" : "dark";
+    if (t === theme) return;
+    theme = t;
+    applyTheme();
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+  });
   const SUN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
   const MOON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
   const themeToggle = () => {
@@ -852,6 +863,19 @@
     if (!wt && !r) return null;
     return { w: wt, r, text: `${r ? `${wt || "BW"} x ${r}` : wt}${pct != null ? ` @ ${pct}%` : ""}` };
   };
+  // a program's name without the coach's filing prefixes: "Aguiar - Meso I (Lifting)" is "Meso I (Lifting)" in
+  // Aguiar's own app, and "DST North 26-27: EDT - Accumulation (Block I)" is "EDT - Accumulation (Block I)"
+  function shortProgramName(name) {
+    let n = String(name || "").trim();
+    const last = String((data && data.athlete && data.athlete.name) || "").trim().split(/\s+/).pop();
+    const lower = n.toLowerCase();
+    if (last && last.length > 1 && lower.startsWith(last.toLowerCase())) {
+      const rest = n.slice(last.length).replace(/^\s*[-–:]\s*/, "");
+      if (rest !== n.slice(last.length)) n = rest;
+    }
+    n = n.replace(/^DST [^:]{1,30}:\s*/i, "");
+    return n || String(name || "");
+  }
   function lastLogged(item, si, e, gi) {
     const pid = item.program.id, name = Rx.liftKey(e.name);
     const same = (x) => Rx.liftKey(x.name) === name; // the same lift, under any of its library names
@@ -1758,17 +1782,19 @@
     // same as the set before's (a 70% and an 80% set both paired with last week's 60%), only "use" is shown again
     const prevLast = last && gi > 0 ? lastLogged(item, si, e, gi - 1) : null;
     const sameAsPrev = !!(prevLast && prevLast.when === last.when && prevLast.text === last.text);
+    // one grey chip: "Last: 185 lb · Use" (just "Use last" when it's the same as the set before's); the date is in
+    // its tooltip
     const lastBtn = !last ? null : sameAsPrev
-      ? el("button", { class: "last last-same", title: `Same as the set before: ${last.when}, ${last.text}. Tap to use it.`, "aria-label": `Use ${last.text} from ${last.when}`, onclick: useLast }, el("b", null, "use"))
-      : el("button", { class: "last", title: `Logged in week ${last.week} (${last.when}). Tap to use the same numbers.`, onclick: useLast },
-        el("span", { class: "last-when" }, last.when), el("span", { class: "last-val" }, last.text, el("b", null, " · use")));
-    const stepsEl = el("div", { class: "steps" }, // under the box, so the box keeps its full width in a narrow column
-      el("button", { class: "step", "aria-label": `5 less for ${e.name}`, onclick: step(-5) }, "−5"),
-      el("button", { class: "step", "aria-label": `5 more for ${e.name}`, onclick: step(5) }, "+5"));
+      ? el("button", { class: "last last-same", title: `Same as the set before: ${last.when}, ${last.text}. Tap to use it.`, "aria-label": `Use ${last.text} from ${last.when}`, onclick: useLast }, el("b", null, "Use last"))
+      : el("button", { class: "last", title: `Logged in week ${last.week} (${last.when}). Tap to use the same numbers.`, "aria-label": `Use ${last.text} from ${last.when}`, onclick: useLast },
+        el("span", { class: "last-val" }, "Last: ", last.text), el("b", null, " · Use"));
+    // − and + either side of the weight box, with the set's target (3×5) written small inside the box
+    const minus = el("button", { class: "step", "aria-label": `5 less for ${e.name}`, title: "5 less", onclick: step(-5) }, "−");
+    const plus = el("button", { class: "step", "aria-label": `5 more for ${e.name}`, title: "5 more", onclick: step(5) }, "+");
+    const wbox = el("label", { class: "wbox" }, weight, fail ? null : el("span", { class: "tgt", "aria-hidden": "true" }, Rx.repsText(g)));
     const node = el("div", { class: `set${fail ? " fail" : ""}` },
-      el("span", { class: "reps" }, Rx.repsText(g)),
-      el("div", { class: "boxes" }, weight, reps),
-      stepsEl,
+      fail ? el("span", { class: "reps" }, Rx.repsText(g)) : null,
+      el("div", { class: "boxes" }, minus, wbox, plus, reps),
       int ? el("span", { class: "pct" }, int) : null,
       est,
       lastBtn,
@@ -1789,9 +1815,12 @@
       };
       const drawSplit = () => {
         const on = isSplit();
-        weight.hidden = on; stepsEl.hidden = on;
+        wbox.hidden = on; minus.hidden = on; plus.hidden = on;
         if (lastBtn) lastBtn.hidden = on;
-        toggle.textContent = on ? "Same for all" : "Per set";
+        // a small switch: on gives a box for each set, off one weight for them all
+        toggle.textContent = "Per set";
+        toggle.classList.toggle("on", on);
+        toggle.setAttribute("aria-pressed", on ? "true" : "false");
         toggle.title = on ? "One weight for every set again" : "A different weight for each set";
         perBox.replaceChildren(...(on ? [el("div", { class: "boxes per-set-boxes" }, Array.from({ length: nSets }, (_, k) => {
           const box = el("input", { type: "text", inputmode: "decimal", enterkeyhint: "next", placeholder: `set ${k + 1}`, "aria-label": `${e.name} set ${k + 1} weight`, autocomplete: "off", value: logged(pid, sKey(k + 1)) });
@@ -2244,6 +2273,17 @@
   const bcFrom = (range) => (range.offseason ? offseasonFrom() : range.days ? Date.now() - range.days * 86400000 : -Infinity);
   const bcWhen = (range) => (range.offseason ? "this off-season (since Sep 1)" : `the last ${range.label.toLowerCase()}`);
   const BC_RANGES = [{ key: "os", label: "This off-season", days: 0, offseason: true }, { key: "90d", label: "90 days", days: 90 }, { key: "6m", label: "6 months", days: 183 }, { key: "1y", label: "1 year", days: 365 }, { key: "all", label: "All time", days: 0 }];
+  // Progress: what a graph shows is picked from a drop-down, and its time window from five short buttons beside it,
+  // on one line (it used to be a row of pills for each, which wrapped into several rows before the graph)
+  const RANGE_SHORT = { os: "Season", "90d": "90d", "6m": "6m", "1y": "1y", all: "All" };
+  const metricSelect = (items, on, pick, label) => {
+    const s = el("select", { class: "prog-select", "aria-label": label || "What the graph shows", onchange: (e) => pick(e.target.value) }, items.map(([k, l]) => el("option", { value: k }, l)));
+    s.value = on;
+    return s;
+  };
+  const rangeSeg = (on, pick) => el("div", { class: "prog-seg", role: "group", "aria-label": "Time window" },
+    BC_RANGES.map((x) => el("button", { class: on === x.key ? "on" : "", title: x.label, "aria-pressed": on === x.key ? "true" : "false", onclick: () => pick(x.key) }, RANGE_SHORT[x.key] || x.label)));
+  const pickRow = (...kids) => el("div", { class: "prog-pick" }, ...kids.filter(Boolean));
   const BC_SHEET_COLOR = "#f59e0b";
   let bcView = (() => { try { return JSON.parse(localStorage.getItem("bodyCompView") || "{}") || {}; } catch (e) { return {}; } })();
   const setBcView = (patch) => {
@@ -2335,8 +2375,8 @@
     const unitText = (v) => `${nice(v)}${metric.unit === "%" ? "%" : " lb"}`;
     const card = el("div", { class: "card" },
       has.evolt && has.sheet ? chips(Object.entries(BC_SOURCES), source, (k) => setBcView({ source: k })) : null,
-      metrics.length > 1 ? chips(metrics.map((m) => [m.key, m.label]), metric.key, (k) => setBcView({ metric: k })) : null,
-      chips(BC_RANGES.map((x) => [x.key, x.label]), range.key, (k) => setBcView({ rangeOs: k })),
+      pickRow(metrics.length > 1 ? metricSelect(metrics.map((m) => [m.key, m.label]), metric.key, (k) => setBcView({ metric: k }), "Measurement") : el("span", { class: "prog-pick-name" }, metric.label),
+        rangeSeg(range.key, (k) => setBcView({ rangeOs: k }))),
       shown.length ? bcGraph(shown, metric.unit, source === "both") : el("div", { class: "card-sub" }, `No ${metric.label.toLowerCase()} in ${bcWhen(range)}. All time shows everything.`),
       // the latest of each, and the change across the window
       shown.map((s) => {
@@ -2369,7 +2409,7 @@
         el("div", null, el("b", null, `${nice(z.lb)} lb`), el("span", null, `latest · ${bcDay(at(z.date))}`)),
         el("div", null, el("b", null, `${nice(a7)} lb`), el("span", null, "7-day average")),
         el("div", null, el("b", null, dWk == null ? "–" : signed(dWk)), el("span", null, "vs the week before"))),
-      el("div", { class: "chips bc-chips" }, BC_RANGES.map((x) => el("button", { class: `chip${range.key === x.key ? " on" : ""}`, onclick: () => setBcView({ bwRangeOs: x.key }) }, x.label))),
+      pickRow(rangeSeg(range.key, (k) => setBcView({ bwRangeOs: k }))),
       pts.length ? bcGraph([{ name: "Weigh-ins", color: BC_WEIGH_COLOR, points: pts }], "lb", false, "Body weight graph") : el("div", { class: "card-sub" }, `No weigh-ins in ${bcWhen(range)}. All time shows everything.`),
       el("div", { class: "bw-list" }, recent.map((w) => {
         const i = every.indexOf(w), d = i > 0 ? r1(w.lb - every[i - 1].lb) : null;
@@ -2433,8 +2473,8 @@
         el("span", null, "Latest: ", el("b", null, u(z.v)), el("small", null, ` ${bcDay(z.t)}${points.length > 1 ? ` · ${d > 0 ? "+" : ""}${u(d)} since ${bcDay(a.t)}` : ""}${points.length > 1 && best > z.v && metric.key !== "depth" && metric.key !== "bodyWeight" ? ` · best ${u(best)}` : ""}`)));
     }
     const card = el("div", { class: "card" },
-      chips(offered.map((m) => [m.key, m.label]), metric.key, (k) => setCmjView({ metric: k })),
-      chips(BC_RANGES.map((x) => [x.key, x.label]), range.key, (k) => setCmjView({ rangeOs: k })),
+      pickRow(offered.length > 1 ? metricSelect(offered.map((m) => [m.key, m.label]), metric.key, (k) => setCmjView({ metric: k }), "Jump measure") : el("span", { class: "prog-pick-name" }, metric.label),
+        rangeSeg(range.key, (k) => setCmjView({ rangeOs: k }))),
       points.length ? bcGraph([{ name: metric.label, color: "var(--label, var(--accent))", points }], metric.unit, true, "Countermovement jump graph") : el("div", { class: "card-sub" }, `No jumps in ${bcWhen(range)}. All time shows everything.`),
       summary,
       points.length > 1 ? el("div", { class: "card-sub" }, "One point per test day (the best jump that day), with the dashed line showing the trend.") : null);
@@ -4185,7 +4225,7 @@
       ].filter((s) => s.points.length);
       main.append(el("h2", { class: "section" }, "Max trend", el("small", null, "estimated max by lift")));
       main.append(el("div", { class: "card" },
-        liftKeys.length > 1 ? el("div", { class: "chips bc-chips" }, liftKeys.map((k) => el("button", { class: `chip${k === pick ? " on" : ""}`, onclick: () => { maxLift = k; redrawKeep(); } }, nameOf(k)))) : null,
+        liftKeys.length > 1 ? pickRow(metricSelect(liftKeys.map((k) => [k, nameOf(k)]), pick, (k) => { maxLift = k; redrawKeep(); }, "Lift")) : null,
         bcGraph(series, "lb", false, `${nameOf(pick)} estimated max`),
         series.map((s) => { const a = s.points[0], z = s.points[s.points.length - 1], d = Math.round(z.v - a.v);
           return el("div", { class: "bc-latest" }, el("span", { class: "bc-key", style: `background:${s.color}` }), el("span", null, `${s.name}: `, el("b", null, `${z.v} lb`), el("small", null, s.points.length > 1 ? ` ${d >= 0 ? "+" : ""}${d} since ${bcDay(a.t)}` : ` ${bcDay(z.t)}`))); }),
@@ -4295,7 +4335,7 @@
         const value = el("span", null, el("span", { class: "lr-l-t" }, `L ${nice(lv)}`), " · ", el("span", { class: "lr-r-t" }, `R ${nice(rv)}`), unit);
         return el("div", { class: "prog-row" }, el("span", { class: "prog-name" }, base), spark2(L, R, false), el("span", { class: "prog-val" }, el("b", null, value), el("small", null, `${when}${gapTxt}`)));
       };
-      main.append(el("div", { class: "card" }, items.map((it) => (it.pair ? pairRow(it.pair) : ((ts) => {
+      const renderItem = (it) => (it.pair ? pairRow(it.pair) : ((ts) => {
         ts.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
         const t = ts[ts.length - 1], lower = t.better === "lower", vals = ts.map(testValue);
         const best = lower ? Math.min(...vals) : Math.max(...vals), last = vals[vals.length - 1];
@@ -4304,7 +4344,26 @@
         // the day's average too, when there was more than one rep (Group Testing keeps both)
         const avg = parseFloat(t.avg), avgTxt = Number.isFinite(avg) && avg !== last ? ` · avg ${nice(avg)}` : "";
         return row(t.kpiName, spark(vals, false), `${nice(last)}${unit}`, `${last === best ? (ts.length > 1 ? `best · ${when}` : when) : `best ${nice(best)} · ${when}`}${avgTxt}`);
-      })(it.ts)))));
+      })(it.ts));
+      // grouped by kind (Speed, Jumps, Grip, Shoulder, Hips & legs, Mobility), and a test done only once, more than 8
+      // weeks ago, folded under Older tests at the end instead of sitting in the list for good
+      const KINDS = [["Mobility", /\bROM\b|range of motion/i], ["Speed", /yard|\byd\b|flying|sprint|agility/i], ["Jumps", /jump|\bcmj\b|eccentric utilization|\brsi\b|broad|vertical/i],
+        ["Grip", /grip/i], ["Shoulder", /shoulder|iso-y|iso-t|scaption|forceframe/i], ["Hips & legs", /knee|hip|ham|nordbord|adduct|abduct|groin|ankle/i]];
+      const kindOf = (name) => (KINDS.find(([, re]) => re.test(name)) || ["Other"])[0];
+      const entriesOf = (it) => (it.pair ? [...it.pair.L, ...it.pair.R] : it.ts);
+      const cutoff = new Date(Date.now() - 56 * 86400000).toISOString().slice(0, 10);
+      const isOld = (it) => { const dates = [...new Set(entriesOf(it).map((t) => t.date))].sort(); return dates.length === 1 && dates[0] < cutoff; };
+      const older = items.filter(isOld), current = items.filter((it) => !isOld(it));
+      [...KINDS.map(([k]) => k), "Other"].forEach((kind) => {
+        const these = current.filter((it) => kindOf(it.name) === kind);
+        if (!these.length) return;
+        main.append(el("h3", { class: "prog-kind" }, kind), el("div", { class: "card" }, these.map(renderItem)));
+      });
+      if (older.length) {
+        main.append(el("details", { class: "card prog-older" },
+          el("summary", null, `Older tests (${older.length})`, el("small", null, " done once, more than 8 weeks ago")),
+          older.map(renderItem)));
+      }
     }
 
     // force plate countermovement jumps
@@ -4487,7 +4546,7 @@
       main.append(el("p", { class: "program-name" }, window.isSentProgram(item.program.id)
         ? `${item.lane.name} · ${(s && s.name) || item.program.name}`
         // the week is in the header; its own name stays here only when it says more than "Week 2" (Week 4 (51*))
-        : `${item.program.name}${(item.week.name || "").trim() && item.week.name.trim() !== `Week ${item.weekNo}` ? ` · ${item.week.name.trim()}` : ""}`,
+        : `${shortProgramName(item.program.name)}${(item.week.name || "").trim() && item.week.name.trim() !== `Week ${item.weekNo}` ? ` · ${item.week.name.trim()}` : ""}`,
         canChange ? el("button", { class: "program-change", title: "Start it another week, swap it, or take it off", onclick: () => window.QuickAssign.open({ overlay, close: closeVideo, status: showStatus, manage: item.block.id, onAssignedSelf: () => setTimeout(() => window.location.reload(), 600) }) }, "Change") : null,
         // the whole program as a PDF, to print or keep (the same one the dashboard prints)
         el("button", { class: "program-change program-pdf", title: "The whole program as a PDF, to print or save", onclick: () => printProgram(item) }, "Print / PDF"),
@@ -4497,7 +4556,6 @@
       const rows = s ? (s.exercises || []).filter((e) => (e.name || "").trim()) : [];
       // a throwing day: its intensity (Low, Medium, High) and what that means, in its color
       if (s && "level" in s) main.append(throwBanner(s));
-      if (s && weekIdx === currentWeek()) main.append(weighIn(item));
       if (s && (s.warmup || "").trim()) main.append(el("div", { class: "warmup" }, el("strong", null, "Warm-up: "), s.warmup));
       if (!rows.length && !(s && window.isSpeedSession(s))) main.append(el("div", { class: "empty" }, "No exercises for this day."));
       const labels = window.exerciseLabels(rows);
@@ -4632,6 +4690,8 @@
           groups.length ? el("div", { class: "sets" }, groups.map((g, gi) => setBox(item, dayIdx, e, g, gi))) : null));
       });
       blocks.forEach((b) => { if (!b.card.classList.contains("spd") && !b.velo) edtBar(item, b); foldable(item, dayIdx, b); });
+      // pre and post body weight: at the end of the day, after the work, instead of the first thing on the page
+      if (s && weekIdx === currentWeek()) main.append(el("h2", { class: "section bw-head" }, "Body weight", el("small", null, "pre and post")), weighIn(item));
       // end of the day: mark the session as done
       if (rows.length) {
         const done = logged(item.program.id, sessionKey(item, dayIdx));
@@ -4685,6 +4745,8 @@
     document.title = data.athlete.name ? `${data.athlete.name} · Program` : "My Program";
     // No program yet: the app still opens (Progress, Plan and, for a coach, their coach tools), with a note where the
     // program goes. Coach Mode keeps its one-line message for an athlete with nothing on their plan.
+    // Coach Mode's day summary beside the app says so too, instead of waiting on "Loading…"
+    if (coachId && view !== "velo" && !(data.plan && (data.plan.blocks || []).some((b) => b.programId)) && window.parent !== window) window.parent.postMessage({ type: "coach-preview", aid: String(coachId), title: "No program this week", sub: "", warmup: "", rows: [], hasDay: false, done: false }, window.location.origin);
     if (coachId && view !== "velo" && !(data.plan && (data.plan.blocks || []).some((b) => b.programId))) { app.replaceChildren(el("div", { class: "empty" }, "No program is on this athlete's plan yet.", seriesDrop() ? el("div", { class: "swap-actions" }, assignHere(), seriesDrop()) : null, VL ? el("div", { class: "swap-actions" }, el("button", { class: "program-change", onclick: () => { view = "velo"; start(); } }, "Velocity Log")) : null)); return; } // (the Velocity Log needs no program: Velocity Log opens it)
     const given = data.plan || {};
     plan = { ...given, blocks: given.blocks || [], lanes: given.lanes || [], startDate: given.startDate || localDay(), weeks: Number(given.weeks) || 1, programLog: {} };
