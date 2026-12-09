@@ -2,7 +2,8 @@
   "buildCommand": "npm run build",
   "outputDirectory": "public",
   "crons": [
-    { "path": "/api/sync-hawkin", "schedule": "0 9 * * *" },
+    { "path": "/api/sync-hawkin", "schedule": "0 21 * * *" },
+    { "path": "/api/sync-hawkin", "schedule": "0 22 * * *" },
     { "path": "/api/weekly-roster-email", "schedule": "0 16 * * 0" },
     { "path": "/api/weekly-roster-email", "schedule": "0 17 * * 0" },
     { "path": "/api/daily-activity-email", "schedule": "0 0 * * *" },

@@ -9441,7 +9441,7 @@ function HawkinSyncPanel({ onImported }) {
     <div className="panel">
       <h2 style={{ fontSize: 13 }}>Hawkin Dynamics Sync</h2>
       <p className="timestamp-note">
-        Runs automatically once a day &middot; Last synced: {lastSynced === undefined ? "checking…" : lastSynced == null ? "never" : new Date(lastSynced * 1000).toLocaleString()}
+        Runs automatically every day at 4 pm Central &middot; Last synced: {lastSynced === undefined ? "checking…" : lastSynced == null ? "never" : new Date(lastSynced * 1000).toLocaleString()}
       </p>
       <button className="btn btn-secondary" style={{ marginTop: 6 }} onClick={syncNow} disabled={busy}>
         {busy ? "Syncing…" : "Sync Now"}

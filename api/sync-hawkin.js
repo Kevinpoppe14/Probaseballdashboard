@@ -204,6 +204,8 @@ async function isSignedInCoach(bearerToken) {
   }
 }
 
+const SYNC_HOUR_CENTRAL = 16;
+
 module.exports = async (req, res) => {
   const auth = req.headers.authorization || "";
   const isCron = auth === `Bearer ${process.env.CRON_SECRET}`;
@@ -211,6 +213,15 @@ module.exports = async (req, res) => {
   if (!isCron && !isManual) {
     res.status(401).json({ error: "unauthorized" });
     return;
+  }
+  // The daily sync runs at 4 pm Central. Vercel's cron clock is UTC, so vercel.json calls this at both 21:00 and 22:00
+  // UTC (4 pm on either side of daylight saving time) and only the call that lands at 4 pm Central syncs.
+  if (isCron) {
+    const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+    if (hour !== SYNC_HOUR_CENTRAL) {
+      res.status(200).json({ skipped: `not ${SYNC_HOUR_CENTRAL}:00 Central (it's ${hour}:00)` });
+      return;
+    }
   }
 
   const summary = { matched: 0, inserted: 0, skippedAthletes: [], errors: [] };
