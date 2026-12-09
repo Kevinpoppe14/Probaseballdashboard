@@ -1207,7 +1207,7 @@ tbody tr:hover {
 .period-track {
   position: relative;
   flex-shrink: 0;
-  touch-action: none;
+  touch-action: manipulation; /* a finger scrolls the page (periodization.js: touch taps, never drags) */
   background-image: linear-gradient(to right, transparent calc(100% - 1px), var(--border) 100%);
   background-repeat: repeat-x;
   cursor: crosshair;
@@ -1235,11 +1235,28 @@ tbody tr:hover {
   box-sizing: border-box;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
   z-index: 2;
-  touch-action: none;
+  touch-action: manipulation;
 }
 
 .period-block:active { cursor: grabbing; }
 .period-block.selected { outline: 2px solid #fff; outline-offset: 1px; z-index: 3; }
+
+/* the x on a selected block (deletes it) and the "+ Add" a tap on an empty week shows on a phone */
+.period-block-x {
+  flex-shrink: 0; width: 20px; height: 20px; margin-left: 6px; padding: 0; border: none; border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45); color: #fff; font-size: 15px; line-height: 20px; text-align: center; cursor: pointer;
+}
+.period-block-x:hover { background: var(--danger, #dc2626); }
+.period-add-here {
+  position: absolute; z-index: 4; height: 28px; min-width: 64px; padding: 0 10px; border: 2px dashed var(--primary);
+  border-radius: 6px; background: var(--panel); color: var(--primary); font-size: 13px; font-weight: 700; cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+.period-delete-btn { color: var(--danger, #dc2626) !important; }
+@media (pointer: coarse) {
+  .period-block-x { width: 26px; height: 26px; line-height: 26px; font-size: 18px; }
+  .period-handle { display: none; } /* blocks are resized with the Edit block fields on a phone */
+}
 
 .period-block-label {
   flex: 1;

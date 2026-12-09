@@ -1502,6 +1502,12 @@
     const [draft, setDraft] = useState(null);   // preview blocks while dragging
     const [ghost, setGhost] = useState(null);   // preview of a block being created
     const [editingId, setEditingId] = useState(null);
+    // Touch screens: a finger on the chart scrolls the page. Nothing is drawn or opened by a swipe; a tap on an empty
+    // week shows a "+ Add" button there (addAt), and a block is moved or resized with the Edit block fields.
+    const [addAt, setAddAt] = useState(null);
+    const ptrRef = useRef("mouse"); // the last pointer on the chart: "mouse", "touch" or "pen"
+    const isTouch = () => ptrRef.current !== "mouse";
+    const editorRef = useRef(null);
     const [renamingLane, setRenamingLane] = useState(null);
     const [clip, setClip] = useState(getClipboard());
     const [templateName, setTemplateName] = useState("");
@@ -1609,6 +1615,7 @@
     // a click on the Notes row: a new note on that week
     const onNotesDown = (e) => {
       if (e.button !== 0 || e.target !== e.currentTarget) return;
+      setAddAt(null);
       const rect = e.currentTarget.getBoundingClientRect();
       const w = clamp(Math.floor((e.clientX - rect.left) / WEEK_W), 0, plan.weeks - 1);
       openNote({ id: uid(), from: addDaysISO(plan.startDate, w * 7), to: addDaysISO(plan.startDate, w * 7 + 6), text: "" });
@@ -1908,16 +1915,30 @@
         setDraft(null);
       };
 
+      const onCancel = () => {
+        dragRef.current = null;
+        draftRef.current = null;
+        ghostRef.current = null;
+        setDraft(null);
+        setGhost(null);
+      };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
       return () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
       };
       // eslint-disable-next-line
     }, []);
 
     const focusBoard = () => { if (wrapRef.current) wrapRef.current.focus(); };
+    const editorKey = `${noteOpen ? noteOpen.id : ""}|${sel.length === 1 ? sel[0] : ""}`;
+    useEffect(() => {
+      if (!isTouch() || editorKey === "|" || !editorRef.current) return;
+      editorRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, [editorKey]); // eslint-disable-line
 
     // Printing the plan (only when it is the open tab / page): show just the plan, on one portrait
     // Letter sheet. The plan is laid out at its natural width, measured, then scaled down to fit.
@@ -1990,7 +2011,10 @@
     }, []);
 
     const onTrackDown = (e, lane) => {
+      ptrRef.current = e.pointerType || "mouse";
       if (e.button !== 0 || e.target !== e.currentTarget) return;
+      if (isTouch()) return; // a swipe scrolls; a tap is onTrackTap
+      setAddAt(null);
       focusBoard();
       const rect = e.currentTarget.getBoundingClientRect();
       const w = clamp(Math.floor((e.clientX - rect.left) / WEEK_W), 0, plan.weeks - 1);
@@ -2000,19 +2024,52 @@
       dragRef.current = { mode: "create", laneId: lane.id, anchor: w, trackLeft: rect.left, x0: e.clientX, y0: e.clientY, moved: false };
     };
 
-    const onTrackDouble = (e, lane) => {
-      if (e.target !== e.currentTarget) return;
-      const rect = e.currentTarget.getBoundingClientRect();
-      const w = clamp(Math.floor((e.clientX - rect.left) / WEEK_W), 0, plan.weeks - 1);
-      const block = { id: uid(), lane: lane.id, start: w, len: 1, label: "", notes: "", color: null };
-      commit({ ...plan, blocks: [...plan.blocks, block] });
+    const addBlockAt = (laneId, w) => {
+      const block = { id: uid(), lane: laneId, start: w, len: 1, label: "", notes: "", color: null };
+      commit({ ...planRef.current, blocks: [...planRef.current.blocks, block] });
       setSel([block.id]);
       setEditingId(block.id);
+      setAddAt(null);
+    };
+    const onTrackDouble = (e, lane) => {
+      if (e.target !== e.currentTarget || isTouch()) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      addBlockAt(lane.id, clamp(Math.floor((e.clientX - rect.left) / WEEK_W), 0, plan.weeks - 1));
+    };
+    // touch: a tap on an empty week offers "+ Add" there (a second tap on the same week takes it away)
+    const onTrackTap = (e, lane) => {
+      if (!isTouch() || e.target !== e.currentTarget) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const w = clamp(Math.floor((e.clientX - rect.left) / WEEK_W), 0, plan.weeks - 1);
+      setSel([]);
+      setEditingId(null);
+      setCursorWeek(w);
+      setAddAt((a) => (a && a.laneId === lane.id && a.week === w ? null : { laneId: lane.id, week: w }));
+    };
+    // touch: a tap on a block selects it (its Edit block panel opens below, with Delete)
+    const onBlockTap = (e, b) => {
+      if (!isTouch()) return;
+      e.stopPropagation();
+      setAddAt(null);
+      setSel([b.id]);
+      if (bubbleClickRef.current) bubbleClickRef.current(b.id);
+    };
+    // the x on a selected block and the Delete button in Edit block. An empty Untitled block goes at once; one with
+    // a label, notes or a program asks first.
+    const deleteBlock = (b) => {
+      const filled = (b.label || "").trim() || (b.notes || "").trim() || b.programId;
+      if (filled && !window.confirm(`Delete the block "${b.label || "Untitled"}"?`)) return;
+      commit({ ...planRef.current, blocks: planRef.current.blocks.filter((x) => x.id !== b.id) });
+      setSel((s) => s.filter((id) => id !== b.id));
+      setEditingId(null);
     };
 
     const onBlockDown = (e, b, mode) => {
       e.stopPropagation();
+      ptrRef.current = e.pointerType || "mouse";
+      if (isTouch()) return; // touch: no dragging (the page scrolls); a tap is onBlockTap
       if (e.button !== 0) return;
+      setAddAt(null);
       focusBoard();
       if (mode === "move" && (e.shiftKey || e.ctrlKey || e.metaKey)) {
         setSel((s) => (s.includes(b.id) ? s.filter((id) => id !== b.id) : [...s, b.id]));
@@ -2195,7 +2252,8 @@
               <div
                 className="period-track period-notes-track"
                 style={{ width: plan.weeks * WEEK_W, height: notePlaces.count * 22 + 8, backgroundSize: `${WEEK_W}px 100%` }}
-                onPointerDown={onNotesDown}
+                onPointerDown={(e) => { ptrRef.current = e.pointerType || "mouse"; }}
+                onClick={onNotesDown}
                 title="Click a week to add a note"
               >
                 {noteOpen && !noteSaved && daysBetween(plan.startDate, noteOpen.from) >= 0 && (
@@ -2207,7 +2265,8 @@
                     className={`period-note ${noteOpen && noteOpen.id === note.id ? "selected" : ""}`}
                     style={{ left: s * DAY_W + 1, width: Math.max(DAY_W, (e - s) * DAY_W) - 2, top: row * 22 + 4 }}
                     title={`${noteRange(note)}: ${note.text}`}
-                    onPointerDown={(ev) => { ev.stopPropagation(); openNote(note); }}
+                    onPointerDown={(ev) => { ev.stopPropagation(); ptrRef.current = ev.pointerType || "mouse"; }}
+                    onClick={(ev) => { ev.stopPropagation(); setAddAt(null); openNote(note); }}
                   >
                     {note.text}
                   </div>
@@ -2254,6 +2313,7 @@
                       backgroundSize: `${WEEK_W}px 100%`,
                     }}
                     onPointerDown={(e) => onTrackDown(e, lane)}
+                    onClick={(e) => onTrackTap(e, lane)}
                     onDoubleClick={(e) => onTrackDouble(e, lane)}
                   >
                     {progress.state === "active" && <div className="period-today" style={{ left: (progress.days / 7) * WEEK_W }} title="Today" />}
@@ -2267,6 +2327,7 @@
                           style={{ left: b.start * WEEK_W + 2, width: b.len * WEEK_W - 4, top: (rows[b.id] || 0) * ROW_H + 5, background: blockColor(b) }}
                           title={`${b.label || "Untitled"} · ${rangeText(b)}${b.notes ? `\n${RichKit.strip(b.notes)}` : ""}`}
                           onPointerDown={(e) => onBlockDown(e, b, "move")}
+                          onClick={(e) => onBlockTap(e, b)}
                           onDoubleClick={(e) => { e.stopPropagation(); setEditingId(b.id); }}
                         >
                           <span className="period-handle l" onPointerDown={(e) => onBlockDown(e, b, "resize-l")} />
@@ -2301,9 +2362,33 @@
                             </button>
                           )}
                           <span className="period-handle r" onPointerDown={(e) => onBlockDown(e, b, "resize-r")} />
+                          {selected && !draft && (
+                            <button
+                              type="button"
+                              className="period-block-x no-print"
+                              title="Delete this block"
+                              aria-label="Delete this block"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                              onClick={(e) => { e.stopPropagation(); deleteBlock(b); }}
+                            >
+                              &times;
+                            </button>
+                          )}
                         </div>
                       );
                     })}
+                    {addAt && addAt.laneId === lane.id && (
+                      <button
+                        type="button"
+                        className="period-add-here no-print"
+                        style={{ left: addAt.week * WEEK_W + 2, top: 5 }}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => { e.stopPropagation(); addBlockAt(lane.id, addAt.week); }}
+                      >
+                        + Add
+                      </button>
+                    )}
                     {ghost && ghost.laneId === lane.id && (
                       <div className="period-ghost" style={{ left: ghost.start * WEEK_W + 2, width: ghost.len * WEEK_W - 4, top: 5 }} />
                     )}
@@ -2317,7 +2402,7 @@
         </div>
 
         {mode !== "roster" && noteOpen && (
-          <div className="panel period-editor period-note-editor no-print">
+          <div className="panel period-editor period-note-editor no-print" ref={editorRef}>
             <h2>{noteSaved ? "Edit note" : "New note"} <small>{[noteWeek(plan, noteOpen), noteRange(noteOpen)].filter(Boolean).join(" · ")}</small></h2>
             <div className="period-note-days">
               <span>Days</span>
@@ -2349,7 +2434,7 @@
             </div>
             <div className="field" style={{ marginTop: 10 }}>
               <label>Note</label>
-              <RichTextarea key={noteOpen.id} rows={2} autoFocus={!noteSaved} defaultValue={noteOpen.text} placeholder="e.g. At a wedding Fri–Sun, no lifting · bodyweight circuit at the hotel"
+              <RichTextarea key={noteOpen.id} rows={2} autoFocus={!noteSaved && !isTouch()} defaultValue={noteOpen.text} placeholder="e.g. At a wedding Fri–Sun, no lifting · bodyweight circuit at the hotel"
                 onBlur={(e) => e.target.value.trim() !== (noteRef.current.text || "").trim() && editNote({ text: e.target.value })} />
             </div>
             <div className="period-btn-group" style={{ marginTop: 10 }}>
@@ -2360,7 +2445,7 @@
         )}
 
         {mode !== "roster" && single && (
-          <div className="panel period-editor no-print">
+          <div className="panel period-editor no-print" ref={editorRef}>
             <h2>Edit block <small>{rangeText(single)}</small></h2>
             <div className="period-editor-grid">
               <div className="field">
@@ -2406,6 +2491,10 @@
                 <button key={c} className={`period-swatch ${single.color === c ? "on" : ""}`} style={{ background: c }} onClick={() => updateBlock(single.id, { color: c })} />
               ))}
             </div>
+            <div className="period-btn-group" style={{ marginTop: 12 }}>
+              <button className="btn btn-secondary" onClick={() => { setSel([]); setEditingId(null); }}>Done</button>
+              <button className="btn btn-secondary period-delete-btn" onClick={() => deleteBlock(single)}>Delete block</button>
+            </div>
           </div>
         )}
 
@@ -2417,6 +2506,10 @@
               {PALETTE.map((c) => (
                 <button key={c} className="period-swatch" style={{ background: c }} onClick={() => updateBlocks(sel, () => ({ color: c }))} />
               ))}
+            </div>
+            <div className="period-btn-group" style={{ marginTop: 12 }}>
+              <button className="btn btn-secondary" onClick={() => setSel([])}>Done</button>
+              <button className="btn btn-secondary period-delete-btn" onClick={() => { if (window.confirm(`Delete these ${selectedBlocks.length} blocks?`)) deleteSel(); }}>Delete {selectedBlocks.length} blocks</button>
             </div>
           </div>
         )}
