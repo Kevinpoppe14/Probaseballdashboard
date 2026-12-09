@@ -96,14 +96,43 @@
 .mcq-hidden { position: fixed; left: -20000px; top: 0; width: 1200px; height: 900px; overflow: hidden; pointer-events: none; }
 .mcq-pill { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 999; max-width: calc(100vw - 32px); min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--accent, #c8102e); background: var(--panel, #161616); color: var(--text, #f2f2f2); font-size: 14px; font-weight: 600; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* the steps to the finished video (bullpen_app.js), and the matching's play button when there are no stills (a phone) */
-.bpa-steps { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; }
-.bpa-steps li { display: inline-flex; align-items: center; gap: 4px; opacity: 0.55; }
-.bpa-steps li b { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid currentColor; font-size: 11px; }
-.bpa-steps li.done { opacity: 0.85; }
+.bpa-steps { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 13px; }
+.bpa-steps li { display: inline-flex; align-items: center; gap: 6px; opacity: 0.55; }
+.bpa-steps li b { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid currentColor; font-size: 12px; }
+.bpa-steps li.done { opacity: 0.9; }
 .bpa-steps li.done b { background: #2e7d32; border-color: #2e7d32; color: #fff; }
 .bpa-steps li.now { opacity: 1; font-weight: 700; }
 .bpa-steps li.now b { background: #a3122a; border-color: #a3122a; color: #fff; }
-.bpa-overall { width: 100%; height: 8px; }
+/* the bars: a rounded track, the red fill sliding as it goes (green once the video's done) */
+.bpa-bar { height: 10px; margin: 6px 0; border-radius: 999px; background: var(--bpa-line); overflow: hidden; }
+.bpa-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #a3122a, #e0314f); transition: width 0.4s ease; }
+.bpa-bar.done i { background: #2e7d32; }
+.bpa-bar.big { height: 18px; margin: 16px 0 4px; }
+.bpa-bar.big i { background: linear-gradient(90deg, #a3122a, #e0314f); background-size: 100% 100%; position: relative; }
+.bpa-bar.big i::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.16) 0 10px, transparent 10px 20px); background-size: 28px 28px; animation: bpa-stripes 1s linear infinite; }
+@keyframes bpa-stripes { to { background-position: 28px 0; } }
+/* the card for the pitcher being worked on: the whole way as a big number and bar, then each step */
+.bpa-prog { margin: 12px 0 4px; padding: 16px; border-radius: 14px; border: 1.5px solid var(--bpa-accent); background: linear-gradient(180deg, rgba(200, 16, 46, 0.16), rgba(200, 16, 46, 0.03)), var(--panel-2, #1f1f1f); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3); }
+.bpa-prog-top { display: flex; align-items: center; gap: 14px; }
+.bpa-prog-pct { flex: none; min-width: 2.7em; font-size: 46px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; color: var(--bpa-accent); }
+.bpa-prog-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.bpa-prog-name { font-size: 18px; line-height: 1.25; }
+.bpa-prog-stage { font-size: 14px; color: var(--bpa-dim); overflow-wrap: anywhere; }
+.bpa-prog-sub { font-size: 12px; color: var(--bpa-dim); }
+.bpa-steps.big { flex-direction: column; flex-wrap: nowrap; gap: 0; margin: 14px 0 0; font-size: 16px; }
+.bpa-steps.big li { gap: 12px; padding: 9px 0; border-top: 1px solid var(--bpa-line); }
+.bpa-steps.big li b { width: 32px; height: 32px; font-size: 15px; border-width: 2px; }
+.bpa-steps.big li.now b { animation: bpa-pulse 1.4s ease-in-out infinite; }
+.bpa-step-pct { margin-left: auto; font-style: normal; font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums; color: var(--bpa-accent); }
+@keyframes bpa-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(200, 16, 46, 0.55); } 50% { box-shadow: 0 0 0 7px rgba(200, 16, 46, 0); } }
+/* pinned to the top of the screen while one is working */
+.bpa-pin { position: sticky; top: max(0px, env(safe-area-inset-top)); z-index: 5; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; width: 100%; box-sizing: border-box; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; border: 1.5px solid var(--bpa-accent); background: var(--panel, #161616); color: inherit; font: inherit; text-align: left; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); cursor: pointer; }
+.bpa-pin-who { font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bpa-pin-pct { grid-row: span 2; font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--bpa-accent); }
+.bpa-pin-text { font-size: 13px; color: var(--bpa-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bpa-pin .bpa-bar { grid-column: 1 / -1; height: 6px; margin: 6px 0 0; }
+@media (max-width: 600px) { .bpa-prog { padding: 14px 12px; } .bpa-prog-pct { font-size: 38px; } .bpa-prog-name { font-size: 16px; } }
+@media (prefers-reduced-motion: reduce) { .bpa-bar.big i::after, .bpa-steps.big li.now b { animation: none; } .bpa-bar i { transition: none; } }
 .bpm-play { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 32px; border-radius: 6px; background: #222; color: #fff; font-size: 12px; }
 .bpm-pitch-name { display: inline-flex; align-items: center; gap: 4px; }
 .bpm-pitch .bpm-tools { margin-left: auto; }

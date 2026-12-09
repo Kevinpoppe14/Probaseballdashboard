@@ -130,24 +130,48 @@
       return !!e.made;
     };
     const overall = (e) => (working === e && e.step != null ? (e.step + Math.min(1, e.f || 0)) / STEPS.length : STEPS.filter((s, k) => stepDone(e, k)).length / STEPS.length);
-    const stepText = (e) => (working === e && e.step != null ? `Step ${e.step + 1} of ${STEPS.length} · ${e.stage} ${Math.round((e.f || 0) * 100)}%` : "");
-    const stepper = (e) => el("ol", { class: "bpa-steps" }, STEPS.map((s, k) => el("li", { class: stepDone(e, k) ? "done" : working === e && e.step === k ? "now" : "" }, el("b", null, stepDone(e, k) ? "✓" : k + 1), s)));
+    const pct = (v) => `${Math.round(Math.max(0, Math.min(1, v || 0)) * 100)}%`;
+    // the progress while it works: the whole way (all six steps) and the step going now, each as a number
+    const busyOverall = (e) => (e.step != null ? overall(e) : e.f || 0);
+    const stepName = (e) => (e.step != null ? `Step ${e.step + 1} of ${STEPS.length} · ${STEPS[e.step]}` : (e.stage || "").replace(/…$/, ""));
+    const stageText = (e) => `${e.stage} ${pct(e.f)}`;
+    const bar = (v, cls) => el("div", { class: `bpa-bar${cls ? ` ${cls}` : ""}`, role: "presentation" }, el("i", { style: `width:${pct(v)}` }));
+    // the six steps, a circle each: ✓ when done, the one going in red (pulsing, with its own %), then the ones left
+    const stepper = (e, big) => el("ol", { class: `bpa-steps${big ? " big" : ""}` }, STEPS.map((s, k) => {
+      const done = stepDone(e, k), now = working === e && e.step === k;
+      return el("li", { class: done ? "done" : now ? "now" : "" }, el("b", null, done ? "✓" : k + 1), el("span", null, s), now ? el("em", { class: "bpa-step-pct" }, pct(e.f)) : null);
+    }));
+    // pinned to the top of the screen while one is working, so where it's up to is always in sight; tap it to go to him
+    const pin = () => {
+      const e = working;
+      if (!e || !e.stage) return null;
+      const n = entries.indexOf(e) + 1;
+      return el("button", { type: "button", class: "bpa-pin", "aria-label": "Go to the pitcher being worked on", onclick: () => { const c = box.querySelector(".bpa-step.working"); if (c) c.scrollIntoView({ behavior: "smooth", block: "start" }); } },
+        el("span", { class: "bpa-pin-who" }, `${e.p ? e.p.name : "Pitcher"}${entries.length > 1 ? ` · ${n} of ${entries.length}` : ""}`),
+        el("b", { class: "bpa-pin-pct" }, pct(busyOverall(e))),
+        el("span", { class: "bpa-pin-text" }, `${stepName(e)} · ${pct(e.f)}`),
+        bar(busyOverall(e)));
+    };
     const status = (e) => {
       if (e.err) return el("div", null, e.file ? stepper(e) : null, el("p", { class: "bpa-err" }, e.err));
-      if (working === e && e.stage) return el("div", { class: "bpa-busy", role: "status" },
-        e.step != null ? stepper(e) : null,
-        el("progress", { max: 1, value: e.step != null ? overall(e) : e.f || 0 }), el("span", { class: "bpa-busy-text" }, e.step != null ? stepText(e) : `${e.stage} ${Math.round((e.f || 0) * 100)}%`),
-        el("button", { type: "button", class: "bpa-btn", onclick: () => { e.cancel = true; } }, "Stop"));
+      if (working === e && e.stage) return el("div", { class: "bpa-prog", role: "status" },
+        el("div", { class: "bpa-prog-top" },
+          el("div", { class: "bpa-prog-pct" }, pct(busyOverall(e))),
+          el("div", { class: "bpa-prog-what" }, el("b", { class: "bpa-prog-name" }, stepName(e)), el("span", { class: "bpa-prog-stage" }, stageText(e))),
+          el("button", { type: "button", class: "bpa-btn", onclick: () => { e.cancel = true; } }, "Stop")),
+        bar(busyOverall(e), "big"),
+        el("div", { class: "bpa-prog-sub" }, e.step != null ? "of the way to his finished video" : ""),
+        e.step != null ? stepper(e, true) : null);
       if (needs(e)) return el("p", { class: "bpa-hint" }, `${needs(e)}.`);
       if (!e.uploaded) return el("div", null, stepper(e), el("p", { class: "bpa-hint" }, working ? "Waiting its turn." : "Ready to go."));
       const have = Object.keys(e.clips || {}).length, spare = (e.spare || []).length;
       const left = STEPS.filter((s, k) => !stepDone(e, k)).length;
-      return el("div", null, stepper(e), el("progress", { class: "bpa-overall", max: 1, value: overall(e) }),
+      return el("div", null, stepper(e), bar(overall(e), left ? "" : "done"),
         el("p", { class: have < thrown(e).length ? "bpa-warn" : "bpa-done" }, `${left ? `${left} step${left === 1 ? "" : "s"} left to the finished video. ` : "Done. "}Saved: ${have} of ${thrown(e).length} pitches have a clip${spare ? `, ${spare} spare clip${spare === 1 ? "" : "s"} with no pitch` : ""}, the video's in ${e.where || "Google Drive"}.${e.cut && e.cut.segs.some((s) => !s.found) ? ` ${e.cut.segs.filter((s) => !s.found).length} cut around the motion (he wasn't clear in the picture).` : ""}`));
     };
 
     function render() {
-      const parts = [el("h2", null, "Bullpen Video ", el("small", null, "a queue of pitchers"))];
+      const parts = [pin(), el("h2", null, "Bullpen Video ", el("small", null, "a queue of pitchers"))].filter(Boolean);
       parts.push(el("p", { class: "bpa-hint" }, "Add a pitcher, his TrackMan report and one video of his whole bullpen (a phone on a tripod, normal speed), then the next. They're worked through one at a time: each pitch's clip from the top of the leg lift to 0.6 s after the ball gets there, the video into Google Drive, the clips onto his bullpen. Keep this page open (on a phone, the screen on and the page in front) until it's done."));
       if (reloaded) parts.push(el("p", { class: "bpa-warn" }, `The page reloaded while it was on step ${reloaded.step != null ? `${reloaded.step + 1} of 6, ` : ""}${(reloaded.stage || "").replace(/…$/, "")}${reloaded.who ? ` for ${reloaded.who}` : ""}: the phone most likely ran out of memory. Add him again; if it stops at the same step, close the other apps and Safari tabs first, or do that step on a computer.`, " ", el("button", { type: "button", class: "bpa-btn", onclick: () => { reloaded = null; render(); } }, "OK")));
       entries.forEach((e, i) => parts.push(card(e, i)));
@@ -321,12 +345,20 @@
     }
     // (Stop takes effect between the steps, and within finding the leg lifts and making the video)
     const progress = (e, stage) => (x) => { e.stage = stage; e.f = x; paint(e); };
-    // just the progress bar, not the whole page, while it works
+    // just the numbers and bars (the card's and the pinned one's), not the whole page, while it works
     const paint = (e) => {
-      const b = box.querySelector(".bpa-step.working .bpa-busy");
-      if (!b || (e.step != null && !b.querySelector(`.bpa-steps li:nth-child(${e.step + 1}).now`))) { render(); return; } // (a new step: the list redrawn)
-      b.querySelector("progress").value = e.step != null ? overall(e) : e.f || 0;
-      b.querySelector(".bpa-busy-text").textContent = e.step != null ? stepText(e) : `${e.stage} ${Math.round((e.f || 0) * 100)}%`;
+      const b = box.querySelector(".bpa-step.working .bpa-prog"), p = box.querySelector(".bpa-pin");
+      if (!b || !p || (e.step != null && !b.querySelector(`.bpa-steps li:nth-child(${e.step + 1}).now`))) { render(); return; } // (a new step: the list redrawn)
+      const all = pct(busyOverall(e)), now = pct(e.f);
+      b.querySelector(".bpa-prog-pct").textContent = all;
+      b.querySelector(".bpa-prog-name").textContent = stepName(e);
+      b.querySelector(".bpa-prog-stage").textContent = stageText(e);
+      b.querySelector(".bpa-bar i").style.width = all;
+      const sp = b.querySelector(".bpa-steps li.now .bpa-step-pct");
+      if (sp) sp.textContent = now;
+      p.querySelector(".bpa-pin-pct").textContent = all;
+      p.querySelector(".bpa-pin-text").textContent = `${stepName(e)} · ${now}`;
+      p.querySelector(".bpa-bar i").style.width = all;
     };
     // which step is going, kept on this device as it starts: if the phone runs out of memory and Safari reloads the page,
     // the queue says where it was when it comes back
