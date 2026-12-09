@@ -12,29 +12,32 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@800&family=Yellowtail&family=Mrs+Saint+Delafield&display=swap" />
 
-<!-- React (buildless, CDN) -->
-<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<!-- React, served from this site (vendor/, the exact versions unpkg.com was serving): a hiccup at a CDN used to leave
+     the whole dashboard on "React is not defined". To update one, download the new file into vendor/ and change its
+     name here. -->
+<script src="vendor/react-18.3.1.production.min.js"></script>
+<script src="vendor/react-dom-18.3.1.production.min.js"></script>
 <!-- Recharts (UMD build, depends on React/ReactDOM/PropTypes above) -->
-<script crossorigin src="https://unpkg.com/prop-types@15/prop-types.min.js"></script>
-<script crossorigin src="https://unpkg.com/recharts@2/umd/Recharts.js"></script>
+<script src="vendor/prop-types-15.8.1.min.js"></script>
+<script src="vendor/recharts-2.15.4.js"></script>
 <!-- Babel standalone so we can write JSX directly in the browser, no build step -->
 <script crossorigin src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
 <!-- PapaParse for robust client-side CSV parsing (Hawkin Dynamics / Evolt360 imports) -->
-<script crossorigin src="https://unpkg.com/papaparse@5/papaparse.min.js"></script>
-<!-- Supabase client (shared cloud storage + login, see supabase/SETUP.md) -->
-<script crossorigin src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<!-- html2canvas + jsPDF: client-side PDF snapshot for "Email to Athlete" / "Email Team Report" (see EmailComposer) -->
-<script crossorigin src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-<script crossorigin src="https://unpkg.com/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
-<!-- Leaflet: the map on the Off-Season Facilities page -->
+<script src="vendor/papaparse-5.7.1.min.js"></script>
+<!-- Supabase client (shared cloud storage + login, see supabase/SETUP.md), served from this site too -->
+<script src="vendor/supabase-js-2.120.0.js"></script>
+<!-- html2canvas + jsPDF: client-side PDF snapshot for "Email to Athlete" / "Email Team Report" (see EmailComposer).
+     Only used when a PDF is made, so they load after the page (defer) instead of holding it up. -->
+<script defer crossorigin src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+<script defer crossorigin src="https://unpkg.com/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+<!-- Leaflet: the map on the Off-Season Facilities page (after the page too) -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-<script crossorigin src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script defer crossorigin src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body>
 <div id="root">
   <div style="padding:40px;font-family:sans-serif;color:#9a9a9a;">
-    Loading dashboard&hellip; (requires internet access to load React/Recharts from CDN on first run)
+    Loading dashboard&hellip;
   </div>
 </div>
 
@@ -55,7 +58,7 @@
       '<div style="padding:40px;font-family:sans-serif;color:#f87171;white-space:pre-wrap;">' +
       "Failed to load the dashboard.\n\n" +
       (e.message || e) +
-      '\n\nThis page loads React/Recharts from unpkg.com on first run — check your internet connection or firewall/proxy settings for unpkg.com, then reload.</div>';
+      '\n\nCheck your internet connection, then reload the page.</div>';
   });
 </script>
 
@@ -5643,20 +5646,21 @@ function ImportAthletes({ onAdded, rosterGroup }) {
   );
 }
 
-// The status badge on a roster row or player card: click "Active" to make the player inactive, click
-// "Inactive" to make them active again. Alumni are not switched from here (use the pencil to change that).
+// The status badge on a roster row or player card. "Active" is only a label (a stray click used to make a player
+// inactive); to make someone inactive, use the pencil or the status on their profile. "Inactive" is a button: one
+// click makes them active again. Alumni are not switched from here (use the pencil to change that).
 function StatusBadge({ athlete, onChanged }) {
   const status = (athlete.status || "active").toLowerCase();
   if (status === "alumni") return <span className="badge neutral" title="Alumni. Use the pencil to change this.">Alumni</span>;
-  const active = status === "active";
-  const flip = (e) => {
+  if (status === "active") return <span className="badge good" title="Active. To make them inactive, use the pencil or the status on their profile.">Active</span>;
+  const activate = (e) => {
     e.stopPropagation();
-    window.AthleteStore.updateAthlete(athlete.id, { status: active ? "inactive" : "active" });
+    window.AthleteStore.updateAthlete(athlete.id, { status: "active" });
     if (onChanged) onChanged();
   };
   return (
-    <button className={`badge status-toggle ${active ? "good" : "neutral"}`} title={active ? "Active. Click to make inactive." : "Inactive. Click to make active."} onClick={flip}>
-      {active ? "Active" : "Inactive"}
+    <button className="badge status-toggle neutral" title="Inactive. Click to make them active again." onClick={activate}>
+      Inactive · Activate
     </button>
   );
 }
@@ -5796,8 +5800,8 @@ function TeamSelectInline({ athlete, onChanged }) {
   );
 }
 
-function MergeControl({ athlete, onChanged }) {
-  const [open, setOpen] = useState(false);
+function MergeControl({ athlete, onChanged, startOpen = false, onCancel = null }) {
+  const [open, setOpen] = useState(startOpen);
   const [targetId, setTargetId] = useState("");
 
   if (!open) {
@@ -5834,10 +5838,53 @@ function MergeControl({ athlete, onChanged }) {
         {others.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
       </select>
       <button className="btn-link" disabled={!targetId} onClick={handleMerge}>Go</button>
-      <button className="btn-link" onClick={(e) => { e.stopPropagation(); setOpen(false); setTargetId(""); }}>Cancel</button>
+      <button className="btn-link" onClick={(e) => { e.stopPropagation(); setOpen(false); setTargetId(""); if (onCancel) onCancel(); }}>Cancel</button>
     </span>
   );
 }
+
+// The "..." at the end of a roster row: Edit, Merge and Remove, kept out of the row so a stray click cannot use them.
+// The menu is fixed to the screen under the button (the roster table scrolls sideways and would clip it).
+function RowMenu({ athlete, onEdit, onRemove, onChanged }) {
+  const [pos, setPos] = useState(null); // where the open menu sits, or null when closed
+  const [merging, setMerging] = useState(false);
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    if (!pos) return undefined;
+    const close = (e) => { if (!ref.current || !ref.current.contains(e.target)) setPos(null); };
+    const closeNow = () => setPos(null);
+    document.addEventListener("pointerdown", close);
+    window.addEventListener("scroll", closeNow, true);
+    window.addEventListener("resize", closeNow);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      window.removeEventListener("scroll", closeNow, true);
+      window.removeEventListener("resize", closeNow);
+    };
+  }, [pos]);
+  if (merging) return <MergeControl athlete={athlete} onChanged={onChanged} startOpen onCancel={() => setMerging(false)} />;
+  const toggle = (e) => {
+    if (pos) { setPos(null); return; }
+    const r = e.currentTarget.getBoundingClientRect();
+    setPos({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) });
+  };
+  const pick = (fn) => (e) => { e.stopPropagation(); setPos(null); fn(e); };
+  return (
+    <span className="row-menu" ref={ref} onClick={(e) => e.stopPropagation()}>
+      <button type="button" className="row-menu-btn" title="Edit, merge or remove" aria-label={`More for ${athlete.name}`} aria-expanded={!!pos} onClick={toggle}>&#8943;</button>
+      {pos && (
+        <div className="row-menu-pop" role="menu" style={{ top: pos.top, right: pos.right }}>
+          <button type="button" role="menuitem" onClick={pick(onEdit)}>Edit</button>
+          <button type="button" role="menuitem" onClick={pick(() => setMerging(true))}>Merge into another profile…</button>
+          <button type="button" role="menuitem" className="danger" onClick={pick(onRemove)}>Remove from roster…</button>
+        </div>
+      )}
+    </span>
+  );
+}
+
+// a roster cell shown as text (edited with the pencil, not in the row)
+const rosterText = (v) => (v ? v : <span className="roster-blank">—</span>);
 
 // Free-text equivalent of LocationSelect/TeamSelectInline (click to edit, save on blur) — Cubs
 // Roster only, so this stays out of the regular DST roster's row shape entirely.
@@ -6053,22 +6100,21 @@ function AthleteRow({ athlete, onSelect, onOpenTab, onDataChange, checked, onTog
         <button className="row-edit" onClick={startEdit} title={`Edit ${athlete.name}`} aria-label={`Edit ${athlete.name}`}>&#9998;</button>
         <Avatar athlete={athlete} />{displayName(athlete)}
         {athlete.singleSession && <button className="single-chip no-print" title="Added in Coach Mode for a single session (just a name). Click to make them a full profile." onClick={(e) => { e.stopPropagation(); if (window.confirm(`Make ${athlete.name} a full profile? The Single session tag comes off; fill in their details on their profile.`)) { window.AthleteStore.updateAthlete(athlete.id, { singleSession: false }); onDataChange(); } }}>Single session</button>}
-        {/* click to switch between active and inactive */}
+        {/* Active is a label; Inactive is a button that makes them active again */}
         <span className="row-status">{showFacility ? <CubsCoachBadge athlete={athlete} onChanged={onDataChange} /> : <StatusBadge athlete={athlete} onChanged={onDataChange} />}</span>
         <SeenNote athleteId={athlete.id} />
       </td>
-      <td><PositionSelect athlete={athlete} onChanged={onDataChange} /></td>
+      <td className="roster-text">{rosterText(athlete.position && athlete.position !== "Unassigned" ? athlete.position : "")}</td>
       {showFacility && <td onClick={(e) => e.stopPropagation()}><OffseasonFacilityInline athlete={athlete} onChanged={onDataChange} /></td>}
       {showFacility && <CubsContactCells athlete={athlete} onChanged={onDataChange} />}
       {!showFacility && <td onClick={(e) => e.stopPropagation()}><WeekOverWeekTicker athleteId={athlete.id} onOpenTab={() => onOpenTab(athlete.id, "performance")} /></td>}
       <td onClick={(e) => e.stopPropagation()}><ProgramStatusBadge athleteId={athlete.id} onOpenTab={() => onOpenTab(athlete.id, "programming")} /></td>
       <td onClick={(e) => e.stopPropagation()}><AssessmentDueBadge athleteId={athlete.id} onOpenTab={(tab) => onOpenTab(athlete.id, tab || "assessment")} /><GoalBadges athleteId={athlete.id} small /></td>
-      <td><LeagueSelect athlete={athlete} onChanged={onDataChange} /></td>
-      <td><TeamSelectInline key={athlete.league || "none"} athlete={athlete} onChanged={onDataChange} /></td>
-      <td><LocationSelect athlete={athlete} onChanged={onDataChange} /></td>
-      <td onClick={(e) => e.stopPropagation()}>
-        <MergeControl athlete={athlete} onChanged={onDataChange} />
-        <button className="btn-link" style={{ color: "var(--danger)" }} onClick={handleDelete}>Remove</button>
+      <td className="roster-text">{rosterText(athlete.league)}</td>
+      <td className="roster-text">{rosterText(athlete.team)}</td>
+      <td className="roster-text">{rosterText(athlete.dstLocation)}</td>
+      <td className="roster-menu-cell" onClick={(e) => e.stopPropagation()}>
+        <RowMenu athlete={athlete} onEdit={startEdit} onRemove={handleDelete} onChanged={onDataChange} />
       </td>
     </tr>
   );
@@ -9748,13 +9794,41 @@ function PlayerCardEdit({ athlete, onChanged }) {
 }
 
 let lastProfilesTab = "active"; // remembered while the dashboard stays open, so coming back from a profile lands on the same tab
+let lastProfilesSearch = ""; // the search box too: it stays as typed across the tabs and coming back from a profile
+const PROFILE_TAB_LABEL = { active: "Active Players", cubs: "Chicago Cubs", alumni: "Alumni", inactive: "Inactive", coaches: "Coaches" };
+// who is on each Player Profiles tab (the same lists the tabs show)
+function profilesTabRoster(tab) {
+  const statusOf = (a) => (a.status || "active").toLowerCase();
+  if (tab === "coaches") return getCoaches();
+  if (tab === "alumni" || tab === "inactive") return getRoster().filter((a) => statusOf(a) === tab);
+  return getRoster().filter((a) => statusOf(a) === "active" && isCubsOnlyAthlete(a) === (tab === "cubs"));
+}
 function PlayerProfilesPage({ onSelect, dataVersion, onDataChange }) {
   const [tab, setTabState] = useState(lastProfilesTab);
   const setTab = (t) => { lastProfilesTab = t; setTabState(t); };
+  const [search, setSearchState] = useState(lastProfilesSearch);
+  const setSearch = (v) => { lastProfilesSearch = v; setSearchState(v); };
   const statusOf = (a) => (a.status || "active").toLowerCase();
   const count = (status) => getRoster().filter((a) => statusOf(a) === status).length;
   // Cubs-only players (on the Cubs roster and not also a DST client) have their own roster, apart from Active.
   const cubsCount = getRoster().filter((a) => statusOf(a) === "active" && isCubsOnlyAthlete(a)).length;
+  // The search looks in every group: matches on the other tabs are listed under this one's, each tagged with its group
+  // (a click on the tag opens that tab, a click on the card opens the profile).
+  const q = search.trim().toLowerCase();
+  const elsewhere = useMemo(() => {
+    if (!q) return [];
+    const seen = new Set(profilesTabRoster(tab).map((a) => String(a.id)));
+    const out = [];
+    ["active", "cubs", "alumni", "inactive", "coaches"].filter((t) => t !== tab).forEach((t) => {
+      profilesTabRoster(t).forEach((a) => {
+        if (seen.has(String(a.id)) || !(a.name || "").toLowerCase().includes(q)) return;
+        seen.add(String(a.id));
+        out.push({ a, t });
+      });
+    });
+    return out.sort((x, y) => lastNameOnly(x.a.name).localeCompare(lastNameOnly(y.a.name)));
+    // eslint-disable-next-line
+  }, [q, tab, dataVersion]);
   return (
     <div>
       {/* adding someone, as on Team Overview: an athlete, or a coach once their login exists */}
@@ -9772,15 +9846,38 @@ function PlayerProfilesPage({ onSelect, dataVersion, onDataChange }) {
         <button className={`pill-tab ${tab === "coaches" ? "active" : ""}`} onClick={() => { window.AthleteStore.ensureCoachRecords(COACH_ROSTER_GROUP, coachNameFromEmail); setTab("coaches"); }}>Coaches ({window.AthleteStore.accountHolders().length})</button>
       </div>
       {tab === "alumni"
-        ? <AlumniPage onSelect={onSelect} dataVersion={dataVersion} />
-        : <PlayerDirectoryPage key={tab} onSelect={onSelect} dataVersion={dataVersion} cubs={tab === "cubs"} coaches={tab === "coaches"} inactive={tab === "inactive"} />}
+        ? <AlumniPage onSelect={onSelect} dataVersion={dataVersion} search={search} setSearch={setSearch} elsewhereCount={elsewhere.length} />
+        : <PlayerDirectoryPage key={tab} onSelect={onSelect} dataVersion={dataVersion} cubs={tab === "cubs"} coaches={tab === "coaches"} inactive={tab === "inactive"} search={search} setSearch={setSearch} elsewhereCount={elsewhere.length} />}
+      {elsewhere.length > 0 && (
+        <div className="profiles-elsewhere">
+          <h3 className="profiles-elsewhere-h">Also matching “{search.trim()}” on other tabs</h3>
+          <div className="player-grid">
+            {elsewhere.map(({ a, t }) => (
+              <div className="player-card" key={`${t}-${a.id}`} onClick={() => onSelect(a.id)}>
+                <div className="player-card-photo">
+                  <ProfilePhoto athlete={a} />
+                </div>
+                <div className="player-card-name">
+                  <TeamLogo team={a.team} />
+                  {lastFirstName(a.name)}
+                </div>
+                <div className="player-card-meta">{t === "coaches" ? coachLocationsText(a) : [a.position, a.team, a.dstLocation].filter(Boolean).join(" · ")}</div>
+                <button type="button" className="badge neutral profiles-group-tag" title={`Open the ${PROFILE_TAB_LABEL[t]} tab`} onClick={(e) => { e.stopPropagation(); setTab(t); }}>{PROFILE_TAB_LABEL[t]}</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+// the empty message on a tab when nobody on it matches the search
+const noMatchText = (what, elsewhereCount) => (elsewhereCount
+  ? `No ${what} on this tab match. ${elsewhereCount} ${elsewhereCount === 1 ? "match is" : "matches are"} on other tabs, below.`
+  : `No ${what} match your search.`);
 
-function AlumniPage({ onSelect, dataVersion }) {
+function AlumniPage({ onSelect, dataVersion, search, setSearch, elsewhereCount = 0 }) {
   const [tick, bump] = useState(0); // bumped when a card is edited, so the list re-reads the roster
-  const [search, setSearch] = useState("");
   const roster = getRoster().filter((a) => (a.status || "active").toLowerCase() === "alumni");
 
   const filtered = useMemo(() => {
@@ -9832,7 +9929,7 @@ function AlumniPage({ onSelect, dataVersion }) {
         </div>
       ) : (
         <div className="panel">
-          <div className="empty-state">No alumni match your search.</div>
+          <div className="empty-state">{noMatchText("alumni", elsewhereCount)}</div>
         </div>
       )}
     </div>
@@ -9840,9 +9937,8 @@ function AlumniPage({ onSelect, dataVersion }) {
 }
 
 // `cubs` shows the Cubs-only roster (on the Cubs 40-man and not also a DST client); otherwise the active DST roster.
-function PlayerDirectoryPage({ onSelect, dataVersion, cubs = false, coaches = false, inactive = false }) {
+function PlayerDirectoryPage({ onSelect, dataVersion, cubs = false, coaches = false, inactive = false, search, setSearch, elsewhereCount = 0 }) {
   const [tick, bump] = useState(0); // bumped when a card is edited, so the list re-reads the roster
-  const [search, setSearch] = useState("");
   // the Coaches tab lists everyone with a login (see COACH_ROSTER_GROUP) rather than athletes
   // the Inactive tab lists every inactive player, DST and Cubs alike
   const roster = coaches ? getCoaches() : inactive ? getRoster().filter((a) => (a.status || "active").toLowerCase() === "inactive") : getRoster().filter((a) => (a.status || "active").toLowerCase() === "active" && isCubsOnlyAthlete(a) === cubs);
@@ -9900,7 +9996,7 @@ function PlayerDirectoryPage({ onSelect, dataVersion, cubs = false, coaches = fa
         </div>
       ) : (
         <div className="panel">
-          <div className="empty-state">No athletes match your search.</div>
+          <div className="empty-state">{noMatchText(coaches ? "coaches" : "athletes", elsewhereCount)}</div>
         </div>
       )}
     </div>
@@ -11768,7 +11864,7 @@ const PROFILES_TOUR = [
   { sel: "[data-tour='profiles-search']", title: "Search", text: "Type part of a name to find someone on the list that’s showing." },
   { sel: ".player-card", optional: true, title: "Open a profile", text: "Click a card to open that athlete. Their profile’s tabs hold the player plan, programs, testing, assessments, the training log and more." },
   { sel: ".player-card .card-edit", optional: true, title: "Quick edits", text: "The pencil changes a name, jersey number, position or status right on the card, without opening the profile." },
-  { sel: ".player-card .status-toggle", optional: true, title: "Active or inactive", text: "Click the badge to switch someone between Active and Inactive. Inactive players move to the Inactive tab, where the same badge brings them back." },
+  { sel: ".player-card .status-toggle", optional: true, title: "Bring someone back", text: "On the Inactive tab, click Inactive · Activate on a card to make that player active again. To make someone inactive, use the pencil on their card or the status on their profile." },
 ];
 const TOURS = { team: { name: "home", steps: HOME_TOUR }, players: { name: "profiles", steps: PROFILES_TOUR } };
 

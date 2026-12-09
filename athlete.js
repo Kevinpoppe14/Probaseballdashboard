@@ -4446,13 +4446,18 @@
     const sessions = item ? (item.week.sessions || []) : [];
     dayIdx = Math.min(dayIdx, Math.max(0, sessions.length - 1));
     const go = (fn) => () => { fn(); render(); window.scrollTo(0, 0); };
+    // The header shows the week of the open program (Week 2 of 4), not the week of the whole plan (Week 10 of 40):
+    // two week numbers on one screen confused athletes and coaches. A week with nothing on it shows just its dates.
+    const progWeek = item && !window.isSentProgram(item.program.id) ? `Week ${item.weekNo} of ${item.program.weeks.length}` : "";
+    const thisWeek = weekIdx === currentWeek();
+    const weekTitle = progWeek ? `${progWeek}${thisWeek ? " · This week" : ""}` : (thisWeek ? "This week" : weekDates(weekIdx));
 
     const top = el("div", { class: "top" },
       window.DSTTour && !coachId ? el("button", { class: "tour-help", "aria-label": "How this app works", title: "How this app works", onclick: () => window.DSTTour.start(PHONE_TOUR) }, "?") : null,
       el("div", { class: "brand" }, logo(), el("div", { class: "who" }, data.athlete.name || "My Program")),
       el("div", { class: "weekbar" },
         el("button", { class: "nav", "aria-label": "Previous week", disabled: weekIdx <= 0, onclick: go(() => { weekIdx -= 1; dayIdx = 0; }) }, "‹"),
-        el("h1", null, `Week ${weekIdx + 1} of ${plan.weeks}${weekIdx === currentWeek() ? " · This week" : ""}`, el("small", null, weekDates(weekIdx))),
+        el("h1", null, weekTitle, weekTitle !== weekDates(weekIdx) ? el("small", null, weekDates(weekIdx)) : null),
         el("button", { class: "nav", "aria-label": "Next week", disabled: weekIdx >= plan.weeks - 1, onclick: go(() => { weekIdx += 1; dayIdx = 0; }) }, "›")));
 
     const parts = [top];
@@ -4481,7 +4486,8 @@
       const canChange = staff && window.QuickAssign && !window.isSentProgram(item.program.id) && item.block.id;
       main.append(el("p", { class: "program-name" }, window.isSentProgram(item.program.id)
         ? `${item.lane.name} · ${(s && s.name) || item.program.name}`
-        : `${item.program.name} · ${item.week.name || `Week ${item.weekNo}`} (${item.weekNo} of ${item.program.weeks.length})`,
+        // the week is in the header; its own name stays here only when it says more than "Week 2" (Week 4 (51*))
+        : `${item.program.name}${(item.week.name || "").trim() && item.week.name.trim() !== `Week ${item.weekNo}` ? ` · ${item.week.name.trim()}` : ""}`,
         canChange ? el("button", { class: "program-change", title: "Start it another week, swap it, or take it off", onclick: () => window.QuickAssign.open({ overlay, close: closeVideo, status: showStatus, manage: item.block.id, onAssignedSelf: () => setTimeout(() => window.location.reload(), 600) }) }, "Change") : null,
         // the whole program as a PDF, to print or keep (the same one the dashboard prints)
         el("button", { class: "program-change program-pdf", title: "The whole program as a PDF, to print or save", onclick: () => printProgram(item) }, "Print / PDF"),

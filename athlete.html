@@ -239,6 +239,8 @@
   .cm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .cm-grid button, .cm-foot button { min-height: 46px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 14.5px; font-weight: 600; line-height: 1.2; }
   .cm-grid button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  /* the Progress page's "Got an idea?" card: its button had no style of its own and came out white on white */
+  .idea-card button.primary { margin-top: 10px; min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
   .cm-grid button:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .cm-foot { display: flex; gap: 8px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
   .cm-foot button { flex: 1 1 0; font-weight: 500; }

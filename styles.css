@@ -4887,3 +4887,29 @@ table.roster-with-plans > tbody > tr:not(.roster-plan-row) > td { border-bottom:
 /* a single-session athlete added in Coach Mode (just a name); click to make them a full profile */
 .single-chip { margin-left: 6px; padding: 1px 8px; font-size: 11px; font-weight: 700; border-radius: 999px; border: 1px solid var(--border); background: none; color: var(--text-dim); cursor: pointer; vertical-align: middle; }
 .single-chip:hover { border-color: var(--accent); color: var(--text); }
+
+/* Team Overview roster: read-only cells (edit with the pencil) and the row's ... menu (Edit, Merge, Remove) */
+.roster-text { white-space: nowrap; }
+.roster-blank { color: var(--text-dim); }
+.roster-menu-cell { width: 1%; text-align: right; }
+.row-menu-btn {
+  background: none; border: 1px solid transparent; border-radius: 6px; padding: 0 8px; height: 28px; min-width: 32px;
+  font-size: 18px; line-height: 1; color: var(--text-dim); cursor: pointer;
+}
+.row-menu-btn:hover, .row-menu-btn[aria-expanded="true"] { color: var(--text); border-color: var(--border); background: var(--surface-hover, rgba(128, 128, 128, 0.15)); }
+.row-menu-pop {
+  position: fixed; z-index: 1000; min-width: 210px; padding: 4px; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.row-menu-pop button {
+  background: none; border: none; text-align: left; padding: 8px 12px; border-radius: 6px; font: inherit; font-size: 13px;
+  color: var(--text); cursor: pointer;
+}
+.row-menu-pop button:hover { background: var(--surface-hover, rgba(128, 128, 128, 0.15)); }
+.row-menu-pop button.danger { color: var(--danger); }
+
+/* Player Profiles: matches for the search on the other tabs, under the open tab's */
+.profiles-elsewhere { margin-top: 18px; }
+.profiles-elsewhere-h { font-size: 14px; font-weight: 600; color: var(--text-dim); margin: 0 0 10px; }
+.badge.profiles-group-tag { border: 1px solid var(--border); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.badge.profiles-group-tag:hover { border-color: currentColor; }

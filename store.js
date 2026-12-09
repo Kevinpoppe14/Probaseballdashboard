@@ -98,7 +98,11 @@
     };
     return (fn) => new Promise((resolve, reject) => { queue.push({ fn, resolve, reject }); runNext(); });
   }
-  const dbLimit = makeLimiter(2);
+  // Dec 2026: force tests are now read from the slim view (force_tests_slim, the raw Hawkin record trimmed off), and
+  // those pages have their own limit (heavyLimit, 3 at once). The other tables are small rows, so up to 6 of their
+  // requests go at once; at 2 for everything, signing in took ~36 s, mostly waiting in this queue.
+  const dbLimit = makeLimiter(6);
+  const heavyLimit = makeLimiter(3);
 
   // A page that fails (a statement timeout, a dropped connection) is retried a couple of times
   // with a short backoff before giving up — the alternative (store.js's old behavior) was to log
@@ -270,23 +274,55 @@
     return all;
   }
 
-  // A view that builds each row (force_tests_slim trims the raw Hawkin record) is read page after page from the last
-  // id, not by offset: with an offset, Postgres builds every skipped row too, so each page costs more than the one
-  // before. One page at a time; null if the view can't be read (not set up yet), for the caller to fall back.
-  async function fetchSlim(view) {
+  // A view that builds each row (force_tests_slim trims the raw Hawkin record) is read by id range, never by offset:
+  // with an offset, Postgres builds every skipped row too, so each page costs more than the one before. The ids come
+  // first from the table itself (ids only, quick), split every 800 into ranges, and the ranges are read side by side
+  // (heavyLimit); a range is read page after page from its last id, so rows added meanwhile are never skipped. The
+  // rows come back in id order, as before. Null if the view can't be read (not set up yet), for the caller to fall back.
+  async function fetchSlim(view, table = "force_tests") {
+    const CHUNK = 800;
+    const ids = await fetchIds(table);
+    const bounds = [];
+    if (ids) for (let i = CHUNK; i < ids.length; i += CHUNK) bounds.push(ids[i]);
+    const ranges = [null, ...bounds].map((lo, i) => [lo, i < bounds.length ? bounds[i] : null]);
+    const parts = await Promise.all(ranges.map(([lo, hi]) => fetchSlimRange(view, lo, hi)));
+    if (parts.every((p) => p === null)) return null;
+    if (parts.some((p) => p === null || p.partial)) console.error(`AthleteStore: part of ${view} didn't load — some rows may be missing this session`);
+    return parts.reduce((all, p) => (p ? all.concat(p.rows) : all), []);
+  }
+  // one id range of a view: from lo (or the start) up to, not including, hi (or the end)
+  async function fetchSlimRange(view, lo, hi) {
     const PAGE_SIZE = 1000;
-    let all = [], last = null;
+    let rows = [], last = null;
     for (;;) {
       const page = await withRetry(
-        () => dbLimit(() => { const q = sb().from(view).select("*").order("id").limit(PAGE_SIZE); return last == null ? q : q.gt("id", last); }),
-        `load ${view} (after ${last || "start"})`
+        () => heavyLimit(() => {
+          let q = sb().from(view).select("*").order("id").limit(PAGE_SIZE);
+          if (last != null) q = q.gt("id", last); else if (lo != null) q = q.gte("id", lo);
+          if (hi != null) q = q.lt("id", hi);
+          return q;
+        }),
+        `load ${view} (from ${last || lo || "start"})`
       );
-      if (page.error) return all.length ? (console.error(`AthleteStore: giving up partway through ${view} — some rows may be missing this session`, page.error), all) : null;
-      const rows = page.data || [];
-      all = all.concat(rows);
-      if (rows.length < PAGE_SIZE) return all;
-      last = rows[rows.length - 1].id;
+      if (page.error) return rows.length ? { rows, partial: true } : null;
+      const got = page.data || [];
+      rows = rows.concat(got);
+      if (got.length < PAGE_SIZE) return { rows };
+      last = got[got.length - 1].id;
     }
+  }
+  // every id in a table, in id order (pages of ids only, requested together); null if it can't be read
+  async function fetchIds(table) {
+    const PAGE_SIZE = 1000;
+    const page = (from) => withRetry(() => dbLimit(() => sb().from(table).select("id", from === 0 ? { count: "exact" } : undefined).order("id").range(from, from + PAGE_SIZE - 1)), `list ${table} ids (from ${from})`);
+    const first = await page(0);
+    if (first.error) return null;
+    const total = typeof first.count === "number" ? first.count : (first.data || []).length;
+    const rest = [];
+    for (let from = PAGE_SIZE; from < total; from += PAGE_SIZE) rest.push(page(from));
+    const pages = [first, ...(await Promise.all(rest))];
+    if (pages.some((p) => p.error)) return null;
+    return pages.reduce((all, p) => all.concat((p.data || []).map((r) => r.id)), []);
   }
 
   // Pushes everything currently in `state` up to Supabase in one shot — used exactly once, the
