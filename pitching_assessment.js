@@ -416,7 +416,6 @@
         <div className="panel no-print">
           <h2>Pitching Assessment <small>Digital version of the DST Mechanical Analysis sheet</small></h2>
           <div className="assess-history">
-            {!list.length && <span className="assess-row-note">No pitching assessments yet. Click "+ New Pitching Assessment" to start one.</span>}
             {[...list].reverse().map((a) => (
               <span key={a.id} className={`assess-history-item${a.id === selectedId ? " active" : ""}`}>
                 <button type="button" className="assess-history-btn" onClick={() => setSelectedId(a.id)} title="Open this assessment">
@@ -453,7 +452,7 @@
             />
           </React.Fragment>
         ) : (
-          <div className="panel"><div className="empty-state">No pitching assessments yet for {athlete.name}. Click "+ New Pitching Assessment" to start one.</div></div>
+          <div className="panel"><div className="empty-state">No pitching assessment for {athlete.name} yet.<div style={{ marginTop: 12 }}><button className="btn btn-primary" onClick={addNew}>+ New Pitching Assessment</button></div></div></div>
         )}
       </div>
     );

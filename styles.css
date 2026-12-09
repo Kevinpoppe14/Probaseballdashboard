@@ -4979,7 +4979,7 @@ table.roster-with-plans > tbody > tr:not(.roster-plan-row) > td { border-bottom:
 }
 .topbar-round:hover, .topbar-round[aria-expanded="true"] { background: rgba(255, 255, 255, 0.16); }
 :root[data-theme="light"] .topbar-round { background: rgba(0, 0, 0, 0.05); border-color: #c7cbd1; }
-.topbar-round.topbar-avatar { background: var(--dst-red); border-color: var(--dst-red); color: #fff; }
+.topbar-round.topbar-avatar, :root[data-theme="light"] .topbar-round.topbar-avatar { background: var(--dst-red); border-color: var(--dst-red); color: #fff; }
 .topbar-round .whats-new-dot { top: -2px; right: -2px; }
 .topbar-back-app { display: inline-flex; align-items: center; padding: 5px 12px; border-radius: 999px; background: var(--dst-red); color: #fff; font-size: 13px; font-weight: 700; text-decoration: none; }
 .pop-menu-list { min-width: 190px; }
@@ -4992,3 +4992,19 @@ table.roster-with-plans > tbody > tr:not(.roster-plan-row) > td { border-bottom:
 .crumb-sep { color: var(--text-dim); }
 .crumb span:last-child { color: var(--text); font-weight: 600; }
 .profile-more-btn { font-size: 18px; }
+
+/* Reports: Who / What / When, each a labelled row, then the buttons */
+.rp-steps { display: grid; gap: 8px; margin: 10px 0 12px; }
+.rp-step { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.rp-step-label { flex: 0 0 52px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-dim); }
+.rp-steps select, .rp-steps input { padding: 7px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; }
+.rp-seg button.on { background: var(--pill-on-bg); color: var(--pill-on-fg); }
+.rp-actions { padding-top: 10px; border-top: 1px solid var(--border); }
+
+/* Programs: one header row (search, coach, tag, then ⋯ and + New ▾ at the right); a card's Assign and ⋯ */
+.program-toolbar { margin: 8px 0 14px; }
+.program-toolbar .facility-search { flex: 1 1 260px; max-width: 420px; }
+.program-new { margin-left: auto; display: inline-flex; gap: 8px; align-items: center; }
+.program-new .pop-menu { display: inline-flex; }
+.program-card-btns { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; }
+.program-card-btns .pop-menu { display: inline-flex; }

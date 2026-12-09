@@ -1064,7 +1064,6 @@
           {/* One button per saved assessment — click to pull it up, click the × to delete it —
               instead of picking a date out of a dropdown. Newest logged assessment first. */}
           <div className="assess-history">
-            {!list.length && <span className="assess-row-note">No assessments yet — click "+ New Assessment" to start one.</span>}
             {[...list].reverse().map((a) => (
               <span key={a.id} className={`assess-history-item${a.id === selectedId ? " active" : ""}`}>
                 <button type="button" className="assess-history-btn" onClick={() => setSelectedId(a.id)} title="Open this assessment">
@@ -1106,7 +1105,7 @@
             <AssessmentForm key={record.id} record={record} athlete={athlete} onSave={handleSave} />
           </React.Fragment>
         ) : (
-          <div className="panel"><div className="empty-state">No assessments yet for {athlete.name} &mdash; click "+ New Assessment" to start one.</div></div>
+          <div className="panel"><div className="empty-state">No biomechanical assessment for {athlete.name} yet.<div style={{ marginTop: 12 }}><button className="btn btn-primary" onClick={addNew}>+ New Assessment</button></div></div></div>
         )}
       </div>
     );

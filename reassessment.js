@@ -428,8 +428,8 @@
                   <XAxis dataKey="label" tick={{ fontSize: 10, fill: ink }} />
                   <YAxis tick={{ fontSize: 10, fill: ink }} domain={["auto", "auto"]} />
                   {!paper && <Tooltip contentStyle={{ background: "#1b1d21", border: "1px solid #333", fontSize: 12 }} />}
-                  <Line type="monotone" dataKey="L" name={c.single ? c.title : "Left"} stroke="#c8102e" strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={!paper} />
-                  {!c.single && <Line type="monotone" dataKey="R" name="Right" stroke="#2f7fc1" strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={!paper} />}
+                  <Line type="linear" dataKey="L" name={c.single ? c.title : "Left"} stroke="#c8102e" strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={!paper} />
+                  {!c.single && <Line type="linear" dataKey="R" name="Right" stroke="#2f7fc1" strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={!paper} />}
                 </LineChart>
               </ResponsiveContainer>
             </div>

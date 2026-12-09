@@ -2914,6 +2914,15 @@ function ProgramsPage({ nav, setNav, onSelectAthlete }) {
     setSelected(new Set());
     bump();
   };
+  // one program, from its card's ⋯
+  const deleteOne = (p) => {
+    const on = athletesOnProgram(p.id).length;
+    const warn = on ? ` It is on ${on} athlete${on === 1 ? "'s" : "s'"} periodization chart${on === 1 ? "" : "s"}; ${on === 1 ? "that block" : "those blocks"} will lose the program.` : "";
+    if (!window.confirm(`Delete ${p.name}?${warn} This can't be undone.`)) return;
+    S.deleteProgram(p.id);
+    setSelected((s) => { const n = new Set(s); n.delete(p.id); return n; });
+    bump();
+  };
   const deleteSelected = () => {
     const n = selectedPrograms.length;
     const assigned = selectedPrograms.filter((p) => athletesOnProgram(p.id).length > 0).length;
@@ -3005,11 +3014,33 @@ function ProgramsPage({ nav, setNav, onSelectAthlete }) {
           );
         })}
       </div>
-      <div className="facility-toolbar">
-        <button className="btn-link" onClick={addFolder}>{folder ? "+ New subfolder" : "+ New folder"}</button>
-        {folder && <button className="btn-link" onClick={renameFolder}>Rename folder</button>}
-        {folder && <button className="btn-link" onClick={deleteFolder}>Delete folder</button>}
-        <button className="btn btn-assign" style={{ marginLeft: "auto" }} onClick={() => setNewChoice(newChoice ? null : "ask")}>{`+ New ${folder ? `${leafOf(folder)} ` : ""}program`.toUpperCase()}</button>
+      {/* one row: search by name or coach, the coach and tag filters (all across every folder), then + New ▾ */}
+      <div className="facility-toolbar program-toolbar">
+        <input className="facility-search" value={query} placeholder="Search programs by name or coach" onChange={(e) => setQuery(e.target.value)} />
+        <select value={coach} onChange={(e) => setCoach(e.target.value)} title="Show programs written by one coach">
+          <option value="">All coaches</option>
+          {coaches.map((c) => <option key={c} value={c}>{coachName(c)}</option>)}
+          {programs.some((p) => !p.createdBy) && <option value="__none__">No coach recorded</option>}
+        </select>
+        {allTags.length > 0 && (
+          <select value={tag} onChange={(e) => setTag(e.target.value)} title="Show programs with one tag">
+            <option value="">All tags</option>
+            {allTags.map((t) => <option key={t} value={t}>{t} ({programs.filter((p) => (p.tags || []).includes(t)).length})</option>)}
+          </select>
+        )}
+        {searching && <button className="btn-link" onClick={() => { setQuery(""); setCoach(""); setTag(""); }}>Clear</button>}
+        <span className="program-new">
+          {folder && <PopMenu className="row-menu-btn" label="⋯" title="Rename or delete this folder" ariaLabel="Folder actions" items={[{ label: "Rename folder…", onClick: renameFolder }, { label: "Delete folder…", danger: true, onClick: deleteFolder }]} />}
+          <PopMenu
+            className="btn btn-primary"
+            label="+ New ▾"
+            title="A new program or folder"
+            items={[
+              { label: folder ? `Program in ${leafOf(folder)}…` : "Program…", onClick: () => setNewChoice("ask") },
+              { label: folder ? `Folder in ${leafOf(folder)}` : "Folder", onClick: addFolder },
+            ]}
+          />
+        </span>
       </div>
       {/* "+ New program" first asks how to start: a blank program, or a copy of an existing one to change */}
       {newChoice && (
@@ -3042,22 +3073,7 @@ function ProgramsPage({ nav, setNav, onSelectAthlete }) {
           )}
         </div>
       )}
-      {/* search by name, and by the coach who wrote the program; both look across every folder */}
-      <div className="facility-toolbar program-search">
-        <input className="facility-search" value={query} placeholder="Search programs by name or coach" onChange={(e) => setQuery(e.target.value)} />
-        <select value={coach} onChange={(e) => setCoach(e.target.value)} title="Show programs written by one coach">
-          <option value="">All coaches</option>
-          {coaches.map((c) => <option key={c} value={c}>{coachName(c)}</option>)}
-          {programs.some((p) => !p.createdBy) && <option value="__none__">No coach recorded</option>}
-        </select>
-        {allTags.length > 0 && (
-          <select value={tag} onChange={(e) => setTag(e.target.value)} title="Show programs with one tag">
-            <option value="">All tags</option>
-            {allTags.map((t) => <option key={t} value={t}>{t} ({programs.filter((p) => (p.tags || []).includes(t)).length})</option>)}
-          </select>
-        )}
-        {searching && <button className="btn-link" onClick={() => { setQuery(""); setCoach(""); setTag(""); }}>Clear</button>}
-      </div>
+
       {searching && <div className="facility-note" style={{ marginTop: 0, marginBottom: 10 }}>{here.length} program{here.length === 1 ? "" : "s"} found across all folders.</div>}
       {!searching && subfolders.length > 0 && (
         <div className="program-folders">
@@ -3125,9 +3141,9 @@ function ProgramsPage({ nav, setNav, onSelectAthlete }) {
               <ProgramTags tags={p.tags} all={allTags} onChange={(t) => { S.saveProgram({ ...p, tags: t }); bump(); }} />
               {searching && <div className="program-created">In {p.folder ? p.folder.replace(/\//g, " › ") : "All programs (no folder)"}</div>}
               {p.createdBy && (
-                <div className="program-created">
-                  Created by {USER_DISPLAY_NAMES[p.createdBy] || p.createdBy}
-                  {p.createdAt ? ` · ${new Date(p.createdAt).toLocaleDateString()}` : ""}
+                <div className="program-created" title={`Created by ${p.createdBy}`}>
+                  {coachName(p.createdBy).split(" ")[0]}
+                  {p.createdAt ? ` · ${new Date(p.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : ""}
                 </div>
               )}
               {p.description && <div className="facility-notes" style={{ marginTop: 6 }}>{p.description}</div>}
@@ -3145,10 +3161,22 @@ function ProgramsPage({ nav, setNav, onSelectAthlete }) {
                   </div>
                 );
               })()}
+              {/* how many have it, Assign, and the rest (print, delete) behind ⋯ */}
               <div className="facility-card-actions no-print">
-                <button className="btn btn-assign" onClick={() => setAssigning(p)}>Assign to athletes or a group</button>
                 <span className="facility-used">{athletesOnProgram(p.id).length} assigned</span>
-                <ProgramPdfButton program={p} />
+                <span className="program-card-btns">
+                  <button className="btn-link" onClick={() => setAssigning(p)} title="Put this program on athletes' plans, or a group's">Assign…</button>
+                  <PopMenu
+                    className="row-menu-btn"
+                    label="⋯"
+                    title="Print or delete"
+                    ariaLabel={`More for ${p.name}`}
+                    items={[
+                      { label: "Print / Save PDF", onClick: () => openProgramPdf(p, "", false).catch((e) => console.error("Program PDF failed", e)) },
+                      { label: "Delete program…", danger: true, onClick: () => deleteOne(p) },
+                    ]}
+                  />
+                </span>
               </div>
             </div>
           );
@@ -4541,6 +4569,8 @@ function HelpPage() {
   return (
     <div className="panel">
       <h2>Dashboard Guide <small>What you can do here</small></h2>
+      {/* (this note used to sit at the foot of every page) */}
+      <p className="timestamp-note">Where the data comes from: the roster is built from Player Plan syncs, imports and people added by hand; force plate and body comp data come from your imports.</p>
       <HelpContent />
     </div>
   );
@@ -4828,43 +4858,58 @@ function ReportsPage() {
   return (
     <div className="panel reports-page">
       <h2>Reports <small>Group reports (each metric with every athlete's trend) and one-page athlete reports: performance, body weight, strength, testing and velocity</small></h2>
-      <div className="rp-controls">
-        <div className="rp-seg">
-          <button className={kind === "group" ? "on" : ""} onClick={() => setKind("group")}>Group report</button>
-          <button className={kind === "individual" ? "on" : ""} onClick={() => setKind("individual")}>Athlete report</button>
-        </div>
-        {kind === "group" ? (
-          <React.Fragment>
+      {/* three labelled steps, then the buttons: Who (a group, or one athlete), What (the template, layout and whether
+          throwing is in it), When (how far back) */}
+      <div className="rp-steps">
+        <div className="rp-step">
+          <span className="rp-step-label">Who</span>
+          <div className="rp-seg">
+            <button className={kind === "group" ? "on" : ""} onClick={() => setKind("group")}>Group report</button>
+            <button className={kind === "individual" ? "on" : ""} onClick={() => setKind("individual")}>Athlete report</button>
+          </div>
+          {kind === "group" ? (
             <select value={where} onChange={(e) => setWhere(e.target.value)} aria-label="Location or roster">
               {E.LOCATIONS.map((l) => <option key={l} value={`loc:${l}`}>{l}</option>)}
               {Object.entries(E.ROSTERS).map(([k, v]) => <option key={k} value={`roster:${k}`}>{v}</option>)}
               <option value="pick:">Pick athletes…</option>
             </select>
-            <select value={draft ? "__draft" : tplId} onChange={(e) => { setDraft(null); setTplId(e.target.value); }} aria-label="Template">
-              <option value="standard">Standard report</option>
-              {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-              {draft && <option value="__draft">{draft.name || "New template"} (editing)</option>}
-            </select>
-            <select value={layout} onChange={(e) => setLayout(e.target.value)} aria-label="Layout" title="By metric: a section for each metric (jump height, 10-yard start…), every athlete with a result listed under it with their own trend chart. Table: a row an athlete, a column a metric.">
-              <option value="metric">By metric (each athlete's trend)</option>
-              <option value="table">Table (a row an athlete)</option>
-            </select>
-            <button className="btn btn-secondary" onClick={() => setDraft(blankTemplate())}>New template</button>
-            {tplId !== "standard" && !draft && <button className="btn btn-secondary" onClick={() => setDraft(JSON.parse(JSON.stringify(templates.find((t) => t.id === tplId) || blankTemplate())))}>Edit template</button>}
-          </React.Fragment>
-        ) : (
-          <span className="rp-athlete">
-            <input placeholder="Find an athlete" value={athleteFilter} onChange={(e) => setAthleteFilter(e.target.value)} />
-            <select value={athleteId} onChange={(e) => setAthleteId(e.target.value)} aria-label="Athlete">
-              <option value="">Pick an athlete…</option>
-              {filtered.map((a) => <option key={a.id} value={a.id}>{a.name}{a.dstLocation ? ` · ${a.dstLocation}` : a.rosterGroup === "cubs-40man" ? " · Cubs" : ""}</option>)}
-            </select>
-          </span>
-        )}
-        <select value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} aria-label="Weeks">
-          {[4, 8, 12, 26, 52].map((w) => <option key={w} value={w}>Last {w} weeks</option>)}
-        </select>
-        <label className="rp-check" title="Adds bullpens (velo, pitches, video), the velocity log, throws logged and the throwing program to the report"><input type="checkbox" checked={throwing} onChange={(e) => setThrowing(e.target.checked)} /> Throwing &amp; bullpens</label>
+          ) : (
+            <span className="rp-athlete">
+              <input placeholder="Find an athlete" value={athleteFilter} onChange={(e) => setAthleteFilter(e.target.value)} />
+              <select value={athleteId} onChange={(e) => setAthleteId(e.target.value)} aria-label="Athlete">
+                <option value="">Pick an athlete…</option>
+                {filtered.map((a) => <option key={a.id} value={a.id}>{a.name}{a.dstLocation ? ` · ${a.dstLocation}` : a.rosterGroup === "cubs-40man" ? " · Cubs" : ""}</option>)}
+              </select>
+            </span>
+          )}
+        </div>
+        <div className="rp-step">
+          <span className="rp-step-label">What</span>
+          {kind === "group" && (
+            <React.Fragment>
+              <select value={draft ? "__draft" : tplId} onChange={(e) => { setDraft(null); setTplId(e.target.value); }} aria-label="Template">
+                <option value="standard">Standard report</option>
+                {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                {draft && <option value="__draft">{draft.name || "New template"} (editing)</option>}
+              </select>
+              {tplId !== "standard" && !draft && <button className="btn-link" onClick={() => setDraft(JSON.parse(JSON.stringify(templates.find((t) => t.id === tplId) || blankTemplate())))}>Edit template</button>}
+              <button className="btn-link" onClick={() => setDraft(blankTemplate())}>+ New template</button>
+              <select value={layout} onChange={(e) => setLayout(e.target.value)} aria-label="Layout" title="By metric: a section for each metric (jump height, 10-yard start…), every athlete with a result listed under it with their own trend chart. Table: a row an athlete, a column a metric.">
+                <option value="metric">By metric (each athlete's trend)</option>
+                <option value="table">Table (a row an athlete)</option>
+              </select>
+            </React.Fragment>
+          )}
+          <label className="rp-check" title="Adds bullpens (velo, pitches, video), the velocity log, throws logged and the throwing program to the report"><input type="checkbox" checked={throwing} onChange={(e) => setThrowing(e.target.checked)} /> Throwing &amp; bullpens</label>
+        </div>
+        <div className="rp-step">
+          <span className="rp-step-label">When</span>
+          <select value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} aria-label="Weeks">
+            {[4, 8, 12, 26, 52].map((w) => <option key={w} value={w}>Last {w} weeks</option>)}
+          </select>
+        </div>
+      </div>
+      <div className="rp-controls rp-actions">
         <button className="btn btn-primary" disabled={busy} onClick={preview}>{busy ? "Building…" : "Show report"}</button>
         {html && <button className="btn btn-secondary" onClick={() => frame.current && frame.current.contentWindow.print()}>Print / Save PDF</button>}
         {html && shown && <button className="btn btn-secondary" onClick={saveReport}>Save report</button>}
@@ -7178,6 +7223,29 @@ function CmjSummary({ tests, athleteId }) {
   return <p className="auto-caption"><strong>Summary:</strong> {text}</p>;
 }
 
+// The KPI charts on Performance Metrics: the metrics with no data are folded away behind one button ("Show 4 metrics
+// with no data") instead of a "No data yet" card each.
+function KpiTrendGrid({ metrics, data, yearLines, color }) {
+  const [showEmpty, setShowEmpty] = useState(false);
+  const has = (m) => data.some((p) => typeof p[m.key] === "number" && isFinite(p[m.key]));
+  const empty = metrics.filter((m) => !has(m));
+  const shown = showEmpty ? metrics : metrics.filter(has);
+  return (
+    <React.Fragment>
+      <div className="kpi-trend-grid">
+        {shown.map((m) => (
+          <MiniTrendChart key={m.key} title={m.label} unit={m.unit} data={data} dataKey={m.key} yearLines={yearLines} showCounts color={color} />
+        ))}
+      </div>
+      {empty.length > 0 && (
+        <button className="btn-link no-print" style={{ marginTop: 10 }} onClick={() => setShowEmpty((v) => !v)}>
+          {showEmpty ? `Hide the ${empty.length} with no data` : `Show ${empty.length} metric${empty.length === 1 ? "" : "s"} with no data`}
+        </button>
+      )}
+    </React.Fragment>
+  );
+}
+
 function MiniTrendChart({ title, unit, data, dataKey, color, showTrend = true, showCounts = false, yearLines }) {
   const { grid, axis } = useChartColors();
   const theme = useTheme();
@@ -7210,8 +7278,8 @@ function MiniTrendChart({ title, unit, data, dataKey, color, showTrend = true, s
             <YAxis stroke={axis} fontSize={10} width={40} domain={domain} />
             <Tooltip contentStyle={theme === "light" ? { background: "#ffffff", border: "1px solid #c7cbd1", color: "#1a1a1a" } : { background: "#141414", border: "1px solid #3a3a3a" }} labelFormatter={tl.label((ts) => axisDateLabel(ts, true))} />
             {/* no draw-in animation: charts are always in their final state (matters for printing / emailed PDFs) */}
-            {tl.lines(dataKey, { type: "monotone", stroke: color || "#b5283a", strokeWidth: 2, dot: { r: 2 }, connectNulls: true, isAnimationActive: false })}
-            {showTrend && tl.lines("__trend", { type: "monotone", stroke: "#f59e0b", strokeWidth: 1.5, strokeDasharray: "6 3", dot: false, connectNulls: true, isAnimationActive: false })}
+            {tl.lines(dataKey, { type: "linear", stroke: color || "#b5283a", strokeWidth: 2, dot: { r: 2 }, connectNulls: true, isAnimationActive: false })}
+            {showTrend && tl.lines("__trend", { type: "linear", stroke: "#f59e0b", strokeWidth: 1.5, strokeDasharray: "6 3", dot: false, connectNulls: true, isAnimationActive: false })}
             {(yearLines || []).map((ts) => tl.at(ts)).filter((x) => x != null).map((x) => <ReferenceLine key={x} x={x} stroke={theme === "light" ? "#555555" : "#fff"} strokeOpacity={0.5} />)}
             {tl.breakLines(breakColor)}
           </LineChart>
@@ -7373,8 +7441,8 @@ function SeasonTrendChart({ title, unit, rows, mkey, seasons, own }) {
           <XAxis dataKey="x" type="number" domain={["dataMin", "dataMax"]} tickFormatter={seasonDayLabel} stroke={axis} fontSize={10} />
           <YAxis stroke={axis} fontSize={10} width={40} domain={domain} />
           <Tooltip contentStyle={theme === "light" ? { background: "#ffffff", border: "1px solid #c7cbd1", color: "#1a1a1a" } : { background: "#141414", border: "1px solid #3a3a3a" }} labelFormatter={seasonDayLabel} formatter={(v, name) => [typeof v === "number" ? Math.round(v * 100) / 100 : v, name]} />
-          {ys.map((y) => <Line key={y} name={seasonLabel(y)} type="monotone" dataKey={keyOf(y)} stroke={seasonColor(y, own)} strokeWidth={2} dot={{ r: 2 }} connectNulls isAnimationActive={false} />)}
-          {one && <Line name="Trend" type="monotone" dataKey="__trend" stroke="#f59e0b" strokeWidth={1.5} strokeDasharray="6 3" dot={false} connectNulls isAnimationActive={false} />}
+          {ys.map((y) => <Line key={y} name={seasonLabel(y)} type="linear" dataKey={keyOf(y)} stroke={seasonColor(y, own)} strokeWidth={2} dot={{ r: 2 }} connectNulls isAnimationActive={false} />)}
+          {one && <Line name="Trend" type="linear" dataKey="__trend" stroke="#f59e0b" strokeWidth={1.5} strokeDasharray="6 3" dot={false} connectNulls isAnimationActive={false} />}
         </LineChart>
       </ResponsiveContainer>
     </div>
@@ -7800,19 +7868,15 @@ function ForcePlatePanel({ athleteId, range, onChanged }) {
           <YAxis yAxisId="jump" stroke={axis} fontSize={12} domain={jumpDomain} />
           <Tooltip contentStyle={tooltipStyle} labelFormatter={jumpTl.label(tooltipLabelFormatter)} />
           <Legend />
-          {jumpTl.lines("jumpHeight", { yAxisId: "jump", type: "monotone", name: "Jump Height (in)", stroke: chartLineColor, strokeWidth: 2, dot: { r: 3 }, connectNulls: true })}
-          {jumpTl.lines("jumpTrend", { yAxisId: "jump", type: "monotone", name: "Jump Height Trend", stroke: "#f59e0b", strokeWidth: 2, strokeDasharray: "6 3", dot: false, connectNulls: true })}
+          {jumpTl.lines("jumpHeight", { yAxisId: "jump", type: "linear", name: "Jump Height (in)", stroke: chartLineColor, strokeWidth: 2, dot: { r: 3 }, connectNulls: true })}
+          {jumpTl.lines("jumpTrend", { yAxisId: "jump", type: "linear", name: "Jump Height Trend", stroke: "#f59e0b", strokeWidth: 2, strokeDasharray: "6 3", dot: false, connectNulls: true })}
           {yearLines.map((ts) => jumpTl.at(ts)).filter((x) => x != null).map((x) => <ReferenceLine key={x} yAxisId="jump" x={x} stroke={refLineColor} strokeOpacity={0.5} />)}
           {jumpTl.breakLines(refLineColor, { yAxisId: "jump" })}
         </LineChart>
       </ResponsiveContainer>
 
       <h2 style={{ marginTop: 18 }}>Individual KPI Trends</h2>
-      <div className="kpi-trend-grid">
-        {FORCE_KPI_METRICS.map((m) => (
-          <MiniTrendChart key={m.key} title={m.label} unit={m.unit} data={kpiChartData} dataKey={m.key} yearLines={yearLines} showCounts color={chartLineColor} />
-        ))}
-      </div>
+      <KpiTrendGrid metrics={FORCE_KPI_METRICS} data={kpiChartData} yearLines={yearLines} color={chartLineColor} />
 
       <table className="no-print" style={{ marginTop: 14 }}>
         <thead>
@@ -7979,10 +8043,10 @@ function BodyCompTrends({ athleteId }) {
             <Tooltip contentStyle={tooltipStyle} labelFormatter={tl.label(day)} formatter={(v, name) => [`${v}${metric.unit === "%" ? "%" : ` ${metric.unit}`}`, name]} />
             <Legend />
             {/* Together: one line through every point, with each point in its source's color */}
-            {both && tl.lines("all", { type: "monotone", name: "All measurements", stroke: axis, strokeWidth: 2, dot: false, activeDot: false, connectNulls: true, legendType: "line", tooltipType: "none" })}
-            {source !== "sheet" && tl.lines("evolt", { type: "monotone", name: `Evolt ${metric.label.toLowerCase()} (${metric.unit})`, stroke: both ? "none" : evoltColor, strokeWidth: 2, dot: { r: both ? 4 : 3, fill: evoltColor, stroke: evoltColor }, connectNulls: true, legendType: "circle" })}
-            {source !== "evolt" && tl.lines("sheet", { type: "monotone", name: `Manual sheet ${metric.label.toLowerCase()} (${metric.unit})`, stroke: both ? "none" : BODYCOMP_SHEET_COLOR, strokeWidth: 2, dot: { r: 4, fill: BODYCOMP_SHEET_COLOR, stroke: BODYCOMP_SHEET_COLOR }, connectNulls: true, legendType: "circle" })}
-            {withWeighs && tl.lines("weigh", { type: "monotone", name: "Pre-lift weigh-ins (lb)", stroke: BODYCOMP_WEIGH_COLOR, strokeWidth: 1.5, dot: { r: 2, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }, connectNulls: true, legendType: "circle" })}
+            {both && tl.lines("all", { type: "linear", name: "All measurements", stroke: axis, strokeWidth: 2, dot: false, activeDot: false, connectNulls: true, legendType: "line", tooltipType: "none" })}
+            {source !== "sheet" && tl.lines("evolt", { type: "linear", name: `Evolt ${metric.label.toLowerCase()} (${metric.unit})`, stroke: both ? "none" : evoltColor, strokeWidth: 2, dot: { r: both ? 4 : 3, fill: evoltColor, stroke: evoltColor }, connectNulls: true, legendType: "circle" })}
+            {source !== "evolt" && tl.lines("sheet", { type: "linear", name: `Manual sheet ${metric.label.toLowerCase()} (${metric.unit})`, stroke: both ? "none" : BODYCOMP_SHEET_COLOR, strokeWidth: 2, dot: { r: 4, fill: BODYCOMP_SHEET_COLOR, stroke: BODYCOMP_SHEET_COLOR }, connectNulls: true, legendType: "circle" })}
+            {withWeighs && tl.lines("weigh", { type: "linear", name: "Pre-lift weigh-ins (lb)", stroke: BODYCOMP_WEIGH_COLOR, strokeWidth: 1.5, dot: { r: 2, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }, connectNulls: true, legendType: "circle" })}
             {fit.length >= 2 && tl.lines("trend", { type: "linear", name: both ? "Trend (all)" : along === "weigh" ? "Trend (weigh-ins)" : "Trend", stroke: "#6b7280", strokeWidth: 2, strokeDasharray: "6 3", dot: false, activeDot: false })}
             {tl.breakLines(axis)}
           </LineChart>
@@ -8110,8 +8174,8 @@ function GroupTestingPanel({ athleteId, range }) {
               <YAxis stroke={axis} fontSize={12} domain={paddedDomain(rows, ["L", "R"])} />
               <Tooltip contentStyle={tooltipStyle} labelFormatter={tl.label(day)} formatter={(v, name) => [fmt(v), name]} />
               <Legend />
-              {tl.lines("L", { type: "monotone", name: "Left", stroke: LEFT_COLOR, strokeWidth: 2, dot: { r: 3, fill: LEFT_COLOR, stroke: LEFT_COLOR }, connectNulls: true })}
-              {tl.lines("R", { type: "monotone", name: "Right", stroke: RIGHT_COLOR, strokeWidth: 2, dot: { r: 3, fill: RIGHT_COLOR, stroke: RIGHT_COLOR }, connectNulls: true })}
+              {tl.lines("L", { type: "linear", name: "Left", stroke: LEFT_COLOR, strokeWidth: 2, dot: { r: 3, fill: LEFT_COLOR, stroke: LEFT_COLOR }, connectNulls: true })}
+              {tl.lines("R", { type: "linear", name: "Right", stroke: RIGHT_COLOR, strokeWidth: 2, dot: { r: 3, fill: RIGHT_COLOR, stroke: RIGHT_COLOR }, connectNulls: true })}
               {tl.breakLines(axis)}
             </LineChart>
             ))(gapAxis(rows, "t", ["L", "R"], { dataKey: "t", type: "number", scale: "time", domain: ["dataMin", "dataMax"], tickFormatter: day }))}
@@ -8161,8 +8225,8 @@ function GroupTestingPanel({ athleteId, range }) {
                   <YAxis stroke={axis} fontSize={12} domain={paddedDomain(rows, ["best", "avg"])} />
                   <Tooltip contentStyle={tooltipStyle} labelFormatter={tl.label(day)} formatter={(v, name) => [fmt(v), name]} />
                   <Legend />
-                  {tl.lines("best", { type: "monotone", name: "Best", stroke: BODYCOMP_WEIGH_COLOR, strokeWidth: 2, dot: { r: 3, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }, connectNulls: true })}
-                  {tl.lines("avg", { type: "monotone", name: "Average", stroke: "#6b7280", strokeWidth: 2, strokeDasharray: "6 3", dot: { r: 2 }, connectNulls: true })}
+                  {tl.lines("best", { type: "linear", name: "Best", stroke: BODYCOMP_WEIGH_COLOR, strokeWidth: 2, dot: { r: 3, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }, connectNulls: true })}
+                  {tl.lines("avg", { type: "linear", name: "Average", stroke: "#6b7280", strokeWidth: 2, strokeDasharray: "6 3", dot: { r: 2 }, connectNulls: true })}
                   {tl.breakLines(axis)}
                 </LineChart>
                 ))(gapAxis(rows, "t", ["best", "avg"], { dataKey: "t", type: "number", scale: "time", domain: ["dataMin", "dataMax"], tickFormatter: day }))}
@@ -8315,8 +8379,8 @@ function BodyweightPanel({ athleteId, range }) {
             <YAxis stroke={axis} fontSize={12} domain={paddedDomain(rows, ["lb", "avg"])} />
             <Tooltip contentStyle={tooltipStyle} labelFormatter={tl.label(day)} formatter={(v, name) => [`${v} lb`, name]} />
             <Legend />
-            {tl.lines("lb", { type: "monotone", name: "Weigh-in (lb)", stroke: BODYCOMP_WEIGH_COLOR, strokeWidth: 1.5, dot: { r: 3, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }, connectNulls: true })}
-            {rows.length > 2 && tl.lines("avg", { type: "monotone", name: "7-day average", stroke: "#6b7280", strokeWidth: 2, strokeDasharray: "6 3", dot: false, activeDot: false })}
+            {tl.lines("lb", { type: "linear", name: "Weigh-in (lb)", stroke: BODYCOMP_WEIGH_COLOR, strokeWidth: 1.5, dot: { r: 3, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }, connectNulls: true })}
+            {rows.length > 2 && tl.lines("avg", { type: "linear", name: "7-day average", stroke: "#6b7280", strokeWidth: 2, strokeDasharray: "6 3", dot: false, activeDot: false })}
             {tl.breakLines(axis)}
           </LineChart>
           ))(gapAxis(rows, "t", ["lb", "avg"], { dataKey: "t", type: "number", scale: "time", domain: ["dataMin", "dataMax"], tickFormatter: day }))}
@@ -11375,9 +11439,9 @@ function ResearchLineChart({ title, unit, data, lines, trendKey, height }) {
             <Tooltip content={tip} />
             {lines.length > 1 && <Legend />}
             {lines.map((l) => (
-              <Line key={l.key} type="monotone" dataKey={l.key} name={l.name} stroke={l.color} strokeWidth={2} strokeDasharray={l.dashed ? "4 3" : undefined} dot={{ r: 2 }} connectNulls />
+              <Line key={l.key} type="linear" dataKey={l.key} name={l.name} stroke={l.color} strokeWidth={2} strokeDasharray={l.dashed ? "4 3" : undefined} dot={{ r: 2 }} connectNulls />
             ))}
-            {trend && <Line type="monotone" dataKey="__trend" name="Trend" stroke="#f59e0b" strokeWidth={1.5} strokeDasharray="6 3" dot={false} connectNulls />}
+            {trend && <Line type="linear" dataKey="__trend" name="Trend" stroke="#f59e0b" strokeWidth={1.5} strokeDasharray="6 3" dot={false} connectNulls />}
           </LineChart>
         </ResponsiveContainer>
       ) : (
@@ -11837,8 +11901,8 @@ function MlbStatsPanel({ athlete, onChanged }) {
                   <YAxis stroke={axis} fontSize={11} domain={fastballYoYDomain} />
                   <Tooltip contentStyle={tooltipStyle} />
                   <Legend />
-                  <Line type="monotone" dataKey="avg" name="Avg (mph)" stroke={chartLineColor} strokeWidth={2} dot={{ r: 3 }} connectNulls />
-                  <Line type="monotone" dataKey="peak" name="Peak (mph)" stroke="#f59e0b" strokeWidth={2} dot={{ r: 3 }} connectNulls />
+                  <Line type="linear" dataKey="avg" name="Avg (mph)" stroke={chartLineColor} strokeWidth={2} dot={{ r: 3 }} connectNulls />
+                  <Line type="linear" dataKey="peak" name="Peak (mph)" stroke="#f59e0b" strokeWidth={2} dot={{ r: 3 }} connectNulls />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -12183,9 +12247,7 @@ function App({ userEmail, onLogout }) {
         {view === "reports" && <ReportsPage />}
         {view === "import" && <ImportPage onImported={bumpVersion} onSelect={selectAthlete} />}
       </div>
-      <div className="footer-note">
-        Roster is built from Player Plan syncs, imports, and manual adds &middot; force plate &amp; body comp data comes from your imports
-      </div>
+
 
     </div>
     </ThemeContext.Provider>
