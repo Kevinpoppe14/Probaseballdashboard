@@ -2256,39 +2256,56 @@
   const bcDay = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()}/${String(d.getFullYear()).slice(2)}`; };
   // the graph: each series a line with a dot per measurement, spaced by date. `joinAll` (Together) draws one line
   // through every point of every series in date order instead, with the dots still in their series' color, and
-  // a dashed straight-line trend through all of them.
+  // a dashed straight-line trend through all of them. A break of more than 4 months between measurements (the summer
+  // between off-seasons) is closed up to a dashed line labeled with how long it was: each stretch keeps the graph's
+  // width, the line stops at the break and starts again after it, and the trend is fitted to each stretch on its own.
   function bcGraph(series, unit, joinAll, label) {
     const pts = series.flatMap((s) => s.points);
-    const w = 320, h = 170, l = 38, r = 10, t = 10, b = 24;
-    let t0 = Math.min(...pts.map((p) => p.t)), t1 = Math.max(...pts.map((p) => p.t));
-    if (t0 === t1) { t0 -= 86400000; t1 += 86400000; }
+    const w = 320, h = 170, l = 38, r = 10, t = 10, b = 24, DAY = 86400000;
+    const t0 = Math.min(...pts.map((p) => p.t)), t1 = Math.max(...pts.map((p) => p.t));
+    const times = [...new Set(pts.map((p) => p.t))].sort((a, c) => a - c), parts = [];
+    times.forEach((tt, i) => { if (!i || tt - times[i - 1] > 120 * DAY) parts.push({ from: tt, to: tt }); else parts[parts.length - 1].to = tt; });
+    const gap = parts.length > 1 ? Math.max(3 * DAY, parts.reduce((n, p) => n + Math.max(p.to - p.from, DAY), 0) * 0.06) : 0;
+    let acc = 0;
+    parts.forEach((p, i) => { if (i) acc += gap; p.off = acc - p.from; acc = p.to + p.off; });
+    const segOf = (tt) => Math.max(0, parts.findIndex((p) => tt >= p.from && tt <= p.to));
+    let c0 = 0, c1 = acc;
+    if (c0 === c1) { c0 -= DAY; c1 += DAY; }
     let lo = Math.min(...pts.map((p) => p.v)), hi = Math.max(...pts.map((p) => p.v));
     // at least 3% of the value top to bottom, so a 0.02 lb wobble draws flat instead of filling the graph
     const minSpan = Math.max((Math.abs(lo + hi) / 2) * 0.03, 0.01);
     if (hi - lo < minSpan) { const mid = (lo + hi) / 2; lo = mid - minSpan / 2; hi = mid + minSpan / 2; }
     const pad = (hi - lo) * 0.15;
     lo -= pad; hi += pad;
-    const x = (v) => l + ((v - t0) / (t1 - t0)) * (w - l - r), y = (v) => t + (1 - (v - lo) / (hi - lo)) * (h - t - b);
+    const xc = (c) => l + ((c - c0) / (c1 - c0)) * (w - l - r);
+    const x = (v) => xc(v + parts[segOf(v)].off), y = (v) => t + (1 - (v - lo) / (hi - lo)) * (h - t - b);
     const fmt = (v) => `${Math.round(v * 10) / 10}${unit === "%" ? "%" : ""}`;
     // the axis gets as many decimals as it takes for its three labels to differ
     const step = (hi - lo) / 2, dp = step >= 10 ? 0 : step >= 1 ? 1 : step >= 0.1 ? 2 : 3;
     const tick = (v) => `${Number(v.toFixed(dp))}${unit === "%" ? "%" : ""}`;
     const grid = [0, 0.5, 1].map((f) => { const v = lo + (hi - lo) * f; return `<line x1="${l}" x2="${w - r}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="bc-grid"/><text x="${l - 5}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" class="bc-axis">${tick(v)}</text>`; }).join("");
-    const poly = (ps) => (ps.length > 1 ? `<polyline points="${ps.map((q) => `${x(q.t).toFixed(1)},${y(q.v).toFixed(1)}`).join(" ")}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>` : "");
+    // the points split at the breaks: a stretch each
+    const runs = (ps) => { const out = parts.map(() => []); [...ps].sort((a, c) => a.t - c.t).forEach((q) => out[segOf(q.t)].push(q)); return out.filter((g) => g.length); };
+    const poly = (ps) => runs(ps).map((g) => (g.length > 1 ? `<polyline points="${g.map((q) => `${x(q.t).toFixed(1)},${y(q.v).toFixed(1)}`).join(" ")}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>` : "")).join("");
     let joined = "";
     if (joinAll) {
-      const all = [...pts].sort((a, c) => a.t - c.t);
-      joined = `<g class="bc-joined">${poly(all)}</g>`;
-      if (all.length > 1) { // least-squares line through every point
+      joined = `<g class="bc-joined">${poly(pts)}</g>`;
+      runs(pts).forEach((all) => { // least-squares line through every point of the stretch
+        if (all.length < 2) return;
         const mx = all.reduce((n, q) => n + q.t, 0) / all.length, my = all.reduce((n, q) => n + q.v, 0) / all.length;
         const den = all.reduce((n, q) => n + (q.t - mx) ** 2, 0), k = den ? all.reduce((n, q) => n + (q.t - mx) * (q.v - my), 0) / den : 0;
         const at = (tt) => my + k * (tt - mx);
         joined += `<line x1="${x(all[0].t).toFixed(1)}" y1="${y(at(all[0].t)).toFixed(1)}" x2="${x(all[all.length - 1].t).toFixed(1)}" y2="${y(at(all[all.length - 1].t)).toFixed(1)}" class="bc-trend"/>`;
-      }
+      });
     }
+    // each break: a dashed line down the strip, with how long it was
+    const breaks = parts.slice(1).map((p, i) => {
+      const prev = parts[i], bx = xc(prev.to + prev.off + gap / 2).toFixed(1);
+      return `<line x1="${bx}" x2="${bx}" y1="${t}" y2="${h - b}" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="4 3"/><text x="${bx}" y="${t + 8}" text-anchor="middle" class="bc-axis">${Math.round((p.from - prev.to) / (30.44 * DAY))} mo</text>`;
+    }).join("");
     const lines = series.map((s) => `<g style="color:${s.color}">${joinAll ? "" : poly(s.points)}${s.points.map((q) => `<circle cx="${x(q.t).toFixed(1)}" cy="${y(q.v).toFixed(1)}" r="${joinAll ? 4 : 3.5}" fill="currentColor"><title>${bcDay(q.t)}: ${fmt(q.v)}${unit === "lb" ? " lb" : ""}</title></circle>`).join("")}</g>`).join("");
     const box = el("div", { class: "bc-graph" });
-    box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${label || "Body composition graph"}">${grid}${joined}${lines}<text x="${l}" y="${h - 6}" class="bc-axis">${bcDay(t0)}</text><text x="${w - r}" y="${h - 6}" text-anchor="end" class="bc-axis">${bcDay(t1)}</text></svg>`;
+    box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${label || "Body composition graph"}">${grid}${breaks}${joined}${lines}<text x="${l}" y="${h - 6}" class="bc-axis">${bcDay(t0)}</text><text x="${w - r}" y="${h - 6}" text-anchor="end" class="bc-axis">${bcDay(t1)}</text></svg>`;
     return box;
   }
   // the pre-lift weigh-ins from the Program page, drawn with Weight

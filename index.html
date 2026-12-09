@@ -245,6 +245,64 @@ function yearStartTimestamps(dateKeys) {
   return years.slice(1).map((y) => new Date(y, 0, 1).getTime()); // skip the first year — no boundary before the data starts
 }
 
+// A long break on a date-axis chart (the summer between off-seasons, months away): a gap of more than 4 months between
+// two points is closed up to a narrow strip with a dashed line down it (labeled with how long the break was), so each
+// stretch keeps the chart's width instead of one long line across the empty months. The line stops at the break and
+// starts again after it, and a trend line (trend()) is fitted to each stretch on its own. With no break this changes
+// nothing: the rows, the axis and the lines are as they were.
+//   const tl = gapAxis(rows, "date", ["jumpHeight"], axisProps);   rows sorted by date; "date" a timestamp
+//   <LineChart data={tl.rows}> <XAxis {...tl.x} /> <Tooltip labelFormatter={tl.label(fmt)} />
+//   {tl.lines("jumpHeight", { stroke: …, dot: … })} {tl.breakLines(color)}   tl.at(ts): a timestamp's place, or null
+const GAP_BREAK_DAYS = 120;
+function gapAxis(input, xKey, keys, baseX) {
+  const DAY = 864e5;
+  const sorted = input.slice().sort((a, b) => a[xKey] - b[xKey]);
+  const segs = [];
+  sorted.forEach((r, i) => { if (!i || r[xKey] - sorted[i - 1][xKey] > GAP_BREAK_DAYS * DAY) segs.push([]); segs[segs.length - 1].push(r); });
+  const split = segs.length > 1;
+  const sk = (k, i) => (split ? `${k}__s${i}` : k);
+  const parts = [], breaks = [];
+  let rows = sorted.map((r) => ({ ...r })), gap = 0;
+  if (split) {
+    const spans = segs.reduce((s, g) => s + Math.max(g[g.length - 1][xKey] - g[0][xKey], DAY), 0);
+    gap = Math.max(3 * DAY, spans * 0.04);
+    let x = 0;
+    rows = [];
+    segs.forEach((g, si) => {
+      if (si) {
+        const prev = segs[si - 1], away = g[0][xKey] - prev[prev.length - 1][xKey];
+        breaks.push({ x: x + gap / 2, label: `${Math.round(away / (30.44 * DAY))} mo` });
+        x += gap;
+      }
+      const off = x - g[0][xKey];
+      parts.push({ from: g[0][xKey], to: g[g.length - 1][xKey], off, i0: rows.length, n: g.length });
+      g.forEach((r) => { const o = { ...r, __x: r[xKey] + off }; keys.forEach((k) => { o[sk(k, si)] = r[k]; }); rows.push(o); });
+      x = g[g.length - 1][xKey] + off;
+    });
+  }
+  // the real timestamp at a place on the closed-up axis (a place in a break counts as the stretch before it)
+  const real = (v) => { if (!split) return v; const p = parts.find((q) => v <= q.to + q.off + gap / 2) || parts[parts.length - 1]; return v - p.off; };
+  const ticks = split ? parts.flatMap((p) => { const a = p.from + p.off, b = p.to + p.off; return b - a > 50 * DAY ? [a, (a + b) / 2, b] : b > a ? [a, b] : [a]; }) : null;
+  return {
+    rows, split,
+    x: split ? { ...baseX, dataKey: "__x", type: "number", scale: "linear", domain: ["dataMin", "dataMax"], ticks, tickFormatter: (v) => (baseX.tickFormatter ? baseX.tickFormatter(real(v)) : real(v)) } : baseX,
+    label: (fmt) => (v) => fmt(real(v)),
+    at: (ts) => { if (!split) return ts; const p = parts.find((q) => ts >= q.from && ts <= q.to); return p ? ts + p.off : null; },
+    // a least-squares trend of `key` (computeLinearTrend), one per stretch, put on the rows as `outKey`
+    trend: (key, outKey) => {
+      if (!split) { computeLinearTrend(rows, key).forEach((v, i) => { rows[i][outKey] = v; }); return; }
+      parts.forEach((p, si) => { const seg = rows.slice(p.i0, p.i0 + p.n); computeLinearTrend(seg, key).forEach((v, i) => { seg[i][outKey] = v; seg[i][sk(outKey, si)] = v; }); });
+    },
+    // the <Line> for `key`: one per stretch when there's a break (only the first in the legend)
+    lines: (key, props) => (split
+      ? segs.map((_, i) => <Line key={`${key}-${i}`} {...props} dataKey={sk(key, i)} legendType={i ? "none" : props.legendType} />)
+      : <Line key={key} {...props} dataKey={key} />),
+    breakLines: (color, extra) => breaks.map((b) => (
+      <ReferenceLine key={`break-${b.x}`} x={b.x} stroke={color} strokeDasharray="4 3" strokeWidth={1.5} label={{ value: b.label, position: "insideTop", fontSize: 9, fill: color }} {...(extra || {})} />
+    )),
+  };
+}
+
 function dateRangeKeys(days) {
   const out = [];
   const today = new Date();
@@ -7041,14 +7099,17 @@ function MiniTrendChart({ title, unit, data, dataKey, color, showTrend = true, s
   const theme = useTheme();
   const hasData = data.some((d) => typeof d[dataKey] === "number");
   const withValue = data.filter((d) => typeof d[dataKey] === "number").length;
-  const trend = showTrend ? computeLinearTrend(data, dataKey) : null;
-  const chartData = data.map((d, i) => ({ ...d, __trend: trend ? trend[i] : null }));
-  const domain = paddedDomain(chartData, showTrend ? [dataKey, "__trend"] : [dataKey]);
   // `date` is a numeric timestamp (see ForcePlatePanel/AthletePerformanceGraphs) so ticks land at
   // real time intervals instead of Recharts spacing out arbitrary category strings, and a
   // <ReferenceLine> at a real timestamp always lands correctly regardless of which ticks are drawn.
   const showYear = spansMultipleYears(data.map((d) => d.date));
   const axisProps = { dataKey: "date", type: "number", domain: ["dataMin", "dataMax"], scale: "time", tickFormatter: (ts) => axisDateLabel(ts, showYear) };
+  // a break of more than 4 months is closed up to a dashed line (gapAxis), the trend fitted to each stretch
+  const tl = gapAxis(data.filter((d) => typeof d.date === "number"), "date", [dataKey], axisProps);
+  if (showTrend) tl.trend(dataKey, "__trend");
+  const chartData = tl.rows;
+  const domain = paddedDomain(chartData, showTrend ? [dataKey, "__trend"] : [dataKey]);
+  const breakColor = theme === "light" ? "#555555" : "#d4d4d4";
   return (
     <div className="panel">
       <h2>{title} {unit ? <small>({unit})</small> : null}</h2>
@@ -7061,13 +7122,14 @@ function MiniTrendChart({ title, unit, data, dataKey, color, showTrend = true, s
         <ResponsiveContainer width="100%" height={160}>
           <LineChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke={grid} />
-            <XAxis {...axisProps} stroke={axis} fontSize={10} />
+            <XAxis {...tl.x} stroke={axis} fontSize={10} />
             <YAxis stroke={axis} fontSize={10} width={40} domain={domain} />
-            <Tooltip contentStyle={theme === "light" ? { background: "#ffffff", border: "1px solid #c7cbd1", color: "#1a1a1a" } : { background: "#141414", border: "1px solid #3a3a3a" }} labelFormatter={(ts) => axisDateLabel(ts, true)} />
+            <Tooltip contentStyle={theme === "light" ? { background: "#ffffff", border: "1px solid #c7cbd1", color: "#1a1a1a" } : { background: "#141414", border: "1px solid #3a3a3a" }} labelFormatter={tl.label((ts) => axisDateLabel(ts, true))} />
             {/* no draw-in animation: charts are always in their final state (matters for printing / emailed PDFs) */}
-            <Line type="monotone" dataKey={dataKey} stroke={color || "#b5283a"} strokeWidth={2} dot={{ r: 2 }} connectNulls isAnimationActive={false} />
-            {showTrend && <Line type="monotone" dataKey="__trend" stroke="#f59e0b" strokeWidth={1.5} strokeDasharray="6 3" dot={false} connectNulls isAnimationActive={false} />}
-            {(yearLines || []).map((ts) => <ReferenceLine key={ts} x={ts} stroke={theme === "light" ? "#555555" : "#fff"} strokeOpacity={0.5} />)}
+            {tl.lines(dataKey, { type: "monotone", stroke: color || "#b5283a", strokeWidth: 2, dot: { r: 2 }, connectNulls: true, isAnimationActive: false })}
+            {showTrend && tl.lines("__trend", { type: "monotone", stroke: "#f59e0b", strokeWidth: 1.5, strokeDasharray: "6 3", dot: false, connectNulls: true, isAnimationActive: false })}
+            {(yearLines || []).map((ts) => tl.at(ts)).filter((x) => x != null).map((x) => <ReferenceLine key={x} x={x} stroke={theme === "light" ? "#555555" : "#fff"} strokeOpacity={0.5} />)}
+            {tl.breakLines(breakColor)}
           </LineChart>
         </ResponsiveContainer>
       ) : (
@@ -7125,7 +7187,7 @@ function SeasonPicker({ options, picked, onChange, layout, onLayout }) {
           <button type="button" className={`pill-tab ${layout === "chrono" ? "active" : ""}`} aria-pressed={layout === "chrono"} onClick={() => onLayout("chrono")} title="The off-seasons one after another in date order, earliest first: one line and one trend line">Chronological</button>
         </div>
       )}
-      <p className="timestamp-note" style={{ marginTop: 6 }}>Each off-season runs September 1 to March 1. Click one to add it to the graphs, again to take it off. {picked.length > 1 ? (layout === "chrono" ? "Chronological: one line through the off-seasons picked, earliest first, with one trend line (a mark where each off-season starts). " : "Overlaid: each off-season is its own line, laid over the others by day of the off-season. ") : ""}Each player's graphs cover only the off-seasons he has tests in.</p>
+      <p className="timestamp-note" style={{ marginTop: 6 }}>Each off-season runs September 1 to March 1. Click one to add it to the graphs, again to take it off. {picked.length > 1 ? (layout === "chrono" ? "Chronological: the off-seasons picked one after another, earliest first. The months between them are closed up to a dashed line, so each off-season runs right up to it and the next starts right after, each with its own trend line. All-time adds the in-season tests too. " : "Overlaid: each off-season is its own line, laid over the others by day of the off-season. ") : ""}Each player's graphs cover only the off-seasons he has tests in.</p>
     </div>
   );
 }
@@ -7237,7 +7299,7 @@ function SeasonTrendChart({ title, unit, rows, mkey, seasons, own }) {
 
 // The Team Report's performance graphs for one athlete over the off-seasons picked, with the off-seasons they
 // cover above them (only the ones he has tests in, so a newer player isn't stretched over seasons he wasn't here)
-function AthleteSeasonGraphs({ athleteId, seasons, layout }) {
+function AthleteSeasonGraphs({ athleteId, seasons, layout, allTime }) {
   const own = isCubsOnlyAthlete(getPeople().find((a) => a.id === athleteId)) ? CUBS_CHART_COLOR : DST_CHART_COLOR;
   const allTests = window.AthleteStore.getForceTests(athleteId);
   if (!allTests.length) return <div className="empty-state">No force plate tests on file for this athlete yet.</div>;
@@ -7258,16 +7320,18 @@ function AthleteSeasonGraphs({ athleteId, seasons, layout }) {
     return p;
   }).sort((a, b) => a.x - b.x);
   const hasData = (m) => have.some((y) => rows.some((r) => typeof r[`${m.key}__${y}`] === "number" && isFinite(r[`${m.key}__${y}`])));
-  // Chronological (more than one off-season): the tests in date order as one line, with one trend line, and a
-  // mark at each later off-season's Sep 1
+  // Chronological (more than one off-season): the tests in date order, a mark at each later off-season's Sep 1, and a
+  // break of more than 4 months (the summer between off-seasons) closed up to a dashed line, the line and its trend
+  // starting again after it (MiniTrendChart, gapAxis). All-time takes every test on file, in-season ones too.
   if (layout === "chrono" && have.length > 1) {
-    const data = tests.map((t) => { const p = { date: localDateMs(t.date) }; FORCE_KPI_METRICS.forEach((m) => { p[m.key] = m.getValue(t); }); return p; });
+    const every = allTime ? oneTestPerDay(allTests).sort((a, b) => (a.date < b.date ? -1 : 1)) : tests;
+    const data = every.map((t) => { const p = { date: localDateMs(t.date) }; FORCE_KPI_METRICS.forEach((m) => { p[m.key] = m.getValue(t); }); return p; });
     const starts = have.slice(1).map((y) => localDateMs(`${y}-09-01`));
     const has = (m) => data.some((p) => typeof p[m.key] === "number" && isFinite(p[m.key]));
     return (
       <div>
-        {head}
-        <CmjSummary tests={tests} athleteId={athleteId} />
+        {allTime ? <p className="tr-timeframe"><b>All-time: every test on file ({shortDate(every[0].date)} – {shortDate(every[every.length - 1].date)})</b></p> : head}
+        <CmjSummary tests={every} athleteId={athleteId} />
         <div className="kpi-trend-grid">
           {FORCE_KPI_METRICS.filter(has).map((m) => <MiniTrendChart key={m.key} title={m.label} unit={m.unit} data={data} dataKey={m.key} yearLines={starts} color={own} />)}
         </div>
@@ -7622,8 +7686,10 @@ function ForcePlatePanel({ athleteId, range, onChanged }) {
     date: localDateMs(t.date),
     jumpHeight: t.jumpHeight ?? null,
   }));
-  const jumpTrend = computeLinearTrend(chartDataBase, "jumpHeight");
-  const chartData = chartDataBase.map((d, i) => ({ ...d, jumpTrend: jumpTrend[i] }));
+  // a break of more than 4 months closed up to a dashed line (gapAxis), with a trend for each stretch
+  const jumpTl = gapAxis(chartDataBase, "date", ["jumpHeight"], axisProps);
+  jumpTl.trend("jumpHeight", "jumpTrend");
+  const chartData = jumpTl.rows;
   const jumpDomain = paddedDomain(chartData, ["jumpHeight", "jumpTrend"]);
   const latest = tests[tests.length - 1];
 
@@ -7646,13 +7712,14 @@ function ForcePlatePanel({ athleteId, range, onChanged }) {
       <ResponsiveContainer width="100%" height={160}>
         <LineChart data={chartData}>
           <CartesianGrid strokeDasharray="3 3" stroke={grid} />
-          <XAxis {...axisProps} stroke={axis} fontSize={12} />
+          <XAxis {...jumpTl.x} stroke={axis} fontSize={12} />
           <YAxis yAxisId="jump" stroke={axis} fontSize={12} domain={jumpDomain} />
-          <Tooltip contentStyle={tooltipStyle} labelFormatter={tooltipLabelFormatter} />
+          <Tooltip contentStyle={tooltipStyle} labelFormatter={jumpTl.label(tooltipLabelFormatter)} />
           <Legend />
-          <Line yAxisId="jump" type="monotone" dataKey="jumpHeight" name="Jump Height (in)" stroke={chartLineColor} strokeWidth={2} dot={{ r: 3 }} connectNulls />
-          <Line yAxisId="jump" type="monotone" dataKey="jumpTrend" name="Jump Height Trend" stroke="#f59e0b" strokeWidth={2} strokeDasharray="6 3" dot={false} connectNulls />
-          {yearLines.map((ts) => <ReferenceLine key={ts} yAxisId="jump" x={ts} stroke={refLineColor} strokeOpacity={0.5} />)}
+          {jumpTl.lines("jumpHeight", { yAxisId: "jump", type: "monotone", name: "Jump Height (in)", stroke: chartLineColor, strokeWidth: 2, dot: { r: 3 }, connectNulls: true })}
+          {jumpTl.lines("jumpTrend", { yAxisId: "jump", type: "monotone", name: "Jump Height Trend", stroke: "#f59e0b", strokeWidth: 2, strokeDasharray: "6 3", dot: false, connectNulls: true })}
+          {yearLines.map((ts) => jumpTl.at(ts)).filter((x) => x != null).map((x) => <ReferenceLine key={x} yAxisId="jump" x={x} stroke={refLineColor} strokeOpacity={0.5} />)}
+          {jumpTl.breakLines(refLineColor, { yAxisId: "jump" })}
         </LineChart>
       </ResponsiveContainer>
 
@@ -7820,19 +7887,22 @@ function BodyCompTrends({ athleteId }) {
       </div>
       {rows.length ? (
         <ResponsiveContainer width="100%" height={260}>
-          <LineChart data={rows}>
+          {((tl) => (
+          <LineChart data={tl.rows}>
             <CartesianGrid strokeDasharray="3 3" stroke={grid} />
-            <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={day} stroke={axis} fontSize={12} minTickGap={36} />
+            <XAxis {...tl.x} stroke={axis} fontSize={12} minTickGap={36} />
             <YAxis stroke={axis} fontSize={12} domain={paddedDomain(rows, ["evolt", "sheet", "weigh", "trend"])} unit={metric.unit === "%" ? "%" : ""} />
-            <Tooltip contentStyle={tooltipStyle} labelFormatter={day} formatter={(v, name) => [`${v}${metric.unit === "%" ? "%" : ` ${metric.unit}`}`, name]} />
+            <Tooltip contentStyle={tooltipStyle} labelFormatter={tl.label(day)} formatter={(v, name) => [`${v}${metric.unit === "%" ? "%" : ` ${metric.unit}`}`, name]} />
             <Legend />
             {/* Together: one line through every point, with each point in its source's color */}
-            {both && <Line type="monotone" dataKey="all" name="All measurements" stroke={axis} strokeWidth={2} dot={false} activeDot={false} connectNulls legendType="line" tooltipType="none" />}
-            {source !== "sheet" && <Line type="monotone" dataKey="evolt" name={`Evolt ${metric.label.toLowerCase()} (${metric.unit})`} stroke={both ? "none" : evoltColor} strokeWidth={2} dot={{ r: both ? 4 : 3, fill: evoltColor, stroke: evoltColor }} connectNulls legendType="circle" />}
-            {source !== "evolt" && <Line type="monotone" dataKey="sheet" name={`Manual sheet ${metric.label.toLowerCase()} (${metric.unit})`} stroke={both ? "none" : BODYCOMP_SHEET_COLOR} strokeWidth={2} dot={{ r: 4, fill: BODYCOMP_SHEET_COLOR, stroke: BODYCOMP_SHEET_COLOR }} connectNulls legendType="circle" />}
-            {withWeighs && <Line type="monotone" dataKey="weigh" name="Pre-lift weigh-ins (lb)" stroke={BODYCOMP_WEIGH_COLOR} strokeWidth={1.5} dot={{ r: 2, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }} connectNulls legendType="circle" />}
-            {fit.length >= 2 && <Line type="linear" dataKey="trend" name={both ? "Trend (all)" : along === "weigh" ? "Trend (weigh-ins)" : "Trend"} stroke="#6b7280" strokeWidth={2} strokeDasharray="6 3" dot={false} activeDot={false} />}
+            {both && tl.lines("all", { type: "monotone", name: "All measurements", stroke: axis, strokeWidth: 2, dot: false, activeDot: false, connectNulls: true, legendType: "line", tooltipType: "none" })}
+            {source !== "sheet" && tl.lines("evolt", { type: "monotone", name: `Evolt ${metric.label.toLowerCase()} (${metric.unit})`, stroke: both ? "none" : evoltColor, strokeWidth: 2, dot: { r: both ? 4 : 3, fill: evoltColor, stroke: evoltColor }, connectNulls: true, legendType: "circle" })}
+            {source !== "evolt" && tl.lines("sheet", { type: "monotone", name: `Manual sheet ${metric.label.toLowerCase()} (${metric.unit})`, stroke: both ? "none" : BODYCOMP_SHEET_COLOR, strokeWidth: 2, dot: { r: 4, fill: BODYCOMP_SHEET_COLOR, stroke: BODYCOMP_SHEET_COLOR }, connectNulls: true, legendType: "circle" })}
+            {withWeighs && tl.lines("weigh", { type: "monotone", name: "Pre-lift weigh-ins (lb)", stroke: BODYCOMP_WEIGH_COLOR, strokeWidth: 1.5, dot: { r: 2, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }, connectNulls: true, legendType: "circle" })}
+            {fit.length >= 2 && tl.lines("trend", { type: "linear", name: both ? "Trend (all)" : along === "weigh" ? "Trend (weigh-ins)" : "Trend", stroke: "#6b7280", strokeWidth: 2, strokeDasharray: "6 3", dot: false, activeDot: false })}
+            {tl.breakLines(axis)}
           </LineChart>
+          ))(gapAxis(rows, "t", ["all", "evolt", "sheet", "weigh", "trend"], { dataKey: "t", type: "number", scale: "time", domain: ["dataMin", "dataMax"], tickFormatter: day }))}
         </ResponsiveContainer>
       ) : (
         <div className="empty-state">No {metric.label.toLowerCase()} recorded on the {source === "sheet" ? "manual sheets" : source === "evolt" ? "Evolt scans" : "scans or sheets"}{range.offseason ? " this off-season (since Sep 1). All time shows everything on file" : range.days ? ` in the last ${range.label.toLowerCase()}. All time shows everything on file` : ""}.</div>
@@ -7949,15 +8019,18 @@ function GroupTestingPanel({ athleteId, range }) {
         </div>
         {rows.length > 1 && (
           <ResponsiveContainer width="100%" height={220}>
-            <LineChart data={rows}>
+            {((tl) => (
+            <LineChart data={tl.rows}>
               <CartesianGrid strokeDasharray="3 3" stroke={grid} />
-              <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={day} stroke={axis} fontSize={12} minTickGap={36} />
+              <XAxis {...tl.x} stroke={axis} fontSize={12} minTickGap={36} />
               <YAxis stroke={axis} fontSize={12} domain={paddedDomain(rows, ["L", "R"])} />
-              <Tooltip contentStyle={tooltipStyle} labelFormatter={day} formatter={(v, name) => [fmt(v), name]} />
+              <Tooltip contentStyle={tooltipStyle} labelFormatter={tl.label(day)} formatter={(v, name) => [fmt(v), name]} />
               <Legend />
-              <Line type="monotone" dataKey="L" name="Left" stroke={LEFT_COLOR} strokeWidth={2} dot={{ r: 3, fill: LEFT_COLOR, stroke: LEFT_COLOR }} connectNulls />
-              <Line type="monotone" dataKey="R" name="Right" stroke={RIGHT_COLOR} strokeWidth={2} dot={{ r: 3, fill: RIGHT_COLOR, stroke: RIGHT_COLOR }} connectNulls />
+              {tl.lines("L", { type: "monotone", name: "Left", stroke: LEFT_COLOR, strokeWidth: 2, dot: { r: 3, fill: LEFT_COLOR, stroke: LEFT_COLOR }, connectNulls: true })}
+              {tl.lines("R", { type: "monotone", name: "Right", stroke: RIGHT_COLOR, strokeWidth: 2, dot: { r: 3, fill: RIGHT_COLOR, stroke: RIGHT_COLOR }, connectNulls: true })}
+              {tl.breakLines(axis)}
             </LineChart>
+            ))(gapAxis(rows, "t", ["L", "R"], { dataKey: "t", type: "number", scale: "time", domain: ["dataMin", "dataMax"], tickFormatter: day }))}
           </ResponsiveContainer>
         )}
         {shown.length ? (
@@ -7997,15 +8070,18 @@ function GroupTestingPanel({ athleteId, range }) {
             </div>
             {rows.length > 1 && (
               <ResponsiveContainer width="100%" height={220}>
-                <LineChart data={rows}>
+                {((tl) => (
+                <LineChart data={tl.rows}>
                   <CartesianGrid strokeDasharray="3 3" stroke={grid} />
-                  <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={day} stroke={axis} fontSize={12} minTickGap={36} />
+                  <XAxis {...tl.x} stroke={axis} fontSize={12} minTickGap={36} />
                   <YAxis stroke={axis} fontSize={12} domain={paddedDomain(rows, ["best", "avg"])} />
-                  <Tooltip contentStyle={tooltipStyle} labelFormatter={day} formatter={(v, name) => [fmt(v), name]} />
+                  <Tooltip contentStyle={tooltipStyle} labelFormatter={tl.label(day)} formatter={(v, name) => [fmt(v), name]} />
                   <Legend />
-                  <Line type="monotone" dataKey="best" name="Best" stroke={BODYCOMP_WEIGH_COLOR} strokeWidth={2} dot={{ r: 3, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }} connectNulls />
-                  <Line type="monotone" dataKey="avg" name="Average" stroke="#6b7280" strokeWidth={2} strokeDasharray="6 3" dot={{ r: 2 }} connectNulls />
+                  {tl.lines("best", { type: "monotone", name: "Best", stroke: BODYCOMP_WEIGH_COLOR, strokeWidth: 2, dot: { r: 3, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }, connectNulls: true })}
+                  {tl.lines("avg", { type: "monotone", name: "Average", stroke: "#6b7280", strokeWidth: 2, strokeDasharray: "6 3", dot: { r: 2 }, connectNulls: true })}
+                  {tl.breakLines(axis)}
                 </LineChart>
+                ))(gapAxis(rows, "t", ["best", "avg"], { dataKey: "t", type: "number", scale: "time", domain: ["dataMin", "dataMax"], tickFormatter: day }))}
               </ResponsiveContainer>
             )}
             {shown.length ? (
@@ -8148,15 +8224,18 @@ function BodyweightPanel({ athleteId, range }) {
       </div>
       {rows.length ? (
         <ResponsiveContainer width="100%" height={240}>
-          <LineChart data={rows}>
+          {((tl) => (
+          <LineChart data={tl.rows}>
             <CartesianGrid strokeDasharray="3 3" stroke={grid} />
-            <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={day} stroke={axis} fontSize={12} minTickGap={36} />
+            <XAxis {...tl.x} stroke={axis} fontSize={12} minTickGap={36} />
             <YAxis stroke={axis} fontSize={12} domain={paddedDomain(rows, ["lb", "avg"])} />
-            <Tooltip contentStyle={tooltipStyle} labelFormatter={day} formatter={(v, name) => [`${v} lb`, name]} />
+            <Tooltip contentStyle={tooltipStyle} labelFormatter={tl.label(day)} formatter={(v, name) => [`${v} lb`, name]} />
             <Legend />
-            <Line type="monotone" dataKey="lb" name="Weigh-in (lb)" stroke={BODYCOMP_WEIGH_COLOR} strokeWidth={1.5} dot={{ r: 3, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }} connectNulls />
-            {rows.length > 2 && <Line type="monotone" dataKey="avg" name="7-day average" stroke="#6b7280" strokeWidth={2} strokeDasharray="6 3" dot={false} activeDot={false} />}
+            {tl.lines("lb", { type: "monotone", name: "Weigh-in (lb)", stroke: BODYCOMP_WEIGH_COLOR, strokeWidth: 1.5, dot: { r: 3, fill: BODYCOMP_WEIGH_COLOR, stroke: BODYCOMP_WEIGH_COLOR }, connectNulls: true })}
+            {rows.length > 2 && tl.lines("avg", { type: "monotone", name: "7-day average", stroke: "#6b7280", strokeWidth: 2, strokeDasharray: "6 3", dot: false, activeDot: false })}
+            {tl.breakLines(axis)}
           </LineChart>
+          ))(gapAxis(rows, "t", ["lb", "avg"], { dataKey: "t", type: "number", scale: "time", domain: ["dataMin", "dataMax"], tickFormatter: day }))}
         </ResponsiveContainer>
       ) : <div className="empty-state">No weigh-ins in {rangeLabel(range).toLowerCase()}. The latest was {r1(z.lb)} lb on {shortDate(z.date)}.</div>}
       {list.length > 0 && (
@@ -9441,7 +9520,7 @@ function HawkinSyncPanel({ onImported }) {
     <div className="panel">
       <h2 style={{ fontSize: 13 }}>Hawkin Dynamics Sync</h2>
       <p className="timestamp-note">
-        Runs automatically every day at 4 pm Central &middot; Last synced: {lastSynced === undefined ? "checking…" : lastSynced == null ? "never" : new Date(lastSynced * 1000).toLocaleString()}
+        Runs automatically every day at 3:30 pm Central &middot; Last synced: {lastSynced === undefined ? "checking…" : lastSynced == null ? "never" : new Date(lastSynced * 1000).toLocaleString()}
       </p>
       <button className="btn btn-secondary" style={{ marginTop: 6 }} onClick={syncNow} disabled={busy}>
         {busy ? "Syncing…" : "Sync Now"}
@@ -10581,7 +10660,7 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
 
                   <div className="panel report-section">
                     <h2>Performance Metrics</h2>
-                    <AthleteSeasonGraphs athleteId={athlete.id} seasons={seasons} layout={seasonLayout} />
+                    <AthleteSeasonGraphs athleteId={athlete.id} seasons={seasons} layout={seasonLayout} allTime={seasonOptions.length > 1 && seasonOptions.every((y) => seasons.includes(y))} />
                   </div>
 
                   <div className="panel report-section">
