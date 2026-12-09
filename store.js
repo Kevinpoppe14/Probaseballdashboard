@@ -507,7 +507,12 @@
     return accounts;
   }
 
+  // one spelling per league: HIGH SCHOOL, HIGHSCHOOL and High School (typed by hand or from a sheet) all become
+  // High School, so Team Reports shows one league, not three
+  const cleanLeague = (v) => (typeof v === "string" && /^\s*high\s*school\s*$/i.test(v) ? "High School" : v);
+
   function updateAthlete(id, patch) {
+    if (patch && "league" in patch) patch = { ...patch, league: cleanLeague(patch.league) };
     const idx = state.customAthletes.findIndex((a) => a.id === id);
     if (idx === -1) return null;
     state.customAthletes[idx] = { ...state.customAthletes[idx], ...patch };
@@ -524,7 +529,7 @@
     const patch = {};
     if (position) patch.position = position;
     if (jersey) patch.jersey = jersey;
-    if (league !== undefined) patch.league = league;
+    if (league !== undefined) patch.league = cleanLeague(league);
     if (team !== undefined) patch.team = team;
     if (photoUrl !== undefined) patch.photoUrl = photoUrl;
     if (dstLocation !== undefined) patch.dstLocation = dstLocation;

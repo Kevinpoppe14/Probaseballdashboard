@@ -154,8 +154,8 @@
         )}
         {all && (
           <React.Fragment>
-            <div className="sd-tabs">
-              {[["apps", `Applications (${apps.length})`], ["scouts", `Scouts (${scouts.length})`], ["send", "Send links"], ["history", "Email history"]].map(([k, l]) => <button key={k} className={`btn btn-small-grey ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>)}
+            <div className="sd-tabs pill-tabs tabbar">
+              {[["apps", `Applications (${apps.length})`], ["scouts", `Scouts (${scouts.length})`], ["send", "Send links"], ["history", "Email history"]].map(([k, l]) => <button key={k} className={`pill-tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{l}</button>)}
               {tab === "apps" && <button className="btn btn-secondary" style={{ marginLeft: "auto" }} onClick={() => downloadCsv(groups, "scout-day-applicants-all-locations")}>Download all (CSV)</button>}
             </div>
             {tab === "apps" && groups.map((g) => (
@@ -173,7 +173,7 @@
         )}
         {ev && (
           <React.Fragment>
-            <div className="sd-tabs">{tabs.map(([k, l]) => <button key={k} className={`btn btn-small-grey ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>)}</div>
+            <div className="sd-tabs pill-tabs tabbar">{tabs.map(([k, l]) => <button key={k} className={`pill-tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{l}</button>)}</div>
             {tab === "apps" && <Applications key={ev.id} ev={ev} apps={evApps} reload={load} />}
             {tab === "schedule" && <Schedule key={ev.id} ev={ev} apps={evApps} scouts={scouts} reload={load} saveEvent={saveEvent} />}
             {tab === "coming" && <ScoutsComing events={all ? events : [ev]} scouts={scouts} />}

@@ -4913,3 +4913,82 @@ table.roster-with-plans > tbody > tr:not(.roster-plan-row) > td { border-bottom:
 .profiles-elsewhere-h { font-size: 14px; font-weight: 600; color: var(--text-dim); margin: 0 0 10px; }
 .badge.profiles-group-tag { border: 1px solid var(--border); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
 .badge.profiles-group-tag:hover { border-color: currentColor; }
+
+/* =====================================================================================================
+   One tab style and one button style, everywhere (Dec 2026)
+   - A row of views on a page (.pill-tabs.tabbar: a profile's tabs, Player Profiles' rosters, Import, Programs,
+     Scout Day) is text with a red underline under the open one.
+   - Smaller choices inside a page (every other .pill-tabs: sub-tabs, time ranges, chart toggles) are grey pills;
+     the chosen one is dark grey, not red (red means an action).
+   - Buttons: .btn (grey) and .btn-primary (red) as before; .btn-link, once blue underlined text, is now a small
+     outlined button, so anything that does something looks like a button. Links that go somewhere are text.
+   ===================================================================================================== */
+:root { --pill-on-bg: #e6e8eb; --pill-on-fg: #16181b; }
+:root[data-theme="light"] { --pill-on-bg: #3b4049; --pill-on-fg: #ffffff; }
+
+.pill-tab { background: none; border: 1px solid var(--border); color: var(--text-dim); padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.pill-tab:hover:not(.active) { color: var(--text); background: var(--surface-hover); }
+.pill-tab.active { background: var(--pill-on-bg); border-color: var(--pill-on-bg); color: var(--pill-on-fg); }
+
+.pill-tabs.tabbar { gap: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.pill-tabs.tabbar .pill-tab,
+.pill-tabs.tabbar.profile-tabs .pill-tab {
+  flex: 0 0 auto; min-width: 0; background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0;
+  margin-bottom: -1px; padding: 10px 16px; color: var(--text-dim); font-size: 14px; font-weight: 600; white-space: nowrap; filter: none;
+}
+.pill-tabs.tabbar .pill-tab:hover:not(.active) { color: var(--text); background: none; }
+.pill-tabs.tabbar .pill-tab.active,
+.pill-tabs.tabbar.profile-tabs .pill-tab.active { background: none; color: var(--text); border-bottom-color: var(--dst-red); font-weight: 700; }
+.pill-tabs.tabbar.profile-tabs { align-items: flex-end; }
+
+/* a profile's sub-tabs (Assessments, Pitching, Movement, Nutrition): grey pills under the tab bar, all alike */
+.pill-tabs.profile-subtabs, .pill-tabs.profile-subtabs.section-tabs { gap: 6px; margin: -6px 0 16px; padding: 0; border-bottom: 0; flex-wrap: wrap; }
+.profile-subtabs.section-tabs .pill-tab { background: none; border: 1px solid var(--border); border-radius: 999px; margin: 0; padding: 6px 14px; font-size: 12.5px; color: var(--text-dim); }
+.profile-subtabs.section-tabs .pill-tab.active { background: var(--pill-on-bg); border-color: var(--pill-on-bg); color: var(--pill-on-fg); }
+.profile-subtabs .pill-tab { padding: 6px 14px; font-size: 12.5px; }
+
+/* Scout Day's tabs sit in the same tab bar; its CSV button stays at the right end */
+.scout-day .sd-tabs.tabbar { align-items: center; }
+.scout-day .sd-tabs.tabbar > .btn { margin-bottom: 6px; }
+
+/* .btn-link: a small outlined button */
+.btn-link {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; line-height: 1.4;
+  border: 1px solid var(--border); border-radius: 6px; background: none; color: var(--text);
+  font-size: 12px; font-weight: 600; text-decoration: none; cursor: pointer; vertical-align: middle;
+}
+.btn-link:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--text-dim); }
+.btn-link:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ---- the top bar: the pages on one line, then Coach Mode, light/dark, ? and the account ---- */
+.topbar .nav-tabs { background: none; border: 0; padding: 0; gap: 2px; flex-wrap: nowrap; }
+:root[data-theme="light"] .nav-tabs { background: none; border: 0; }
+.topbar .nav-tab { border-radius: 0; border-bottom: 3px solid transparent; padding: 8px 12px 6px; font-size: 13.5px; white-space: nowrap; }
+.topbar .nav-tab.active, .topbar.cubs-theme .nav-tab.active { background: none; color: var(--text); border-bottom-color: var(--dst-red); }
+.topbar .pop-menu { display: inline-flex; }
+.nav-more { display: inline-flex; align-items: center; }
+.topbar-account { gap: 8px; }
+.topbar .coach-switch { padding: 3px 4px 3px 10px; gap: 8px; }
+.topbar .coach-switch-label { font-size: 14px; }
+.topbar .coach-switch-track { flex-basis: 36px; width: 36px; height: 20px; }
+.topbar .coach-switch-knob { width: 16px; height: 16px; }
+.topbar .coach-switch.on .coach-switch-knob { transform: translateX(16px); }
+.topbar-round {
+  position: relative; width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid #3a3a3a; background: rgba(255, 255, 255, 0.08); color: var(--text); font-size: 14px; font-weight: 700; cursor: pointer; padding: 0;
+}
+.topbar-round:hover, .topbar-round[aria-expanded="true"] { background: rgba(255, 255, 255, 0.16); }
+:root[data-theme="light"] .topbar-round { background: rgba(0, 0, 0, 0.05); border-color: #c7cbd1; }
+.topbar-round.topbar-avatar { background: var(--dst-red); border-color: var(--dst-red); color: #fff; }
+.topbar-round .whats-new-dot { top: -2px; right: -2px; }
+.topbar-back-app { display: inline-flex; align-items: center; padding: 5px 12px; border-radius: 999px; background: var(--dst-red); color: #fff; font-size: 13px; font-weight: 700; text-decoration: none; }
+.pop-menu-list { min-width: 190px; }
+.pop-menu-head { padding: 6px 12px 8px; font-size: 12px; color: var(--text-dim); border-bottom: 1px solid var(--border); margin-bottom: 4px; white-space: nowrap; }
+.row-menu-pop button.on { font-weight: 700; color: var(--dst-red); }
+/* the bottom bar is gone (Import and Coach Mode are in the top bar) */
+.bottom-menu { display: none; }
+
+/* breadcrumbs: Player Profiles › Horton, Cade */
+.crumb-sep { color: var(--text-dim); }
+.crumb span:last-child { color: var(--text); font-weight: 600; }
+.profile-more-btn { font-size: 18px; }

@@ -2974,7 +2974,7 @@ function ProgramsPage({ nav, setNav, onSelectAthlete }) {
 
   const section = nav.section || "programs";
   const sectionTabs = (
-    <div className="pill-tabs program-sections">
+    <div className="pill-tabs tabbar program-sections">
       <button className={`pill-tab ${section === "programs" ? "active" : ""}`} onClick={() => setNav((n) => ({ ...n, section: "programs" }))}>Programs</button>
       {window.SeriesLibrary && <button className={`pill-tab ${section === "series" ? "active" : ""}`} title="Blocks of drills saved on their own (Core Stability 1…) to put into any program" onClick={() => setNav((n) => ({ ...n, section: "series" }))}>Series</button>}
       <button className={`pill-tab ${section === "exercises" ? "active" : ""}`} onClick={() => setNav((n) => ({ ...n, section: "exercises" }))}>Exercise Library</button>
@@ -5071,7 +5071,59 @@ async function openEmailSettings() {
   }
 }
 
-function TopBar({ view, onHome, onGoTeamReport, onGoReports, onGoLeaderboard, onGoPlayers, onGoNews, onGoFacilities, showFacilities, onGoScoutDay, onGoPrograms, onGoHelp, onGoWhatsNew, whatsNewUnseen, onGoIdeas, onTour, userEmail, onLogout, cubsTheme, theme, onToggleTheme }) {
+// A button that opens a small menu under it: the top bar's More, ? and account menus, a profile's ⋯. items are
+// { label, onClick, active, danger, header } (a falsy item is skipped; a header is a line of grey text).
+function PopMenu({ label, items, className = "", title, ariaLabel }) {
+  const [pos, setPos] = useState(null); // where the open menu sits, or null when closed
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    if (!pos) return undefined;
+    const close = (e) => { if (!ref.current || !ref.current.contains(e.target)) setPos(null); };
+    const closeNow = () => setPos(null);
+    document.addEventListener("pointerdown", close);
+    window.addEventListener("scroll", closeNow, true);
+    window.addEventListener("resize", closeNow);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      window.removeEventListener("scroll", closeNow, true);
+      window.removeEventListener("resize", closeNow);
+    };
+  }, [pos]);
+  const toggle = (e) => {
+    if (pos) { setPos(null); return; }
+    const r = e.currentTarget.getBoundingClientRect();
+    setPos({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) });
+  };
+  const list = items.filter(Boolean);
+  return (
+    <span className="pop-menu" ref={ref}>
+      <button type="button" className={className} title={title} aria-label={ariaLabel} aria-haspopup="menu" aria-expanded={!!pos} onClick={toggle}>{label}</button>
+      {pos && (
+        <div className="row-menu-pop pop-menu-list" role="menu" style={{ top: pos.top, right: pos.right }}>
+          {list.map((it, i) => (it.header
+            ? <div key={i} className="pop-menu-head">{it.label}</div>
+            : <button key={i} type="button" role="menuitem" className={`${it.active ? "on" : ""}${it.danger ? " danger" : ""}`} onClick={() => { setPos(null); it.onClick(); }}>{it.label}</button>))}
+        </div>
+      )}
+    </span>
+  );
+}
+
+// what each page is called, for the breadcrumb on a profile ("Player Profiles › Horton, Cade")
+const VIEW_LABEL = { team: "Team Overview", players: "Player Profiles", teamreport: "Team Reports", reports: "Reports", programs: "Programs", import: "Import", leaderboard: "Leaderboard", facilities: "Facilities", scoutday: "Scout Day", news: "In the News", help: "Help", whatsnew: "What's new", ideas: "Ideas" };
+
+function TopBar({ view, fromView, onHome, onGoTeamReport, onGoReports, onGoLeaderboard, onGoPlayers, onGoNews, onGoFacilities, showFacilities, onGoScoutDay, onGoPrograms, onGoImport, onGoHelp, onGoWhatsNew, whatsNewUnseen, onGoIdeas, onTour, userEmail, onLogout, cubsTheme, theme, onToggleTheme }) {
+  // a profile lights up the page it was opened from (Player Profiles, Team Reports...), not always Team Overview
+  const navOn = view === "athlete" ? (fromView || "team") : view;
+  // the pages used less often, under More (it reads as the page's name while one of them is open)
+  const more = [
+    onGoLeaderboard && { key: "leaderboard", label: "Leaderboard", onClick: onGoLeaderboard },
+    (showFacilities || view === "facilities") && { key: "facilities", label: "Facilities", onClick: onGoFacilities },
+    /@dynamicsportstraining\.com$/i.test(userEmail || "") && window.ScoutDayPage && { key: "scoutday", label: "Scout Day", onClick: onGoScoutDay },
+    { key: "news", label: "In the News", onClick: onGoNews },
+  ].filter(Boolean).map((it) => ({ ...it, active: navOn === it.key }));
+  const moreOn = more.find((it) => it.active);
+  const initial = ((userEmail || "?").trim()[0] || "?").toUpperCase();
   return (
     <div className={`topbar${cubsTheme ? " cubs-theme" : ""}`}>
       <div className="brand" style={{ cursor: "pointer" }} onClick={onHome}>
@@ -5093,48 +5145,21 @@ function TopBar({ view, onHome, onGoTeamReport, onGoReports, onGoLeaderboard, on
           </React.Fragment>
         )}
       </div>
+      {/* the pages, on one line: the everyday ones, Import, and More for the rest */}
       <div className="nav-tabs">
-        <button
-          className={`nav-tab ${view === "team" || view === "athlete" ? "active" : ""}`}
-          onClick={onHome}
-        >
-          Team Overview
-        </button>
-        <button className={`nav-tab ${view === "players" ? "active" : ""}`} onClick={onGoPlayers}>
-          Player Profiles
-        </button>
-        <button className={`nav-tab ${view === "teamreport" ? "active" : ""}`} onClick={onGoTeamReport}>
-          Team Reports
-        </button>
-        {onGoReports && (
-          <button className={`nav-tab ${view === "reports" ? "active" : ""}`} onClick={onGoReports}>
-            Reports
-          </button>
-        )}
-        {onGoLeaderboard && (
-          <button className={`nav-tab ${view === "leaderboard" ? "active" : ""}`} onClick={onGoLeaderboard}>
-            Leaderboard
-          </button>
-        )}
-        <button className={`nav-tab ${view === "programs" ? "active" : ""}`} onClick={onGoPrograms}>
-          Programs
-        </button>
-        {(showFacilities || view === "facilities") && (
-          <button className={`nav-tab ${view === "facilities" ? "active" : ""}`} onClick={onGoFacilities}>
-            Facilities
-          </button>
-        )}
-        {/@dynamicsportstraining\.com$/i.test(userEmail || "") && window.ScoutDayPage && (
-          <button className={`nav-tab ${view === "scoutday" ? "active" : ""}`} onClick={onGoScoutDay}>
-            Scout Day
-          </button>
-        )}
-        <button className={`nav-tab ${view === "news" ? "active" : ""}`} onClick={onGoNews}>
-          In the News
-        </button>
+        <button className={`nav-tab ${navOn === "team" ? "active" : ""}`} onClick={onHome}>Team Overview</button>
+        <button className={`nav-tab ${navOn === "players" ? "active" : ""}`} onClick={onGoPlayers}>Player Profiles</button>
+        <button className={`nav-tab ${navOn === "teamreport" ? "active" : ""}`} onClick={onGoTeamReport}>Team Reports</button>
+        {onGoReports && <button className={`nav-tab ${navOn === "reports" ? "active" : ""}`} onClick={onGoReports}>Reports</button>}
+        <button className={`nav-tab ${navOn === "programs" ? "active" : ""}`} onClick={onGoPrograms}>Programs</button>
+        {onGoImport && <button className={`nav-tab ${navOn === "import" ? "active" : ""}`} onClick={onGoImport}>Import</button>}
+        <PopMenu className={`nav-tab nav-more ${moreOn ? "active" : ""}`} label={`${moreOn ? moreOn.label : "More"} ▾`} title={more.map((it) => it.label).join(", ")} items={more} />
       </div>
       {onLogout && (
         <div className="topbar-account">
+          {/* opened from a coach's own phone app: the way back to it (the home-screen app has no Back button) */}
+          {FROM_APP && <a className="topbar-back-app" href="athlete.html">&lsaquo; Back to my app</a>}
+          <CoachModeSwitch />
           {onToggleTheme && (
             <button
               className="theme-toggle"
@@ -5145,18 +5170,31 @@ function TopBar({ view, onHome, onGoTeamReport, onGoReports, onGoLeaderboard, on
               {theme === "light" ? "☀️" : "\u{1F319}"}
             </button>
           )}
-          <span className="topbar-account-email">{userEmail}</span>
-          {FROM_APP && <a className="btn-link" style={{ marginRight: 10 }} href="athlete.html">Back to my app</a>}
-          {onTour && <button className="btn-link" style={{ marginRight: 10 }} onClick={onTour} title="Take a guided tour of this page">Tour</button>}
-          {onGoWhatsNew && (
-            <button className="btn-link whats-new-link" style={{ marginRight: 10 }} onClick={onGoWhatsNew} title={whatsNewUnseen ? "New additions since you last looked" : "What's new in the dashboard and the app"}>
-              What's new{whatsNewUnseen ? <span className="whats-new-dot" aria-label="new" /> : null}
-            </button>
-          )}
-          {onGoIdeas && <button className="btn-link" style={{ marginRight: 10 }} onClick={onGoIdeas} title="Send an idea to make the dashboard or the app better, and see everyone's">Ideas</button>}
-          <button className="btn-link" style={{ marginRight: 10 }} onClick={openEmailSettings} title="Pick which emails you get (Weekly Progress, Daily Review, Program Complete, Sunday roster), when, and for which athletes">Emails</button>
-          <button className="btn-link" style={{ marginRight: 10 }} onClick={onGoHelp}>Help</button>
-          <button className="btn-link" onClick={onLogout}>Log out</button>
+          {/* help: the tour of this page, Help, What's new (a dot when there's something new) and Ideas */}
+          <PopMenu
+            className="topbar-round whats-new-link"
+            label={<React.Fragment>?{whatsNewUnseen ? <span className="whats-new-dot" aria-label="new" /> : null}</React.Fragment>}
+            title={whatsNewUnseen ? "Help, the tour, and what's new (there's something new)" : "Help, the tour, what's new and ideas"}
+            ariaLabel="Help"
+            items={[
+              onTour && { label: "Tour of this page", onClick: onTour },
+              onGoHelp && { label: "Help", onClick: onGoHelp },
+              onGoWhatsNew && { label: whatsNewUnseen ? "What's new  •" : "What's new", onClick: onGoWhatsNew },
+              onGoIdeas && { label: "Ideas", onClick: onGoIdeas },
+            ]}
+          />
+          {/* the account: who's signed in, the emails they get, and Log out */}
+          <PopMenu
+            className="topbar-round topbar-avatar"
+            label={initial}
+            title={userEmail}
+            ariaLabel="Account"
+            items={[
+              { header: true, label: userEmail },
+              { label: "Emails I get…", onClick: openEmailSettings },
+              { label: "Log out", onClick: onLogout },
+            ]}
+          />
         </div>
       )}
     </div>
@@ -8408,20 +8446,25 @@ function BodyCompPanel({ athleteId }) {
 // A small "signature" line — who created/last touched this record and when — fed by the
 // created_by/updated_by columns Supabase stamps server-side (see supabase/migration_002_activity_tracking.sql).
 // Renders nothing for records saved before that migration ran (no _activity) or fully offline.
+// one short grey line, "Updated Nov 27 by Kevin" (or "Added ... by ..." if never changed); the full who and when is
+// in its tooltip
 function ActivitySignature({ activity, className }) {
   if (!activity || (!activity.createdBy && !activity.updatedBy)) return null;
   const fmt = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
-  const parts = [];
-  if (activity.createdBy) parts.push(`Created by ${activity.createdBy}${activity.createdAt ? ` on ${fmt(activity.createdAt)}` : ""}`);
-  if (activity.updatedBy && activity.updatedAt !== activity.createdAt) {
-    parts.push(`Last updated by ${activity.updatedBy}${activity.updatedAt ? ` on ${fmt(activity.updatedAt)}` : ""}`);
-  }
-  return <div className={`activity-signature no-print ${className || ""}`}>{parts.join(" · ")}</div>;
+  const short = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
+  const first = (email) => (email ? coachNameFromEmail(email).split(" ")[0] : "");
+  const full = [];
+  if (activity.createdBy) full.push(`Created by ${activity.createdBy}${activity.createdAt ? ` on ${fmt(activity.createdAt)}` : ""}`);
+  const updated = activity.updatedBy && activity.updatedAt !== activity.createdAt;
+  if (updated) full.push(`Last updated by ${activity.updatedBy}${activity.updatedAt ? ` on ${fmt(activity.updatedAt)}` : ""}`);
+  const [verb, when, who] = updated ? ["Updated", activity.updatedAt, activity.updatedBy] : ["Added", activity.createdAt, activity.createdBy];
+  const line = [verb, short(when), who ? `by ${first(who)}` : ""].filter(Boolean).join(" ");
+  return <div className={`activity-signature no-print ${className || ""}`} title={full.join(" · ")}>{line}</div>;
 }
 
 // The player's name at the top of their profile, with ✎ beside it: the same edits as the pencil on the roster (name
 // and jersey number, saved with Save; league, team and DST location, which save as they're picked). Position, status
-// and the photo sit in the header already.
+// and the photo are edited here as well.
 // "B/T R/R", or just the one that's known, for the profile header
 const batsThrows = (a) => (a.bats && a.throws ? `B/T ${a.bats}/${a.throws}` : a.throws ? `Throws ${a.throws}` : a.bats ? `Bats ${a.bats}` : "");
 
@@ -8459,7 +8502,7 @@ function ProfileNameEdit({ athlete, onDataChange }) {
   return (
     <React.Fragment>
       <h2>
-        {lastFirstName(athlete.name)} <GoalBadges athleteId={athlete.id} />
+        {lastFirstName(athlete.name)}
         {!open && <button className="profile-edit-btn no-print" onClick={start} title={`Edit ${athlete.name}`} aria-label={`Edit ${athlete.name}`}>&#9998;</button>}
       </h2>
       {open && (
@@ -8472,6 +8515,10 @@ function ProfileNameEdit({ athlete, onDataChange }) {
           <label><span>League</span><LeagueSelect athlete={athlete} onChanged={onDataChange} /></label>
           <label><span>Team</span><TeamSelectInline key={athlete.league || "none"} athlete={athlete} onChanged={onDataChange} /></label>
           <label><span>DST location</span><LocationSelect athlete={athlete} onChanged={onDataChange} /></label>
+          {/* position, roster status and the photo are edited here too (they used to sit in the header, always on) */}
+          <label><span>Position</span><PositionSelect athlete={athlete} onChanged={onDataChange} /></label>
+          <label><span>Status</span><StatusSelect athlete={athlete} onChanged={onDataChange} /></label>
+          <label><span>Photo</span><PhotoUrlEditor athlete={athlete} onChanged={onDataChange} /></label>
           <span className="profile-edit-actions">
             <button className="btn btn-primary" disabled={!name.trim()} onClick={save}>Save</button>
             <button className="btn-link" onClick={() => setOpen(false)}>Cancel</button>
@@ -8576,7 +8623,7 @@ const PITCHING_TABS = ["pitching", "bullpens", "design", "mocap", "statcast", "t
 const HITTING_TABS = ["statcast", "throwing", "hitmocap"]; // everyone else: the Hitting / Fielding tab, their Statcast, Throwing Progression and swing motion capture
 const MOVEMENT_TABS = ["sprint", "jump", "sprintassess"]; // everyone: the Movement tab, sprint and jump motion capture and the sprint assessment
 const NUTRITION_TABS = ["nutrition", "meallog"]; // the Nutrition tab: the plan, and the meal log
-function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabChange }) {
+function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabChange, fromView = "team", onGoFrom }) {
   // the open tab is kept by App so that switching tabs is a step in the Back history
   // (the Pitching Assessment tab only exists for pitchers, so anyone else falls back to the plan)
   // (coaches get the Pitching tab too, for their own motion capture and the like)
@@ -8609,9 +8656,11 @@ function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabC
   const chartLineColor = isCubsOnly ? CUBS_CHART_COLOR : DST_CHART_COLOR;
   return (
     <div className={isCubsOnly ? "cubs-theme" : ""}>
+      {/* one breadcrumb, back to the page this profile was opened from */}
       <div className="crumb no-print">
-        <button onClick={onBack}>&larr; Team Overview</button>
-        <span>/ {lastFirstName(athlete.name)}</span>
+        <button onClick={onGoFrom || onBack}>{VIEW_LABEL[fromView] || "Team Overview"}</button>
+        <span className="crumb-sep">›</span>
+        <span>{lastFirstName(athlete.name)}</span>
       </div>
 
       <div className="detail-header">
@@ -8621,18 +8670,11 @@ function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabC
           <div>
             <ProfileNameEdit key={athlete.id} athlete={athlete} onDataChange={onDataChange} />
             <div className="pos">
-              <span className="print-only">{athlete.position}</span>
-              {athlete.league ? ` · ${athlete.league}` : ""}
-              {athlete.team ? ` · ${athlete.team}` : ""}
-              {batsThrows(athlete) ? ` · ${batsThrows(athlete)}` : ""}
+              {[athlete.position && athlete.position !== "Unassigned" ? athlete.position : "", athlete.league, athlete.team, batsThrows(athlete)].filter(Boolean).join(" · ")}
+              {(athlete.status || "active").toLowerCase() !== "active" && <span className="badge neutral" style={{ marginLeft: 8 }}>{(athlete.status || "").replace(/^./, (c) => c.toUpperCase())}</span>}
             </div>
-            <span className="no-print" style={{ display: "inline-flex", gap: 6, alignItems: "center", marginTop: 4 }}>
-              <PositionSelect athlete={athlete} onChanged={onDataChange} />
-            </span>
-            <span className="no-print"><PhotoUrlEditor athlete={athlete} onChanged={onDataChange} /></span>
             <ActivitySignature activity={athlete._activity} />
           </div>
-          <span className="no-print"><StatusSelect athlete={athlete} onChanged={onDataChange} /></span>
         </div>
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
           {/* the Programming tab prints its programs from the builder (Print all), not the page */}
@@ -8645,26 +8687,33 @@ function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabC
               Print / Save PDF
             </button>
           )}
-          <button
-            className="btn btn-secondary no-print"
-            style={{ color: "var(--danger)", borderColor: "#5a1f1f" }}
-            onClick={() => {
-              if (window.confirm(`Remove ${athlete.name} from the roster? This also deletes their wellness, force plate, body comp, plan, and note data. This can't be undone.`)) {
-                window.AthleteStore.deleteAthlete(athlete.id);
-                onDataChange();
-                onBack();
-              }
-            }}
-          >
-            Remove from Roster
-          </button>
+          {/* removing someone is behind ⋯, not a red button beside Print */}
+          <span className="no-print">
+            <PopMenu
+              className="row-menu-btn profile-more-btn"
+              label="⋯"
+              title="More"
+              ariaLabel={`More for ${athlete.name}`}
+              items={[{
+                label: "Remove from roster…",
+                danger: true,
+                onClick: () => {
+                  if (window.confirm(`Remove ${athlete.name} from the roster? This also deletes their wellness, force plate, body comp, plan, and note data. This can't be undone.`)) {
+                    window.AthleteStore.deleteAthlete(athlete.id);
+                    onDataChange();
+                    onBack();
+                  }
+                },
+              }]}
+            />
+          </span>
         </div>
       </div>
 
-      <div className="pill-tabs profile-tabs no-print">
-        <button className={`pill-tab ${activeTab === "plan" ? "active" : ""}`} data-tab="plan" onClick={() => setActiveTab("plan")}>Player Plan</button>
-        <button className={`pill-tab ${activeTab === "programming" ? "active" : ""}`} data-tab="programming" onClick={() => { setProgramOpen(null); setActiveTab("programming"); }}>Programming</button>
-        <button className={`pill-tab ${activeTab === "performance" ? "active" : ""}`} data-tab="performance" onClick={() => setActiveTab("performance")}>Performance Metrics</button>
+      <div className="pill-tabs tabbar profile-tabs no-print">
+        <button className={`pill-tab ${activeTab === "plan" ? "active" : ""}`} data-tab="plan" onClick={() => setActiveTab("plan")} title="Player Plan">Plan</button>
+        <button className={`pill-tab ${activeTab === "programming" ? "active" : ""}`} data-tab="programming" onClick={() => { setProgramOpen(null); setActiveTab("programming"); }} title="Programming">Program</button>
+        <button className={`pill-tab ${activeTab === "performance" ? "active" : ""}`} data-tab="performance" onClick={() => setActiveTab("performance")} title="Performance Metrics">Metrics</button>
         {/* Assessments: the biomechanical assessment, body composition and (for pitchers) the pitching assessment,
             each a tab of its own in the row underneath; it opens on whichever of them was open last */}
         <button className={`pill-tab ${ASSESSMENT_TABS.includes(activeTab) ? "active" : ""}`} data-tab="assessments" onClick={() => setActiveTab(ASSESSMENT_TABS.includes(lastAssessTab) ? lastAssessTab : "assessment")}>Assessments</button>
@@ -8674,12 +8723,12 @@ function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabC
             Fielding tab (Statcast, throwing progression), in the row underneath */}
         {isPitcher
           ? <button className={`pill-tab ${PITCHING_TABS.includes(activeTab) ? "active" : ""}`} data-tab="pitching-group" onClick={() => setActiveTab(PITCHING_TABS.includes(lastPitchTab) ? lastPitchTab : "pitching")}>Pitching</button>
-          : <button className={`pill-tab ${HITTING_TABS.includes(activeTab) ? "active" : ""}`} data-tab="hitting-group" onClick={() => setActiveTab(HITTING_TABS.includes(lastHitTab) ? lastHitTab : "statcast")}>Hitting / Fielding</button>}
+          : <button className={`pill-tab ${HITTING_TABS.includes(activeTab) ? "active" : ""}`} data-tab="hitting-group" onClick={() => setActiveTab(HITTING_TABS.includes(lastHitTab) ? lastHitTab : "statcast")} title="Hitting / Fielding">Hitting</button>}
         {/* Movement, for everyone: sprint and jump motion capture, in the row underneath */}
         <button className={`pill-tab ${MOVEMENT_TABS.includes(activeTab) ? "active" : ""}`} data-tab="movement-group" onClick={() => setActiveTab(MOVEMENT_TABS.includes(lastMoveTab) ? lastMoveTab : "sprint")}>Movement</button>
-        <button className={`pill-tab ${activeTab === "log" ? "active" : ""}`} data-tab="log" onClick={() => setActiveTab("log")}>Training Log</button>
+        <button className={`pill-tab ${activeTab === "log" ? "active" : ""}`} data-tab="log" onClick={() => setActiveTab("log")} title="Training Log">Log</button>
         {/* remote athletes only: what they have to train with, which their programs are checked against */}
-        {isRemote && <button className={`pill-tab ${activeTab === "equipment" ? "active" : ""}`} data-tab="equipment" onClick={() => setActiveTab("equipment")}>Remote Equipment Access</button>}
+        {isRemote && <button className={`pill-tab ${activeTab === "equipment" ? "active" : ""}`} data-tab="equipment" onClick={() => setActiveTab("equipment")} title="Remote Equipment Access">Equipment</button>}
       </div>
       {ASSESSMENT_TABS.includes(activeTab) && (
         <div className="pill-tabs profile-subtabs no-print">
@@ -9632,7 +9681,7 @@ function ImportPage({ onImported, onSelect }) {
 
   return (
     <div>
-      <div className="pill-tabs">
+      <div className="pill-tabs tabbar">
         <button className={`pill-tab ${source === "hawkin" ? "active" : ""}`} onClick={() => setSource("hawkin")}>Hawkin Dynamics</button>
         <button className={`pill-tab ${source === "evolt" ? "active" : ""}`} onClick={() => setSource("evolt")}>Evolt360</button>
         <button className={`pill-tab ${source === "vitruve" ? "active" : ""}`} onClick={() => setSource("vitruve")}>Vitruve</button>
@@ -9836,7 +9885,7 @@ function PlayerProfilesPage({ onSelect, dataVersion, onDataChange }) {
         <AddAthleteForm onAdded={onDataChange} />
         <AddCoachForm onAdded={() => { onDataChange && onDataChange(); setTab("coaches"); }} />
       </div>
-      <div className="pill-tabs no-print">
+      <div className="pill-tabs tabbar no-print">
         <button className={`pill-tab ${tab === "active" ? "active" : ""}`} onClick={() => setTab("active")}>Active Players ({count("active") - cubsCount})</button>
         <button className={`pill-tab ${tab === "cubs" ? "active" : ""}`} onClick={() => setTab("cubs")}>Chicago Cubs ({cubsCount})</button>
         <button className={`pill-tab ${tab === "alumni" ? "active" : ""}`} onClick={() => setTab("alumni")}>Alumni ({count("alumni")})</button>
@@ -10640,7 +10689,11 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
 
       {selectedLeague && !selectedTeam && (
         <div className="panel">
-          <button className="btn-link no-print" onClick={() => setSelectedLeague("")}>&larr; All leagues</button>
+          <div className="crumb no-print">
+            <button onClick={() => setSelectedLeague("")}>Team Reports</button>
+            <span className="crumb-sep">›</span>
+            <span>{selectedLeague}</span>
+          </div>
           <h2>{selectedLeague} Teams</h2>
           {teamsInLeague.length ? (
             <div className="team-select-grid">
@@ -10666,7 +10719,13 @@ function TeamReportPage({ onSelect, dataVersion, onEditPeriodization }) {
           <div className="report-header no-print">
             <TeamLogo team={selectedTeam} />
             <div>
-              <button className="btn-link no-print" onClick={() => setSelectedTeam("")}>&larr; Back to {selectedLeague} teams</button>
+              <div className="crumb no-print">
+                <button onClick={() => { setSelectedTeam(""); setSelectedLeague(""); }}>Team Reports</button>
+                <span className="crumb-sep">›</span>
+                <button onClick={() => setSelectedTeam("")}>{selectedLeague}</button>
+                <span className="crumb-sep">›</span>
+                <span>{selectedTeam}</span>
+              </div>
               <h1 className="report-title">{selectedTeam}</h1>
               <div className="report-subtitle">
                 {rows.length} player{rows.length === 1 ? "" : "s"} monitored &middot; one sheet per athlete &middot; generated {new Date().toLocaleDateString()}
@@ -11847,7 +11906,7 @@ function readDeepLink() {
 // one for the page that's open.
 const HOME_TOUR = [
   { title: "Welcome to Team Overview", text: "Your home page: what needs a coach today, the whole roster with its flags, and the way into every athlete. Here’s a quick look around." },
-  { sel: ".nav-tabs", title: "The pages", text: "Team Overview is this page. Player Profiles has a card for everyone, Team Reports builds a one-page report per player, Programs is where programs are built and assigned, and In the News follows your players." },
+  { sel: ".nav-tabs", title: "The pages", text: "Team Overview is this page. Player Profiles has a card for everyone, Team Reports builds a one-page report per player, Programs is where programs are built and assigned, and Import brings in force plate and body comp files. More has the Leaderboard, Scout Day and In the News." },
   { sel: ".today-panel", title: "Today", text: "What needs a coach right now: program gaps, programs ending this week, athletes not logging, re-assessments and assessments due, and form checks to review. Click a name to open that athlete where it gets dealt with." },
   { sel: ".today-panel", title: "Close what you’ve handled", text: "The × beside a name (or on a card) closes it until Monday, when anything that still applies comes back. Show closed brings them all back now, and Hide folds the panel away." },
   { sel: ".location-kpi-row", title: "Roster by location", text: "Click a location to show only the athletes there; click it again for everyone. Chicago Cubs switches to the Cubs roster and look, and Coaches lists everyone with a login." },
@@ -11855,7 +11914,7 @@ const HOME_TOUR = [
   { sel: "[data-tour='add']", title: "Add people", text: "+ Add Athlete puts one athlete on the roster. + Add Coach adds a coach once their login has been made in Supabase. + Import Athletes adds several at once from a sheet." },
   { sel: "[data-tour='status']", title: "Athlete Status", text: "Everyone on the roster, A to Z. Click a column header to sort, or a row to open that athlete’s profile. The badges and flags in a row jump straight to the tab they’re about. Tick boxes to change several athletes at once." },
   { sel: ".coach-switch", title: "Coach Mode", text: "Flip this to run a session for a group from a tablet or phone: everyone’s program side by side, logged as you go, plus group speed and testing." },
-  { sel: ".topbar-account", title: "Help any time", text: "Help explains every page in detail, and Tour plays the tour for the page you’re on. The sun and moon switch light and dark mode." },
+  { sel: ".topbar-account", title: "Help any time", text: "The ? has Help (every page in detail), the tour of the page you’re on, What’s new and Ideas. Your initial has the emails you get and Log out. The sun and moon switch light and dark mode." },
 ];
 const PROFILES_TOUR = [
   { title: "Player Profiles", text: "A card for everyone you work with. Open a card for that athlete’s whole profile: plan, programs, testing, assessments, body composition and their training log." },
@@ -11902,6 +11961,9 @@ function App({ userEmail, onLogout }) {
   };
 
   const goImport = () => setView("import");
+  // the page a profile was opened from, for its breadcrumb and the menu: Player Profiles › Horton, Cade
+  const [fromView, setFromView] = useState("team");
+  React.useEffect(() => { if (view !== "athlete") setFromView(view); }, [view]);
   const goTeamReport = () => setView("teamreport");
   const goLeaderboard = () => setView("leaderboard");
   const goPlayers = () => setView("players");
@@ -11910,6 +11972,8 @@ function App({ userEmail, onLogout }) {
   const [programsNav, setProgramsNav] = useState(() => (resumed && resumed.programsNav) || PROGRAMS_NAV_HOME);
   const goPrograms =() => { setProgramsNav(PROGRAMS_NAV_HOME); setView("programs"); };
   const goHelp = () => setView("help");
+  // back to the page a profile was opened from (the Programs page opens at its top, as from the menu)
+  const goFrom = () => { if (fromView === "team") goHome(); else if (fromView === "programs") goPrograms(); else { setSelectedId(null); setView(fromView); } };
   // What's new: its top-bar dot shows until the coach has opened the page since the newest addition (per login, per browser)
   const whatsNewKey = `whatsNewSeen:${userEmail}`;
   const [whatsNewSeen, setWhatsNewSeen] = useState(() => { try { return localStorage.getItem(whatsNewKey) || ""; } catch (e) { return ""; } });
@@ -12042,6 +12106,8 @@ function App({ userEmail, onLogout }) {
         onGoFacilities={goFacilities}
         showFacilities={locationFilter === CUBS_LOCATION_LABEL}
         onGoPrograms={goPrograms}
+        onGoImport={goImport}
+        fromView={fromView}
         onGoHelp={goHelp}
         onGoWhatsNew={goWhatsNew}
         onGoIdeas={() => setView("ideas")}
@@ -12058,9 +12124,6 @@ function App({ userEmail, onLogout }) {
       <window.FormCheckHost />
       {showWelcome && <WelcomeModal onClose={closeWelcome} onOpenGuide={() => { closeWelcome(); goHelp(); }} />}
       <div className="main">
-        {canGoBack && (
-          <button className="nav-back no-print" onClick={() => window.history.back()} title="Go back to the previous page">&larr; Back</button>
-        )}
         {view === "team" && (
           <TeamOverview
             positionFilter={positionFilter}
@@ -12097,6 +12160,8 @@ function App({ userEmail, onLogout }) {
             athleteId={selectedId}
             rangeDays={rangeDays}
             onBack={goHome}
+            fromView={fromView}
+            onGoFrom={goFrom}
             dataVersion={dataVersion}
             onDataChange={bumpVersion}
             tab={profileTab}
@@ -12121,7 +12186,7 @@ function App({ userEmail, onLogout }) {
       <div className="footer-note">
         Roster is built from Player Plan syncs, imports, and manual adds &middot; force plate &amp; body comp data comes from your imports
       </div>
-      <BottomMenu view={view} onGoImport={goImport} />
+
     </div>
     </ThemeContext.Provider>
   );
