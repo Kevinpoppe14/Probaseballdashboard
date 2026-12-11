@@ -237,7 +237,7 @@
     let done = 0;
 
     // the encoder (or, without one, a recording of the canvas as it's drawn)
-    let emit, finish, abort;
+    let emit, finish, abort, hold = () => {};
     if (encode) {
       await script(MUXER);
       const M = window.Mp4Muxer;
@@ -301,6 +301,9 @@
       emit = async () => {};
       finish = () => new Promise((ok) => { rec.onstop = () => ok(new Blob(parts, { type: (type || "video/webm").split(";")[0] })); rec.stop(); });
       abort = () => { try { rec.stop(); } catch (e) { /* stopped */ } };
+      // the recording paused while the video isn't moving (still loading, or seeking to the next clip): it records
+      // whatever the canvas shows, so a video that stalled for a minute on an iPhone left a minute of one frozen frame
+      hold = (on) => { try { if (on && rec.state === "recording") rec.pause(); else if (!on && rec.state === "paused") rec.resume(); } catch (e) { /* as it was */ } };
     }
     const realTime = !encode; // recording: the title card has to be held on screen for as long as it shows
     let tOut = 0, open = null; // open: { url, v }, the video the clips are coming from
@@ -340,6 +343,7 @@
             await emit(base + info.elapsed);
             onProgress(segments.length > 1 ? `Making the video: ${k + 1} of ${segments.length}` : "Making the video", Math.min(1, (done + info.elapsed) / total));
           };
+          if (realTime) hold(true); // (resumed once the clip is playing)
           await seek(v, start);
           await drawAt(start);
           // stepped through, a frame of the output at a time, from `from` on: sure, but slower (each one a seek)
@@ -378,10 +382,20 @@
             });
             if (left != null) await stepFrom(left);
           } else if (realTime) {
-            // recording: played in real time at the speed chosen, drawn on every animation frame
+            // recording: played in real time at the speed chosen, drawn on every animation frame. Recorded only while the
+            // video is moving: stuck (still loading) for more than a moment, the recording waits for it, nudged to play
+            // again every few seconds.
             v.playbackRate = rate;
             await new Promise((ok) => {
-              const tick = async () => { if (cancelled() || v.ended || v.currentTime >= end - 1e-3) { v.pause(); ok(); return; } await drawAt(v.currentTime); requestAnimationFrame(tick); };
+              let last = v.currentTime, stuck = null, nudged = 0; // (its first frame is drawn already)
+              const tick = async () => {
+                if (cancelled() || v.ended || v.currentTime >= end - 1e-3) { v.pause(); ok(); return; }
+                const t = v.currentTime, now = performance.now();
+                if (t !== last) { last = t; stuck = null; await drawAt(t); hold(false); }
+                else if (stuck == null) stuck = now;
+                else if (now - stuck > 250) { hold(true); if (v.paused && now - nudged > 3000) { nudged = now; v.play().catch(() => {}); } }
+                requestAnimationFrame(tick);
+              };
               v.play().then(() => requestAnimationFrame(tick), ok);
             });
           } else await stepFrom(start); // no frame callbacks, or a hidden page
