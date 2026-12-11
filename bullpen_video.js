@@ -75,7 +75,7 @@
       setMsg("");
       if (!files.length) return;
       if (files.length > 1 || nos.length <= 1) { setPlan({ kind: "many", files: files.sort(byName) }); return; }
-      const steps = camera === "phone" ? 3 : 2; // (finding them, the leg lifts on a phone video, then uploading)
+      const steps = camera === "phone" ? 3 : 2; // (finding them, the releases on a phone video, then uploading)
       const finding = `Step 1 of ${steps} · ${camera === "phone" ? "Finding the pitches" : "Finding the cuts"}`;
       setBusy(`${finding}… 0%`);
       try {
@@ -84,8 +84,8 @@
         let cued = null;
         if (camera === "phone") {
           const thrown = (session.pitches || []).slice().sort((a, b) => a.no - b.no);
-          setBusy(`Step 2 of ${steps} · Finding each leg lift and release… 0%`);
-          cued = await cueClips(files[0], scan, thrown, { onProgress: (p) => setBusy(`Step 2 of ${steps} · Finding each leg lift and release… ${Math.round(p * 100)}%`) }).then((c) => ({ ...c, n: thrown.length, clear: 99 }), () => null);
+          setBusy(`Step 2 of ${steps} · Finding each release… 0%`);
+          cued = await cueClips(files[0], scan, thrown, { onProgress: (p) => setBusy(`Step 2 of ${steps} · Finding each release… ${Math.round(p * 100)}%`) }).then((c) => ({ ...c, n: thrown.length, clear: 99 }), () => null);
         }
         setPlan({ kind: "one", file: files[0], scan, n: nos.length, cued });
       } catch (err) { setMsg(err.message || String(err)); }
@@ -144,8 +144,8 @@
         setBusy("Step 2 of 3 · Finding the pitches… 0%");
         const scan = await scanVideo(url, (p) => setBusy(`Step 2 of 3 · Finding the pitches… ${Math.round(p * 100)}%`));
         const thrown = (session.pitches || []).slice().sort((a, b) => a.no - b.no);
-        setBusy("Step 3 of 3 · Finding each leg lift and release… 0%");
-        const cued = await cueClips(url, scan, thrown, { onProgress: (p) => setBusy(`Step 3 of 3 · Finding each leg lift and release… ${Math.round(p * 100)}%`) });
+        setBusy("Step 3 of 3 · Finding each release… 0%");
+        const cued = await cueClips(url, scan, thrown, { onProgress: (p) => setBusy(`Step 3 of 3 · Finding each release… ${Math.round(p * 100)}%`) });
         const { clips, spare } = window.BullpenCut.clipsOfSegs(session, cued.segs);
         onSave({ ...video, clips, spare });
         setMsg(`Found ${cued.segs.length} deliver${cued.segs.length === 1 ? "y" : "ies"} for ${nos.length} pitches${spare.length ? ` (${spare.length} more than the pitches: kept as spares)` : ""}. Check them in Match clips to pitches.`);
@@ -204,7 +204,7 @@
                   {" "}<input type="number" className="bp-video-n" min={1} max={300} value={plan.n} aria-label="Clips in the video" onChange={(e) => setPlan({ ...plan, n: Math.max(1, Math.min(300, Number(e.target.value) || 1)) })} />{" "}
                   clips for {nos.length} pitches.
                   {camera === "phone"
-                    ? <span className="bp-video-warn"> {split === plan.cued ? `Each pitch runs from the top of its leg lift to 0.6 s after the ball gets there (${split.segs.filter((s) => s.found).length} found that way${split.segs.some((s) => !s.found) ? ", the rest around the motion" : ""})` : "Each pitch is found by the motion of the delivery (2.5 s before it to 1.5 s after)"}{split.seems < plan.n ? `, and only ${split.seems} were found` : ""}: check a few after it's added, and move clips from the player if one is off.</span>
+                    ? <span className="bp-video-warn"> {split === plan.cued ? `Each pitch runs from 1.2 s before its release to 1.5 s after (${split.segs.filter((s) => s.found).length} found from the release${split.segs.some((s) => !s.found) ? ", the rest around the motion" : ""})` : "Each pitch is found by the motion of the delivery (2.5 s before it to 1.5 s after)"}{split.seems < plan.n ? `, and only ${split.seems} were found` : ""}: check a few after it's added, and move clips from the player if one is off.</span>
                     : <React.Fragment>
                       {split.seems !== plan.n && <span className="bp-video-warn"> The video looks like it has about {split.seems} clips. <button type="button" className="bp-link" onClick={() => setPlan({ ...plan, n: split.seems })}>Use {split.seems}</button></span>}
                       {split.seems === plan.n && split.clear < 2 && <span className="bp-video-warn"> Some cuts are faint, so check a few pitches after it's added.</span>}

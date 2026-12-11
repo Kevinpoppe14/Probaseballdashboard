@@ -122,7 +122,7 @@
     // The whole way to the finished video, step by step: the ones done, the one going (with its own progress), and
     // the ones left. e.step is the step working now (set as each starts); the overall bar is the steps done plus this
     // one's share. (Check the clips is the coach's own step: done once the clips have been looked at.)
-    const STEPS = ["Find the pitches", "Find each leg lift and release", "Upload the video", "Check the clips", "Make the video", "Save it to Drive"];
+    const STEPS = ["Find the pitches", "Find each release", "Upload the video", "Check the clips", "Make the video", "Save it to Drive"];
     const stepDone = (e, k) => {
       if (working === e && e.step != null) return k < e.step;
       if (k <= 2) return !!e.uploaded;
@@ -343,7 +343,7 @@
       next.stage = ""; next.step = null; working = null; crumb(null); render();
       setTimeout(pump, 50);
     }
-    // (Stop takes effect between the steps, and within finding the leg lifts and making the video)
+    // (Stop takes effect between the steps, and within finding the releases and making the video)
     const progress = (e, stage) => (x) => { e.stage = stage; e.f = x; paint(e); };
     // just the numbers and bars (the card's and the pinned one's), not the whole page, while it works
     const paint = (e) => {
@@ -368,8 +368,8 @@
       startStep(e, 0, "Finding the pitches…");
       if (!e.scan) e.scan = await BC().scanVideo(e.file, progress(e, "Finding the pitches…"));
       if (e.cancel) throw new Error("cancelled");
-      startStep(e, 1, "Finding each leg lift and release…");
-      e.cut = await BC().cueClips(e.file, e.scan, thrown(e), { onProgress: progress(e, "Finding each leg lift and release…"), cancelled: () => e.cancel });
+      startStep(e, 1, "Finding each release…");
+      e.cut = await BC().cueClips(e.file, e.scan, thrown(e), { onProgress: progress(e, "Finding each release…"), cancelled: () => e.cancel });
       e.clips = clipsFrom(e, e.cut.segs);
       const where = (await BC().useDrive()) ? "Google Drive" : "the dashboard's storage";
       startStep(e, 2, `Uploading ${BC().mb(e.file.size)} to ${where}…`);
