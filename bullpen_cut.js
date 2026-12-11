@@ -1,6 +1,6 @@
 // Bullpen video, the parts without React, shared by the dashboard's bullpens (bullpen_video.js) and a coach's phone
 // app (bullpen_app.js): keeping the video (Google Drive, or storage here), finding the pitches in one long video,
-// starting each pitch's clip at the top of the leg lift and ending it just after the ball gets there, and the video
+// cutting each pitch's clip from 1.2 s before its release to 1.5 s after, and the video
 // export's panel for a pitch.
 //   window.BullpenCut = { matchClips, upload, saveMade, removeFiles, linkOf, fetchVideo, useDrive, shareLink, scanVideo, splitByMotion, cueClips, shiftClips,
 //     pitchSegment, colorOf, fmtDay, flightOf }
@@ -257,16 +257,16 @@
   }
 
 
-  // ---- each pitch from leg lift to just after the ball gets there (a phone left recording) --------------------------
+  // ---- each pitch from 1.2 s before its release to 1.5 s after (a phone left recording) --------------------------
   // The busiest moments in the video (splitByMotion's way, a few more than there are pitches) are each looked at with
   // the pose model, 12 frames a second from 2.6 s before to 0.8 s after: the throwing hand is the one that moves
   // fastest, its fastest moment is the release, and the other side's knee at its highest before that is the top of
   // the leg lift. The moments that look most like a pitch (a fast hand, a high knee) are kept, one per pitch, in order,
   // so a walk back to the rubber isn't taken for one (but never fewer clips than pitches while there's a moment left:
-  // a spare clip is easy to delete, a missed pitch isn't). Each pitch's clip then starts at the top of its leg lift and
-  // ends `tail` seconds (1.35) after the ball reaches the plate: the release plus its flight, 60.5 ft less his extension
-  // at about 95.5% of the pitch's speed (TrackMan's numbers; 85 mph and 6 ft without them). A moment where he can't be
-  // found keeps a clip around the motion instead (1.5 s before it to 1.75 s after).
+  // a spare clip is easy to delete, a missed pitch isn't). Each pitch's clip is anchored on its release, the surest
+  // thing the pose model sees: from `before` (1.2 s) ahead of it, most of the leg lift, to `after` (1.5 s) past it,
+  // the catch and a beat more. The leg lift only helps tell a pitch from a walk-back; a delivery whose knee isn't seen
+  // still counts, from the hand. A moment where he can't be found at all keeps a clip around its motion the same way.
   const TASKS = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
   const POSE = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task";
   // (a phone: the lite model on the CPU, at a smaller size, and let go of once the cutting's done. The full model on
@@ -336,7 +336,8 @@
     });
     return tracks.map((tr) => tr.f);
   }
-  // one moment through the pose model: { lift (top of the leg lift, s), release (s), score } or null if he wasn't found
+  // one moment through the pose model: { lift (top of the leg lift, s, or null if the knee wasn't seen), release (s),
+  // high, score } or null if he wasn't found
   function readDelivery(frames) {
     const ok = (q) => q && q[2] > 0.3;
     const seen = frames.filter((f) => f.p);
@@ -367,12 +368,13 @@
       const h = ((f.p[23][1] + f.p[24][1]) / 2 - f.p[knee][1]) / size;
       if (h > high) { high = h; lift = f.t; }
     });
-    if (lift == null) return null;
+    // (the knee not seen: still a delivery, from the hand alone; the clip is cut around the release either way)
+    if (lift == null) return { lift: null, release, high: null, score: top * 1.2 };
     return { lift, release, high, score: top * (1 + Math.max(0, Math.min(0.6, high + 0.3))) };
   }
   // the clips for `pitches` (in the order thrown) in `file`: [{ start, end, found }] (found: by the pose model, or
   // false for one kept around the motion), with `seems` (how many moments looked like a pitch)
-  async function cueClips(file, scan, pitches, { tail = 1.35, onProgress = () => {}, cancelled = () => false } = {}) {
+  async function cueClips(file, scan, pitches, { before = 1.2, after = 1.5, onProgress = () => {}, cancelled = () => false } = {}) {
     const n = pitches.length;
     if (!n) return { segs: [], seems: 0 };
     // Well over twice as many moments as pitches are looked at, only 2.5 s apart: a coach walking past the camera, a
@@ -424,8 +426,8 @@
       // and some leg lift: only a lead knee far below where his pitches have it (the middle of the best ones) is left
       // out. A slide step from the stretch lifts much less than a full windup, and a lift held to his usual one dropped
       // those pitches.
-      const highs = top.map((f) => f.high).sort((a, b) => a - b), usualLift = highs.length ? highs[highs.length >> 1] : -Infinity;
-      const kept = deliveries.filter((f) => f.score >= typical * 0.35 && f.high >= usualLift - 0.4);
+      const highs = top.map((f) => f.high).filter((h) => h != null).sort((a, b) => a - b), usualLift = highs.length ? highs[highs.length >> 1] : -Infinity;
+      const kept = deliveries.filter((f) => f.score >= typical * 0.35 && (f.high == null || f.high >= usualLift - 0.4));
       // Never fewer clips than pitches if there's anything left to make one from: a clip too many (a walk back, a toss)
       // is deleted in the matching, but a pitch with no clip is lost. Short, the best of the deliveries left out go back
       // in, then the busiest moments where he wasn't found (the camera's angle, the light), kept around their motion.
@@ -433,9 +435,11 @@
       deliveries.filter((f) => !kept.includes(f)).forEach((f) => { if (kept.length < n && !near(f)) kept.push(f); });
       found.filter((f) => f.score == null).sort((a, b) => b.m - a.m).forEach((f) => { if (kept.length < n && !near(f)) kept.push(f); });
       kept.sort((a, b) => (a.release != null ? a.release : a.t) - (b.release != null ? b.release : b.t));
-      const segs = kept.map((f, i) => (f.score != null
-        ? { start: Math.max(0, f.lift), end: Math.min(scan.dur, f.release + flightOf(pitches[Math.min(i, n - 1)]) + tail), found: true }
-        : { start: Math.max(0, f.t - 1.5), end: Math.min(scan.dur, f.t + 1 + tail - 0.6), found: false }));
+      // every clip the same length around its release (a moment where he wasn't found: around its motion)
+      const segs = kept.map((f) => {
+        const at = f.score != null ? f.release : f.t;
+        return { start: Math.max(0, at - before), end: Math.min(scan.dur, at + after), found: f.score != null };
+      });
       return { segs, seems: deliveries.length };
     } finally {
       v.removeAttribute("src"); v.load(); v.remove();

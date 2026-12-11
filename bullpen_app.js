@@ -3,7 +3,7 @@
 //   his TrackMan report: the PDF (trackman_import.js), saved as one of his bullpens at once, or one already on file
 //   one long video of the whole bullpen, filmed on a phone
 // and the queue works through them one at a time (bullpen_cut.js): the pitches found in the video, each pitch's clip
-// from the top of the leg lift to 0.6 s after the ball gets there, matched to the report's pitches in order; the
+// from 1.2 s before each release to 1.5 s after, matched to the report's pitches in order; the
 // video into Google Drive (shared by link) and the clips onto the bullpen, so they play on the dashboard too. Then for
 // each: Check the clips (the clips beside the pitches, to move, delete or put gaps in, saved as they change), Make the
 // video (the MP4 of the pitches with their TrackMan numbers, video_export.js, from the video on this device), and
@@ -172,7 +172,7 @@
 
     function render() {
       const parts = [pin(), el("h2", null, "Bullpen Video ", el("small", null, "a queue of pitchers"))].filter(Boolean);
-      parts.push(el("p", { class: "bpa-hint" }, "Add a pitcher, his TrackMan report and one video of his whole bullpen (a phone on a tripod, normal speed), then the next. They're worked through one at a time: each pitch's clip from the top of the leg lift to 0.6 s after the ball gets there, the video into Google Drive, the clips onto his bullpen. Keep this page open (on a phone, the screen on and the page in front) until it's done."));
+      parts.push(el("p", { class: "bpa-hint" }, "Add a pitcher, his TrackMan report and one video of his whole bullpen (a phone on a tripod, normal speed), then the next. They're worked through one at a time: each pitch's clip from 1.2 s before the release to 1.5 s after, the video into Google Drive, the clips onto his bullpen. Keep this page open (on a phone, the screen on and the page in front) until it's done."));
       if (reloaded) parts.push(el("p", { class: "bpa-warn" }, `The page reloaded while it was on step ${reloaded.step != null ? `${reloaded.step + 1} of 6, ` : ""}${(reloaded.stage || "").replace(/…$/, "")}${reloaded.who ? ` for ${reloaded.who}` : ""}: the phone most likely ran out of memory. Add him again; if it stops at the same step, close the other apps and Safari tabs first, or do that step on a computer.`, " ", el("button", { type: "button", class: "bpa-btn", onclick: () => { reloaded = null; render(); } }, "OK")));
       entries.forEach((e, i) => parts.push(card(e, i)));
       parts.push(el("div", { class: "bpa-row" },
