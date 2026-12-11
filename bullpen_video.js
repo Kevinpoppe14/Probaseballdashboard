@@ -80,7 +80,7 @@
       setBusy(`${finding}… 0%`);
       try {
         const scan = await scanVideo(files[0], (p) => setBusy(`${finding}… ${Math.round(p * 100)}%`));
-        // a phone video: each pitch from the top of its leg lift to 0.6 s after the ball gets there (the pose model)
+        // a phone video: each pitch from the top of its leg lift to 1.35 s after the ball gets there (the pose model)
         let cued = null;
         if (camera === "phone") {
           const thrown = (session.pitches || []).slice().sort((a, b) => a.no - b.no);

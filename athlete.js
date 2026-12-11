@@ -1614,10 +1614,22 @@
   }
 
   // ---- Velocity Log (velocity_log.js): the pull-down session log sheet, under Velo in the menu ------------------------
-  // A coach (Coach Mode) always has Velo; an athlete has it once their sheet has a session (a coach starts it, here, in
-  // Coach Mode or on the dashboard's Throwing Program tab). Both write in it; Coach Mode keeps up with the phone.
+  // Velo is in the menu (the athlete's and Coach Mode's) only for an athlete who throws velo: once their sheet has a
+  // session (a coach starts one on the dashboard's Throwing Program tab), or when a program on their plan has a velo day
+  // (a Velo Session, or Velocity Day drills). Everyone else doesn't see it. Both write in it; Coach Mode keeps up with the phone.
   const VL = window.VeloLog;
-  const hasVeloLog = () => !!VL && (!!coachId || VL.sessions((plan && plan.programLog && plan.programLog[VL.PID]) || {}).length > 0);
+  let veloPlanned = null; // whether a program on the plan has a velo day: worked out once
+  const hasVeloLog = () => {
+    if (!VL || !plan) return false;
+    if (VL.sessions((plan.programLog && plan.programLog[VL.PID]) || {}).length > 0) return true;
+    if (veloPlanned == null) {
+      veloPlanned = (plan.blocks || []).some((b) => {
+        const p = b.programId && programById(b.programId);
+        return !!p && (p.weeks || []).some((w) => (w.sessions || []).some((s) => !!VL.dayPlan(s) || (s.exercises || []).some((e) => (e.name || "").trim() && VD.is(e))));
+      });
+    }
+    return veloPlanned;
+  };
   // a coach's Plan a session lists the saved series that are drill packages (read once, the first time it's shown)
   let veloPackages = null;
   async function loadVeloPackages(done) {
@@ -4468,7 +4480,7 @@
       app.replaceChildren(el("div", { class: "top" }, el("div", { class: "brand" }, logo(), el("div", { class: "who" }, data.athlete.name || "My Progress"))), progressView(), menu());
       return;
     }
-    if (view === "velo" && hasVeloLog()) {
+    if (view === "velo" && (hasVeloLog() || (coachId && VL))) { // (a coach can still open it for anyone, to start their first session)
       app.replaceChildren(el("div", { class: "top" }, el("div", { class: "brand" }, logo(), el("div", { class: "who" }, data.athlete.name || "Velocity Log"))), veloLogView(), menu());
       return;
     }
@@ -4750,6 +4762,7 @@
     if (coachId && view !== "velo" && !(data.plan && (data.plan.blocks || []).some((b) => b.programId))) { app.replaceChildren(el("div", { class: "empty" }, "No program is on this athlete's plan yet.", seriesDrop() ? el("div", { class: "swap-actions" }, assignHere(), seriesDrop()) : null, VL ? el("div", { class: "swap-actions" }, el("button", { class: "program-change", onclick: () => { view = "velo"; start(); } }, "Velocity Log")) : null)); return; } // (the Velocity Log needs no program: Velocity Log opens it)
     const given = data.plan || {};
     plan = { ...given, blocks: given.blocks || [], lanes: given.lanes || [], startDate: given.startDate || localDay(), weeks: Number(given.weeks) || 1, programLog: {} };
+    veloPlanned = null; // (worked out again for this plan)
     // what's been logged: the older entries kept on the plan, then the log table laid over them
     Object.entries(given.programLog || {}).forEach(([pid, one]) => { plan.programLog[pid] = { ...one }; });
     (data.logs || []).filter((r) => r.programId !== "app-seen").forEach((r) => { // (app opens: api/app-seen.js)

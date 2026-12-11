@@ -61,6 +61,16 @@
 .bpm-pitch small { color: var(--bpm-dim); }
 .bpm-extra { color: var(--gold, #f0c040); font-size: 13px; }
 .bp-match-card { width: 760px; }
+/* the whole video under the player, each clip marked, for cutting a clip the finding missed */
+.bpm-cut { margin-top: 6px; }
+.bpm-tl { position: relative; height: 26px; border-radius: 6px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--bpm-line); cursor: pointer; touch-action: none; overflow: hidden; }
+.bpm-tl-clip { position: absolute; top: 4px; bottom: 4px; min-width: 2px; border-radius: 3px; background: rgba(255, 255, 255, 0.32); pointer-events: none; }
+.bpm-tl-clip.on { background: var(--bpm-accent); }
+.bpm-tl-mark { position: absolute; top: 0; bottom: 0; min-width: 2px; background: rgba(240, 192, 64, 0.45); border-left: 2px solid var(--gold, #f0c040); pointer-events: none; }
+.bpm-tl-head { position: absolute; top: -1px; bottom: -1px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
+.bpm-cut-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.bpm-cut-tools .bpm-btn { min-height: 32px; padding: 0 8px; font-size: 13px; }
+.bpm-now { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--bpm-dim); min-width: 44px; }
 @media (max-width: 600px) { .bpm-thumb span { display: none; } .bpm-thumb img { width: 64px; height: 36px; } }
 
 /* the queue (bullpen_app.js mountQueue) */

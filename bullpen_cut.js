@@ -262,10 +262,11 @@
   // the pose model, 12 frames a second from 2.6 s before to 0.8 s after: the throwing hand is the one that moves
   // fastest, its fastest moment is the release, and the other side's knee at its highest before that is the top of
   // the leg lift. The moments that look most like a pitch (a fast hand, a high knee) are kept, one per pitch, in order,
-  // so a walk back to the rubber isn't taken for one. Each pitch's clip then starts at the top of its leg lift and ends
-  // `tail` seconds after the ball reaches the plate: the release plus its flight, 60.5 ft less his extension at about
-  // 95.5% of the pitch's speed (TrackMan's numbers; 85 mph and 6 ft without them). A moment where he can't be found
-  // keeps a clip around the motion instead (1.5 s before it to 1 s after).
+  // so a walk back to the rubber isn't taken for one (but never fewer clips than pitches while there's a moment left:
+  // a spare clip is easy to delete, a missed pitch isn't). Each pitch's clip then starts at the top of its leg lift and
+  // ends `tail` seconds (1.35) after the ball reaches the plate: the release plus its flight, 60.5 ft less his extension
+  // at about 95.5% of the pitch's speed (TrackMan's numbers; 85 mph and 6 ft without them). A moment where he can't be
+  // found keeps a clip around the motion instead (1.5 s before it to 1.75 s after).
   const TASKS = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
   const POSE = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task";
   // (a phone: the lite model on the CPU, at a smaller size, and let go of once the cutting's done. The full model on
@@ -371,13 +372,14 @@
   }
   // the clips for `pitches` (in the order thrown) in `file`: [{ start, end, found }] (found: by the pose model, or
   // false for one kept around the motion), with `seems` (how many moments looked like a pitch)
-  async function cueClips(file, scan, pitches, { tail = 0.6, onProgress = () => {}, cancelled = () => false } = {}) {
+  async function cueClips(file, scan, pitches, { tail = 1.35, onProgress = () => {}, cancelled = () => false } = {}) {
     const n = pitches.length;
     if (!n) return { segs: [], seems: 0 };
-    const gap = Math.max(3, Math.min(8, (scan.dur / n) * 0.5));
-    // about twice as many moments as pitches are looked at: a coach walking past the camera, or talking with his hands,
-    // makes as much motion as a delivery, and those mustn't crowd a real pitch out before the pose model sees it
-    const moments = busiest(scan, n * 2 + 6, gap).sort((a, b) => a.t - b.t);
+    // Well over twice as many moments as pitches are looked at, only 2.5 s apart: a coach walking past the camera, a
+    // walk back to the rubber or a toss back from the catcher makes as much motion as a delivery, and a delivery a few
+    // seconds from a busier moment like that mustn't be crowded out before the pose model sees it. (They were kept up
+    // to 8 s apart, and a pitch with a busier walk-back just after it was never looked at: a pitch missed.)
+    const moments = busiest(scan, Math.ceil(n * 2.5) + 10, 2.5).sort((a, b) => a.t - b.t);
     const lm = await poseModel();
     const url = typeof file === "string" ? file : URL.createObjectURL(file);
     const v = document.createElement("video");
@@ -419,16 +421,21 @@
       real.forEach((f) => { if (deliveries.every((q) => Math.abs(q.release - f.release) > 1.5)) deliveries.push(f); });
       const top = deliveries.slice(0, Math.max(1, Math.min(n, deliveries.length)));
       const typical = top.length ? top[top.length >> 1].score : 0;
-      // and a real leg lift: the lead knee up near where his pitches have it (the middle of the best ones), not someone
-      // standing or walking (a slide step lifts less than a full windup, so there's room below his usual lift)
+      // and some leg lift: only a lead knee far below where his pitches have it (the middle of the best ones) is left
+      // out. A slide step from the stretch lifts much less than a full windup, and a lift held to his usual one dropped
+      // those pitches.
       const highs = top.map((f) => f.high).sort((a, b) => a - b), usualLift = highs.length ? highs[highs.length >> 1] : -Infinity;
-      const kept = deliveries.filter((f) => f.score >= typical * 0.45 && f.high >= usualLift - 0.18);
-      // he was hardly found (the camera's angle, the light): the busiest of the rest, kept around their motion
-      if (kept.length < n * 0.5) found.filter((f) => f.score == null).sort((a, b) => b.m - a.m).forEach((f) => { if (kept.length < n && kept.every((q) => Math.abs((q.release != null ? q.release : q.t) - f.t) > 1.5)) kept.push(f); });
+      const kept = deliveries.filter((f) => f.score >= typical * 0.35 && f.high >= usualLift - 0.4);
+      // Never fewer clips than pitches if there's anything left to make one from: a clip too many (a walk back, a toss)
+      // is deleted in the matching, but a pitch with no clip is lost. Short, the best of the deliveries left out go back
+      // in, then the busiest moments where he wasn't found (the camera's angle, the light), kept around their motion.
+      const near = (f) => kept.some((q) => Math.abs((q.release != null ? q.release : q.t) - (f.release != null ? f.release : f.t)) <= 1.5);
+      deliveries.filter((f) => !kept.includes(f)).forEach((f) => { if (kept.length < n && !near(f)) kept.push(f); });
+      found.filter((f) => f.score == null).sort((a, b) => b.m - a.m).forEach((f) => { if (kept.length < n && !near(f)) kept.push(f); });
       kept.sort((a, b) => (a.release != null ? a.release : a.t) - (b.release != null ? b.release : b.t));
       const segs = kept.map((f, i) => (f.score != null
         ? { start: Math.max(0, f.lift), end: Math.min(scan.dur, f.release + flightOf(pitches[Math.min(i, n - 1)]) + tail), found: true }
-        : { start: Math.max(0, f.t - 1.5), end: Math.min(scan.dur, f.t + 1), found: false }));
+        : { start: Math.max(0, f.t - 1.5), end: Math.min(scan.dur, f.t + 1 + tail - 0.6), found: false }));
       return { segs, seems: deliveries.length };
     } finally {
       v.removeAttribute("src"); v.load(); v.remove();
@@ -574,7 +581,7 @@
     // the player: the clip tapped, looping
     const player = el("video", { class: "bpm-video", muted: true, playsinline: true, controls: true, preload: "auto", src });
     player.muted = true;
-    player.addEventListener("timeupdate", () => { if (playing && playing.end != null && player.currentTime >= playing.end - 0.02) player.currentTime = playing.start; });
+    player.addEventListener("timeupdate", () => { if (playing && playing.end != null && player.currentTime >= playing.end - 0.02) player.currentTime = playing.start; showHead(); });
     const play = (c) => {
       playing = c;
       const go = () => { player.currentTime = c.start || 0; player.play().catch(() => {}); };
@@ -582,6 +589,61 @@
       render();
     };
     const caption = el("div", { class: "bpm-caption" });
+
+    // The whole video along a timeline under the player, each clip found marked on it, so a pitch the finding missed
+    // shows as a hole: click or drag on it to go there (the clip stops looping), mark a start and an end, and add that
+    // stretch as a clip. It goes into the list in the order filmed (into a gap left just there, or pushing the clips
+    // below it down a row), so the pitches below it line up again. (A bullpen filmed in one video only.)
+    const oneVideo = !(session.video && session.video.files && session.video.files.length > 1);
+    let markIn = null, markOut = null;
+    const dur = () => (Number.isFinite(player.duration) && player.duration > 0 ? player.duration : 0);
+    const pct = (t) => `${Math.max(0, Math.min(100, (t / (dur() || 1)) * 100))}%`;
+    function showHead() {
+      const h = box.querySelector(".bpm-tl-head"), now = box.querySelector(".bpm-now");
+      if (h) h.style.left = pct(player.currentTime || 0);
+      if (now) now.textContent = clock(player.currentTime || 0);
+    }
+    player.addEventListener("loadedmetadata", () => { if (oneVideo) render(); });
+    const freeRoam = () => { if (playing) { playing = null; box.querySelectorAll(".bpm-clip.on").forEach((n) => n.classList.remove("on")); caption.textContent = "The whole video: mark a start and an end to add a clip."; } };
+    const seekBar = (e, bar) => {
+      const r = bar.getBoundingClientRect(), x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+      freeRoam();
+      player.currentTime = Math.max(0, Math.min(dur(), (x / r.width) * dur()));
+      showHead();
+    };
+    const addClip = () => {
+      const c = { f: 0, start: Math.round(markIn * 1000) / 1000, end: Math.round(markOut * 1000) / 1000 };
+      edit((s) => {
+        let i = s.cl.findIndex((x) => x && (x.start || 0) > c.start);
+        if (i < 0) i = s.cl.length;
+        if (i > 0 && !s.cl[i - 1]) s.cl[i - 1] = c; // a gap left there for a pitch the video missed: filled
+        else s.cl.splice(i, 0, c);
+      });
+      markIn = markOut = null;
+      play(c);
+    };
+    function cutter() {
+      if (!oneVideo || !dur()) return null;
+      const bar = el("div", { class: "bpm-tl", title: "The whole video: click or drag to go there", role: "slider", "aria-label": "The whole video", "aria-valuemin": 0, "aria-valuemax": Math.round(dur()) });
+      state.cl.forEach((c, i) => { if (c && c.start != null) bar.append(el("span", { class: `bpm-tl-clip${playing && keyOf(playing) === keyOf(c) ? " on" : ""}`, style: `left:${pct(c.start)};width:${pct((c.end || c.start + 2) - c.start)}`, title: `Clip ${i + 1} · ${clock(c.start)}` })); });
+      if (markIn != null) bar.append(el("span", { class: "bpm-tl-mark", style: `left:${pct(markIn)};width:${markOut != null && markOut > markIn ? pct(markOut - markIn) : "2px"}` }));
+      bar.append(el("span", { class: "bpm-tl-head", style: `left:${pct(player.currentTime || 0)}` }));
+      let dragging = false;
+      bar.addEventListener("pointerdown", (e) => { dragging = true; bar.setPointerCapture && bar.setPointerCapture(e.pointerId); seekBar(e, bar); });
+      bar.addEventListener("pointermove", (e) => { if (dragging) seekBar(e, bar); });
+      bar.addEventListener("pointerup", () => { dragging = false; });
+      const len = markIn != null && markOut != null ? markOut - markIn : null, okLen = len != null && len >= 0.5 && len <= 20;
+      const b = (label, title, onclick, disabled, cls = "") => el("button", { type: "button", class: `bpm-btn${cls}`, title, "aria-label": title, disabled, onclick }, label);
+      return el("div", { class: "bpm-cut" }, bar,
+        el("div", { class: "bpm-cut-tools" },
+          el("span", { class: "bpm-now" }, clock(player.currentTime || 0)),
+          b("−1s", "Back a second", () => { freeRoam(); player.currentTime = Math.max(0, player.currentTime - 1); showHead(); }),
+          b("+1s", "Ahead a second", () => { freeRoam(); player.currentTime = Math.min(dur(), player.currentTime + 1); showHead(); }),
+          b("⇤ Start", "Start a new clip here", () => { freeRoam(); markIn = player.currentTime; if (markOut != null && markOut <= markIn) markOut = null; render(); }),
+          b("End ⇥", "End the new clip here", () => { freeRoam(); markOut = player.currentTime; if (markIn != null && markIn >= markOut) markIn = null; render(); }),
+          b(okLen ? `+ Add clip (${len.toFixed(1)} s)` : "+ Add clip", okLen ? `Add ${clock(markIn)} to ${clock(markOut)} as a clip, in the order filmed` : "Mark a start and an end first (half a second to 20 seconds)", addClip, !okLen, okLen ? " primary" : ""),
+          markIn != null || markOut != null ? b("Clear", "Clear the start and end", () => { markIn = markOut = null; render(); }) : null));
+    }
 
     // a still of each clip (about its release), made one at a time from a second copy of the video. Not on a phone:
     // a second copy of a long video open at once is more than an iPhone has the memory for.
@@ -665,7 +727,7 @@
       const pp = playIdx >= 0 && pl[playIdx] != null ? pitchOf.get(pl[playIdx]) : null;
       caption.textContent = playIdx >= 0 ? `Clip ${playIdx + 1}${pp ? `: pitch #${pp.no} ${pp.type || "Untagged"}${numbers(pp) ? `, ${numbers(pp)}` : ""}${lockedAt(state, playIdx) ? " 🔒" : ""}` : ": no pitch (a spare clip)"}` : "Tap a clip to watch it.";
       box.replaceChildren(el("div", { class: "bpm" },
-        el("div", { class: "bpm-stage" }, player, caption),
+        el("div", { class: "bpm-stage" }, player, caption, cutter()),
         el("div", { class: "bpm-bar" },
           el("button", { type: "button", class: "bpm-btn", disabled: !past.length, onclick: undo }, "↶ Undo"),
           el("button", { type: "button", class: "bpm-btn", disabled: !future.length, onclick: redo }, "↷ Redo"),
