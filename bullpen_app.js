@@ -134,8 +134,9 @@
     // the progress while it works: the whole way (all six steps) and the step going now, each as a number
     const busyOverall = (e) => (e.step != null ? overall(e) : e.f || 0);
     const stepName = (e) => (e.step != null ? `Step ${e.step + 1} of ${STEPS.length} · ${STEPS[e.step]}` : (e.stage || "").replace(/…$/, ""));
-    const stageText = (e) => `${e.stage} ${pct(e.f)}`;
     const bar = (v, cls) => el("div", { class: `bpa-bar${cls ? ` ${cls}` : ""}`, role: "presentation" }, el("i", { style: `width:${pct(v)}` }));
+    // the six steps as segments: done (green), going (red), to come
+    const segs = (e) => el("ol", { class: "bpa-segs", "aria-hidden": "true" }, STEPS.map((s, k) => el("li", { class: stepDone(e, k) ? "done" : working === e && e.step === k ? "now" : "" })));
     // the six steps, a circle each: ✓ when done, the one going in red (pulsing, with its own %), then the ones left
     const stepper = (e, big) => el("ol", { class: `bpa-steps${big ? " big" : ""}` }, STEPS.map((s, k) => {
       const done = stepDone(e, k), now = working === e && e.step === k;
@@ -148,19 +149,22 @@
       const n = entries.indexOf(e) + 1;
       return el("button", { type: "button", class: "bpa-pin", "aria-label": "Go to the pitcher being worked on", onclick: () => { const c = box.querySelector(".bpa-step.working"); if (c) c.scrollIntoView({ behavior: "smooth", block: "start" }); } },
         el("span", { class: "bpa-pin-who" }, `${e.p ? e.p.name : "Pitcher"}${entries.length > 1 ? ` · ${n} of ${entries.length}` : ""}`),
-        el("b", { class: "bpa-pin-pct" }, pct(busyOverall(e))),
-        el("span", { class: "bpa-pin-text" }, `${stepName(e)} · ${pct(e.f)}`),
-        bar(busyOverall(e)));
+        el("b", { class: "bpa-pin-pct" }, pct(e.f)),
+        el("span", { class: "bpa-pin-text" }, `${stepName(e)} · ${pct(busyOverall(e))} of the way`),
+        bar(e.f));
     };
     const status = (e) => {
       if (e.err) return el("div", null, e.file ? stepper(e) : null, el("p", { class: "bpa-err" }, e.err));
+      // (the big number and bar are the step going now, the one that moves; the six steps are the segments under it.
+      // The whole way as the big number crept along a sixth at a time, and it was hard to tell anything was happening.)
       if (working === e && e.stage) return el("div", { class: "bpa-prog", role: "status" },
         el("div", { class: "bpa-prog-top" },
-          el("div", { class: "bpa-prog-pct" }, pct(busyOverall(e))),
-          el("div", { class: "bpa-prog-what" }, el("b", { class: "bpa-prog-name" }, stepName(e)), el("span", { class: "bpa-prog-stage" }, stageText(e))),
+          el("div", { class: "bpa-prog-pct" }, pct(e.f)),
+          el("div", { class: "bpa-prog-what" }, el("b", { class: "bpa-prog-name" }, stepName(e)), el("span", { class: "bpa-prog-stage" }, e.stage)),
           el("button", { type: "button", class: "bpa-btn", onclick: () => { e.cancel = true; } }, "Stop")),
-        bar(busyOverall(e), "big"),
-        el("div", { class: "bpa-prog-sub" }, e.step != null ? "of the way to his finished video" : ""),
+        bar(e.f, "big"),
+        e.step != null ? segs(e) : null,
+        el("div", { class: "bpa-prog-sub" }, e.step != null ? `${pct(busyOverall(e))} of the way to his finished video` : ""),
         e.step != null ? stepper(e, true) : null);
       if (needs(e)) return el("p", { class: "bpa-hint" }, `${needs(e)}.`);
       if (!e.uploaded) return el("div", null, stepper(e), el("p", { class: "bpa-hint" }, working ? "Waiting its turn." : "Ready to go."));
@@ -350,15 +354,17 @@
       const b = box.querySelector(".bpa-step.working .bpa-prog"), p = box.querySelector(".bpa-pin");
       if (!b || !p || (e.step != null && !b.querySelector(`.bpa-steps li:nth-child(${e.step + 1}).now`))) { render(); return; } // (a new step: the list redrawn)
       const all = pct(busyOverall(e)), now = pct(e.f);
-      b.querySelector(".bpa-prog-pct").textContent = all;
+      b.querySelector(".bpa-prog-pct").textContent = now;
       b.querySelector(".bpa-prog-name").textContent = stepName(e);
-      b.querySelector(".bpa-prog-stage").textContent = stageText(e);
-      b.querySelector(".bpa-bar i").style.width = all;
+      b.querySelector(".bpa-prog-stage").textContent = e.stage;
+      b.querySelector(".bpa-bar i").style.width = now;
+      const sub = b.querySelector(".bpa-prog-sub");
+      if (sub && e.step != null) sub.textContent = `${all} of the way to his finished video`;
       const sp = b.querySelector(".bpa-steps li.now .bpa-step-pct");
       if (sp) sp.textContent = now;
-      p.querySelector(".bpa-pin-pct").textContent = all;
-      p.querySelector(".bpa-pin-text").textContent = `${stepName(e)} · ${now}`;
-      p.querySelector(".bpa-bar i").style.width = all;
+      p.querySelector(".bpa-pin-pct").textContent = now;
+      p.querySelector(".bpa-pin-text").textContent = `${stepName(e)} · ${all} of the way`;
+      p.querySelector(".bpa-bar i").style.width = now;
     };
     // which step is going, kept on this device as it starts: if the phone runs out of memory and Safari reloads the page,
     // the queue says where it was when it comes back

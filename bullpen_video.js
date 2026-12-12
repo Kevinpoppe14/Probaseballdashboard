@@ -58,6 +58,29 @@
   const CAMERAS = [["edgertronic", "Edgertronic"], ["phone", "Phone"]];
 
   // ---- adding video to a session ---------------------------------------------------------------------------------
+  // The progress while a video is worked on, big enough to see across the room: the step going now as a big number
+  // and a thick moving bar, which step of how many, and keep the tab open. `text` is the step as it's said
+  // ("Step 2 of 3 · Finding each release… 37%"), or `f` (0 to 1) gives the share done.
+  function BusyCard({ text, f, onCancel }) {
+    const m = /^(?:Step (\d+) of (\d+) · )?(.*?)(?:…?\s*(\d+)%)?$/.exec(String(text || "").trim()) || [];
+    const step = m[1] ? Number(m[1]) : null, steps = m[2] ? Number(m[2]) : null, what = (m[3] || text || "").replace(/…$/, "");
+    const share = f != null ? Math.max(0, Math.min(1, f)) : m[4] != null ? Number(m[4]) / 100 : null;
+    return (
+      <div className="bp-busy-card" role="status" aria-live="polite">
+        <div className="bp-busy-top">
+          <div className="bp-busy-pct">{share != null ? `${Math.round(share * 100)}%` : <span className="bp-busy-spin" aria-hidden="true" />}</div>
+          <div className="bp-busy-what">
+            <b>{what}…</b>
+            <span>{step ? `Step ${step} of ${steps} · ` : ""}Working on the video. Keep this tab open.</span>
+          </div>
+          {onCancel ? <button type="button" className="btn btn-small-grey" onClick={onCancel}>Cancel</button> : null}
+        </div>
+        <div className={`bp-busy-bar${share == null ? " unknown" : ""}`}><i style={{ width: share != null ? `${Math.max(2, share * 100)}%` : "100%" }} /></div>
+        {steps ? <ol className="bp-busy-steps" aria-hidden="true">{Array.from({ length: steps }, (_, k) => <li key={k} className={k + 1 < step ? "done" : k + 1 === step ? "now" : ""} />)}</ol> : null}
+      </div>
+    );
+  }
+
   function VideoBar({ session, athlete, onSave, onRetag }) {
     const nos = pitchNos(session);
     const video = session.video && session.video.files && session.video.files.length ? session.video : null;
@@ -188,7 +211,7 @@
         {exporting && <ExportDialog session={session} athlete={athlete} onMade={(made) => onSave({ ...video, made })} onClose={() => setExporting(false)} />}
         {matching && <ClipMatcher session={session} onRetag={onRetag} onSave={(clips, spare) => { onSave({ ...video, clips, spare }); setMsg(`Matching saved: ${Object.keys(clips).length} of ${nos.length} pitches have a clip${spare.length ? `, ${spare.length} spare clip${spare.length === 1 ? "" : "s"} with no pitch` : ""}.`); }} onClose={() => setMatching(false)} />}
         <input ref={fileRef} type="file" accept="video/*,.mov,.mp4,.m4v" multiple hidden onChange={pick} />
-        {busy && <span className="assess-row-note" role="status">{busy}</span>}
+        {busy && <BusyCard text={busy} />}
         {msg && !busy && <span className="assess-row-note" role="status">{msg}</span>}
         {plan && !busy && (
           <div className="bp-video-plan">
@@ -337,10 +360,7 @@
               </div>
               <p className="timestamp-note">{chosen.length} pitch{chosen.length === 1 ? "" : "es"} with video. It's made on this {VE.isPhone() ? "phone" : "computer"} (about as long as the video runs, a little longer if this window is behind another; keep this tab open) then saved to his Drive folder (shared by link) and his bullpen, and goes to your {VE.isPhone() ? "phone (Save video)" : "downloads"}.</p>
               {busy ? (
-                <div className="bp-export-busy">
-                  <progress max={1} value={busy.f || 0} /> <span className="assess-row-note" role="status">{busy.text} {Math.round((busy.f || 0) * 100)}%</span>
-                  <button type="button" className="btn btn-small-grey" onClick={() => { stop.current = true; }}>Cancel</button>
-                </div>
+                <BusyCard text={busy.text} f={busy.f || 0} onCancel={() => { stop.current = true; }} />
               ) : (
                 <div className="bp-video-actions">
                   <button type="button" className="btn btn-primary" disabled={!chosen.length} onClick={go}>Make the video</button>
@@ -384,7 +404,7 @@
             <h3 className="bp-video-title">Match clips to pitches</h3>
             <button type="button" className="bp-mod-btn bp-zoom-close" onClick={onClose}>✕ Close</button>
           </div>
-          <p className="timestamp-note">The video's clips on the left in the order filmed, the report's pitches on the right in the order thrown. Tap a clip to watch it, then type its pitch number in the # box and press Enter: that pitch goes beside it and stays locked there (🔒) whatever else moves, until the number is changed or cleared. Or move a pitch up or down, delete a clip that isn't a pitch, or put a gap where the video missed one. The pitch type can be re-tagged right there. Undo and Redo go back and forth; the matching changes nothing until Save (a re-tag is saved straight away).</p>
+          <p className="timestamp-note">Click a clip to watch it. Type its pitch number in the # box and press Enter to lock that pitch to it (🔒). Front of a pitch cut off? Move the clip's Start or End half a second at a time under the video. A pitch with no clip: find it on the whole-video bar or the close-up, mark ⇤ Start and End ⇥, then + Add clip. Nothing changes until Save (a re-tag saves straight away).</p>
           {err ? <p className="assess-row-note">{err}</p> : <div ref={ref}><p className="assess-row-note">Loading the video…</p></div>}
         </div>
       </div>,

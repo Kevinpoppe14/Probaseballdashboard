@@ -336,6 +336,16 @@
     });
     return tracks.map((tr) => tr.f);
   }
+  const middle = (a) => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
+  // where one person stands through a moment, and how big: { x, y (the middle of the hips, as a share of the
+  // picture's width and height), size (nose to lower ankle, a share of its height) }, or null if he's hardly seen
+  function bodyOf(frames, W, H) {
+    const on = frames.filter((f) => f.p);
+    if (on.length < frames.length * 0.5) return null;
+    const size = middle(on.map((f) => (Math.max(f.p[27][1], f.p[28][1]) - f.p[0][1]) / H));
+    if (!(size > 0)) return null;
+    return { x: middle(on.map((f) => (f.p[23][0] + f.p[24][0]) / 2 / W)), y: middle(on.map((f) => (f.p[23][1] + f.p[24][1]) / 2 / H)), size };
+  }
   // one moment through the pose model: { lift (top of the leg lift, s, or null if the knee wasn't seen), release (s),
   // high, score } or null if he wasn't found
   function readDelivery(frames) {
@@ -396,7 +406,7 @@
       cv.width = W; cv.height = H;
       const g = cv.getContext("2d");
       const STEP = 1 / 12, per = Math.round(3.4 / STEP) + 1;
-      const found = [];
+      const seen = []; // (each moment: the people in it)
       for (let k = 0; k < moments.length; k++) {
         const m = moments[k], frames = [];
         for (let j = 0; j < per; j++) {
@@ -409,18 +419,36 @@
           frames.push({ t, ps: (res.landmarks || []).map((q) => q.map((a) => [a.x * W, a.y * H, a.visibility == null ? 1 : a.visibility])) });
           onProgress((k + j / per) / moments.length);
         }
-        // everyone in the picture (up to three: the pitcher, a coach, the catcher), each followed through the moment;
-        // the delivery is the one who makes one
-        let d = null;
-        tracksOf(frames, W).forEach((tr) => { const x = readDelivery(tr); if (x && (!d || x.score > d.score)) d = x; });
-        found.push(d ? { ...d, t: m.t, m: m.m } : { t: m.t, m: m.m, score: null });
+        // everyone in the picture (up to three: the pitcher, a coach, the catcher), each followed through the moment:
+        // where they stand, how big, and the delivery each makes (if any)
+        seen.push(tracksOf(frames, W).map((tr) => ({ body: bodyOf(tr, W, H), d: readDelivery(tr) })).filter((q) => q.body));
       }
+      // Only the pitcher's release counts. The catcher throwing the ball back makes a quick arm too, and from a squat
+      // his knees are above his hips as a leg lift's are: far down the tunnel he's small in the picture, but speeds are
+      // measured against each person's own size, so his throw back read as a pitch and a clip was cut around it. The
+      // pitcher is the one standing in the same place at the same size moment after moment (on the mound), the
+      // biggest of those in the picture and the one making the most deliveries; a delivery by anyone not where he
+      // stands, and about his size, isn't taken.
+      const all = seen.flatMap((ps, k) => ps.map((q) => ({ ...q.body, k, d: q.d })));
+      const like = (a, b, tol) => Math.hypot(a.x - b.x, a.y - b.y) <= tol && a.size <= b.size * 1.6 && b.size <= a.size * 1.6;
+      let him = null, most = 0;
+      all.forEach((a) => {
+        const same = all.filter((b) => like(a, b, 0.15)), often = new Set(same.map((b) => b.k)).size;
+        const w = often * a.size * (1 + same.filter((b) => b.d).length / Math.max(1, often));
+        if (w > most) { most = w; him = a; }
+      });
+      if (him) { const same = all.filter((b) => like(him, b, 0.15)); him = { x: middle(same.map((b) => b.x)), y: middle(same.map((b) => b.y)), size: middle(same.map((b) => b.size)) }; }
+      const found = seen.map((ps, k) => {
+        let d = null;
+        ps.forEach((q) => { if (q.d && (!him || like(q.body, him, 0.22)) && (!d || q.d.score > d.score)) d = q.d; });
+        return d ? { ...d, t: moments[k].t, m: moments[k].m } : { t: moments[k].t, m: moments[k].m, score: null };
+      });
       // Every delivery found, however many that is (more than the report's pitches, or fewer: the matching sorts
-      // them out): the same release seen from two moments counted once, and only moments with a hand about as quick
-      // as the pitches' (not a walk back to the rubber or a toss back to the catcher)
+      // them out): the same release seen from two moments counted once (no two pitches are 2.5 s apart), and only
+      // moments with a hand about as quick as the pitches' (not a walk back to the rubber or a toss back to the catcher)
       const real = found.filter((f) => f.score != null).sort((a, b) => b.score - a.score);
       const deliveries = [];
-      real.forEach((f) => { if (deliveries.every((q) => Math.abs(q.release - f.release) > 1.5)) deliveries.push(f); });
+      real.forEach((f) => { if (deliveries.every((q) => Math.abs(q.release - f.release) > 2.5)) deliveries.push(f); });
       const top = deliveries.slice(0, Math.max(1, Math.min(n, deliveries.length)));
       const typical = top.length ? top[top.length >> 1].score : 0;
       // and some leg lift: only a lead knee far below where his pitches have it (the middle of the best ones) is left
@@ -428,10 +456,20 @@
       // those pitches.
       const highs = top.map((f) => f.high).filter((h) => h != null).sort((a, b) => a - b), usualLift = highs.length ? highs[highs.length >> 1] : -Infinity;
       const kept = deliveries.filter((f) => f.score >= typical * 0.35 && (f.high == null || f.high >= usualLift - 0.4));
+      // Two "deliveries" under 7 s apart aren't two pitches: the second is him catching the ball thrown back (a quick
+      // glove arm, little or no leg lift; on Peyton Fosher's 12/11 bullpen three of them read as pitches). The one with
+      // the real leg lift stays, or the earlier one if a knee wasn't seen (the pitch comes before the catch).
+      kept.sort((a, b) => a.release - b.release);
+      for (let i = 1; i < kept.length; i++) {
+        const a = kept[i - 1], b = kept[i];
+        if (b.release - a.release >= 7) continue;
+        kept.splice(a.high != null && b.high != null && b.high > a.high ? i - 1 : i, 1);
+        i--;
+      }
       // Never fewer clips than pitches if there's anything left to make one from: a clip too many (a walk back, a toss)
       // is deleted in the matching, but a pitch with no clip is lost. Short, the best of the deliveries left out go back
       // in, then the busiest moments where he wasn't found (the camera's angle, the light), kept around their motion.
-      const near = (f) => kept.some((q) => Math.abs((q.release != null ? q.release : q.t) - (f.release != null ? f.release : f.t)) <= 1.5);
+      const near = (f) => kept.some((q) => Math.abs((q.release != null ? q.release : q.t) - (f.release != null ? f.release : f.t)) < 7);
       deliveries.filter((f) => !kept.includes(f)).forEach((f) => { if (kept.length < n && !near(f)) kept.push(f); });
       found.filter((f) => f.score == null).sort((a, b) => b.m - a.m).forEach((f) => { if (kept.length < n && !near(f)) kept.push(f); });
       kept.sort((a, b) => (a.release != null ? a.release : a.t) - (b.release != null ? b.release : b.t));
@@ -605,7 +643,26 @@
     function showHead() {
       const h = box.querySelector(".bpm-tl-head"), now = box.querySelector(".bpm-now");
       if (h) h.style.left = pct(player.currentTime || 0);
-      if (now) now.textContent = clock(player.currentTime || 0);
+      if (now) now.textContent = `${clock(player.currentTime || 0)} / ${clock(dur())}`;
+      paintZoom();
+    }
+    // Under the whole video, the 20 seconds around where it's at, close up: a tick a second, the clips on it, the
+    // stretch marked. Drag on it to go a little either way (it holds still while dragged, then follows the video).
+    const ZOOM = 20;
+    let zoomHold = null; // (the close-up's start, held while it's dragged)
+    const zoomFrom = () => (zoomHold != null ? zoomHold : Math.max(0, Math.min(dur() - Math.min(ZOOM, dur()), (player.currentTime || 0) - ZOOM / 2)));
+    function paintZoom() {
+      const z = box.querySelector(".bpm-zm");
+      if (!z || !dur()) return;
+      const Z = Math.min(ZOOM, dur()), z0 = zoomFrom(), at = (t) => `${((t - z0) / Z) * 100}%`, kids = [];
+      for (let s = Math.ceil(z0); s <= z0 + Z; s++) kids.push(el("span", { class: `bpm-zm-tick${s % 5 ? "" : " big"}`, style: `left:${at(s)}` }, s % 5 ? null : el("small", null, clock(s).replace(/\.0$/, ""))));
+      state.cl.forEach((c, i) => {
+        if (!c || c.start == null || (c.end || c.start + 2) < z0 || c.start > z0 + Z) return;
+        kids.push(el("span", { class: `bpm-zm-clip${playing && keyOf(playing) === keyOf(c) ? " on" : ""}`, style: `left:${at(Math.max(z0, c.start))};width:${(((Math.min(z0 + Z, c.end || c.start + 2) - Math.max(z0, c.start)) / Z) * 100)}%` }, el("small", null, `Clip ${i + 1}`)));
+      });
+      if (markIn != null) kids.push(el("span", { class: "bpm-tl-mark", style: `left:${at(Math.max(z0, markIn))};width:${markOut != null && markOut > markIn ? `${((Math.min(z0 + Z, markOut) - Math.max(z0, markIn)) / Z) * 100}%` : "3px"}` }));
+      kids.push(el("span", { class: "bpm-tl-head", style: `left:${at(player.currentTime || 0)}` }));
+      z.replaceChildren(...kids);
     }
     player.addEventListener("loadedmetadata", () => { if (oneVideo) render(); });
     const freeRoam = () => { if (playing) { playing = null; box.querySelectorAll(".bpm-clip.on").forEach((n) => n.classList.remove("on")); caption.textContent = "The whole video: mark a start and an end to add a clip."; } };
@@ -626,27 +683,81 @@
       markIn = markOut = null;
       play(c);
     };
+    // The clip playing, moved a little: a pitch whose front (or finish) was cut off gets its start (or end) half a
+    // second earlier or later at a time. It stays on its row (and its lock, if it has one), and plays again from its
+    // new start.
+    const nudge = (edge, by) => {
+      if (!playing) return;
+      const k = keyOf(playing);
+      let moved = null;
+      edit((s) => {
+        const i = s.cl.findIndex((c) => c && keyOf(c) === k);
+        if (i < 0) return;
+        const c = { ...s.cl[i] }, end = c.end != null ? c.end : (c.start || 0) + 2.7, r = (t) => Math.round(t * 1000) / 1000;
+        if (edge === "start") c.start = r(Math.max(0, Math.min(end - 0.5, (c.start || 0) + by)));
+        else c.end = r(Math.max((c.start || 0) + 0.5, Math.min(dur() || Infinity, end + by)));
+        if (s.lk[k] != null) { s.lk[keyOf(c)] = s.lk[k]; if (keyOf(c) !== k) delete s.lk[k]; }
+        s.cl[i] = c; moved = c;
+      });
+      if (moved) play(moved);
+    };
+    function adjuster() {
+      if (!playing || !oneVideo || playing.start == null) return null;
+      const i = state.cl.findIndex((c) => c && keyOf(c) === keyOf(playing));
+      if (i < 0) return null;
+      const c = state.cl[i], end = c.end != null ? c.end : c.start + 2.7;
+      const b = (label, title, onclick) => el("button", { type: "button", class: "bpm-btn", title, "aria-label": title, onclick }, label);
+      return el("div", { class: "bpm-adjust" },
+        el("span", { class: "bpm-adjust-what" }, el("b", null, `Clip ${i + 1}`), ` ${clock(c.start)} to ${clock(end)} · ${(end - c.start).toFixed(1)} s`),
+        el("span", { class: "bpm-adjust-group" }, el("small", null, "Start"),
+          b("◀ ½s", "Start this clip half a second earlier (the front of the pitch was cut off)", () => nudge("start", -0.5)),
+          b("½s ▶", "Start this clip half a second later", () => nudge("start", 0.5))),
+        el("span", { class: "bpm-adjust-group" }, el("small", null, "End"),
+          b("◀ ½s", "End this clip half a second earlier", () => nudge("end", -0.5)),
+          b("½s ▶", "End this clip half a second later (the finish was cut off)", () => nudge("end", 0.5))));
+    }
+    // (on a phone, behind a button: open all the time, the video, its timelines and their buttons left the clips and
+    // pitches hardly any of the screen)
+    let cutOpen = !onPhone();
     function cutter() {
       if (!oneVideo || !dur()) return null;
+      if (!cutOpen) return el("div", { class: "bpm-cut-tools" }, el("button", { type: "button", class: "bpm-btn", onclick: () => { cutOpen = true; render(); } }, "✂ Cut a pitch the finding missed"));
       const bar = el("div", { class: "bpm-tl", title: "The whole video: click or drag to go there", role: "slider", "aria-label": "The whole video", "aria-valuemin": 0, "aria-valuemax": Math.round(dur()) });
       state.cl.forEach((c, i) => { if (c && c.start != null) bar.append(el("span", { class: `bpm-tl-clip${playing && keyOf(playing) === keyOf(c) ? " on" : ""}`, style: `left:${pct(c.start)};width:${pct((c.end || c.start + 2) - c.start)}`, title: `Clip ${i + 1} · ${clock(c.start)}` })); });
       if (markIn != null) bar.append(el("span", { class: "bpm-tl-mark", style: `left:${pct(markIn)};width:${markOut != null && markOut > markIn ? pct(markOut - markIn) : "2px"}` }));
       bar.append(el("span", { class: "bpm-tl-head", style: `left:${pct(player.currentTime || 0)}` }));
       let dragging = false;
-      bar.addEventListener("pointerdown", (e) => { dragging = true; bar.setPointerCapture && bar.setPointerCapture(e.pointerId); seekBar(e, bar); });
+      bar.addEventListener("pointerdown", (e) => { dragging = true; try { bar.setPointerCapture(e.pointerId); } catch (err) { /* not one to hold */ } seekBar(e, bar); });
       bar.addEventListener("pointermove", (e) => { if (dragging) seekBar(e, bar); });
       bar.addEventListener("pointerup", () => { dragging = false; });
+      bar.addEventListener("pointercancel", () => { dragging = false; });
+      // the close-up
+      const zm = el("div", { class: "bpm-zm", title: "Close up: the 20 seconds around where the video's at. Drag to go a little either way.", role: "slider", "aria-label": "The 20 seconds around where the video is" });
+      const seekZoom = (e) => {
+        const r = zm.getBoundingClientRect(), x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+        freeRoam();
+        player.currentTime = Math.max(0, Math.min(dur(), zoomFrom() + (x / r.width) * Math.min(ZOOM, dur())));
+        showHead();
+      };
+      zm.addEventListener("pointerdown", (e) => { zoomHold = zoomFrom(); try { zm.setPointerCapture(e.pointerId); } catch (err) { /* not one to hold */ } seekZoom(e); });
+      zm.addEventListener("pointermove", (e) => { if (zoomHold != null) seekZoom(e); });
+      const letGo = () => { zoomHold = null; paintZoom(); };
+      zm.addEventListener("pointerup", letGo);
+      zm.addEventListener("pointercancel", letGo);
       const len = markIn != null && markOut != null ? markOut - markIn : null, okLen = len != null && len >= 0.5 && len <= 20;
       const b = (label, title, onclick, disabled, cls = "") => el("button", { type: "button", class: `bpm-btn${cls}`, title, "aria-label": title, disabled, onclick }, label);
-      return el("div", { class: "bpm-cut" }, bar,
+      setTimeout(paintZoom, 0);
+      return el("div", { class: "bpm-cut" },
+        el("div", { class: "bpm-cut-label" }, el("b", null, "Whole video"), el("span", { class: "bpm-now" }, `${clock(player.currentTime || 0)} / ${clock(dur())}`)), bar,
+        el("div", { class: "bpm-cut-label" }, el("b", null, "Close up"), el("span", null, "20 seconds")), zm,
         el("div", { class: "bpm-cut-tools" },
-          el("span", { class: "bpm-now" }, clock(player.currentTime || 0)),
           b("−1s", "Back a second", () => { freeRoam(); player.currentTime = Math.max(0, player.currentTime - 1); showHead(); }),
           b("+1s", "Ahead a second", () => { freeRoam(); player.currentTime = Math.min(dur(), player.currentTime + 1); showHead(); }),
           b("⇤ Start", "Start a new clip here", () => { freeRoam(); markIn = player.currentTime; if (markOut != null && markOut <= markIn) markOut = null; render(); }),
           b("End ⇥", "End the new clip here", () => { freeRoam(); markOut = player.currentTime; if (markIn != null && markIn >= markOut) markIn = null; render(); }),
           b(okLen ? `+ Add clip (${len.toFixed(1)} s)` : "+ Add clip", okLen ? `Add ${clock(markIn)} to ${clock(markOut)} as a clip, in the order filmed` : "Mark a start and an end first (half a second to 20 seconds)", addClip, !okLen, okLen ? " primary" : ""),
-          markIn != null || markOut != null ? b("Clear", "Clear the start and end", () => { markIn = markOut = null; render(); }) : null));
+          markIn != null || markOut != null ? b("Clear", "Clear the start and end", () => { markIn = markOut = null; render(); }) : null,
+          onPhone() ? b("Done", "Put the cutting away", () => { cutOpen = false; markIn = markOut = null; render(); }) : null));
     }
 
     // a still of each clip (about its release), made one at a time from a second copy of the video. Not on a phone:
@@ -731,8 +842,8 @@
       const pp = playIdx >= 0 && pl[playIdx] != null ? pitchOf.get(pl[playIdx]) : null;
       caption.textContent = playIdx >= 0 ? `Clip ${playIdx + 1}${pp ? `: pitch #${pp.no} ${pp.type || "Untagged"}${numbers(pp) ? `, ${numbers(pp)}` : ""}${lockedAt(state, playIdx) ? " 🔒" : ""}` : ": no pitch (a spare clip)"}` : "Tap a clip to watch it.";
       box.replaceChildren(el("div", { class: "bpm" },
-        el("div", { class: "bpm-stage" }, player, caption, cutter()),
-        el("div", { class: "bpm-bar" },
+        el("div", { class: "bpm-stage" }, player, caption, adjuster(), cutter()),
+        el("div", { class: "bpm-list" }, el("div", { class: "bpm-bar" },
           el("button", { type: "button", class: "bpm-btn", disabled: !past.length, onclick: undo }, "↶ Undo"),
           el("button", { type: "button", class: "bpm-btn", disabled: !future.length, onclick: redo }, "↷ Redo"),
           el("span", { class: "bpm-sum" }, `${have} of ${pitches.length} pitches have a clip${spare ? ` · ${spare} spare clip${spare === 1 ? "" : "s"} (no pitch: kept, not in the video)` : ""}`),
@@ -740,7 +851,7 @@
             onCancel ? el("button", { type: "button", class: "bpm-btn", onclick: () => { cleanup(); onCancel(); } }, "Cancel") : null,
             el("button", { type: "button", class: "bpm-btn primary", disabled: !past.length, onclick: () => { cleanup(); onSave(o.clips, o.spare); } }, "Save the matching")) : null),
         el("div", { class: "bpm-head" }, el("span", null, ""), el("span", null, "Video (in the order filmed)"), el("span", null, "TrackMan (in the order thrown): move these to line up")),
-        el("div", { class: "bpm-rows" }, list)));
+        el("div", { class: "bpm-rows" }, list))));
       restore();
       if (focusRow != null) { const nx = box.querySelector(`.bpm-no[data-row="${focusRow}"]`); focusRow = null; if (nx) { nx.focus({ preventScroll: true }); const b = nx.getBoundingClientRect(); if (b.bottom > window.innerHeight - 20 || b.top < 0) nx.scrollIntoView({ block: "center" }); } }
       makeThumbs();

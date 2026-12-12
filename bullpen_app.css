@@ -60,18 +60,56 @@
 .bpm-pitch i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
 .bpm-pitch small { color: var(--bpm-dim); }
 .bpm-extra { color: var(--gold, #f0c040); font-size: 13px; }
-.bp-match-card { width: 760px; }
-/* the whole video under the player, each clip marked, for cutting a clip the finding missed */
-.bpm-cut { margin-top: 6px; }
-.bpm-tl { position: relative; height: 26px; border-radius: 6px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--bpm-line); cursor: pointer; touch-action: none; overflow: hidden; }
-.bpm-tl-clip { position: absolute; top: 4px; bottom: 4px; min-width: 2px; border-radius: 3px; background: rgba(255, 255, 255, 0.32); pointer-events: none; }
-.bpm-tl-clip.on { background: var(--bpm-accent); }
-.bpm-tl-mark { position: absolute; top: 0; bottom: 0; min-width: 2px; background: rgba(240, 192, 64, 0.45); border-left: 2px solid var(--gold, #f0c040); pointer-events: none; }
-.bpm-tl-head { position: absolute; top: -1px; bottom: -1px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
-.bpm-cut-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
-.bpm-cut-tools .bpm-btn { min-height: 32px; padding: 0 8px; font-size: 13px; }
-.bpm-now { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--bpm-dim); min-width: 44px; }
-@media (max-width: 600px) { .bpm-thumb span { display: none; } .bpm-thumb img { width: 64px; height: 36px; } }
+/* Match clips to pitches on a computer: a big window, the video down the left and the clips and pitches down the
+   right, scrolling on their own */
+.bp-zoom-card.bp-match-card { width: min(1500px, calc(100vw - 32px)); height: calc(100vh - 32px); display: flex; flex-direction: column; }
+.bp-match-card > .timestamp-note { margin: 0 0 8px; }
+.bp-match-card > div:last-child { flex: 1; min-height: 0; }
+@media (min-width: 900px) {
+  .bp-match-card .bpm { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 18px; height: 100%; }
+  .bp-match-card .bpm-stage { position: static; display: flex; flex-direction: column; min-height: 0; overflow: auto; padding: 0 2px 6px 0; background: none; }
+  .bp-match-card .bpm-video { flex: 1 1 auto; min-height: 240px; max-height: none; height: 0; object-fit: contain; }
+  .bp-match-card .bpm-list { display: flex; flex-direction: column; min-height: 0; }
+  .bp-match-card .bpm-bar { margin-top: 0; }
+  .bp-match-card .bpm-rows { flex: 1; min-height: 0; overflow: auto; padding-right: 4px; }
+}
+/* the whole video under the player, each clip marked, and a 20-second close-up under it, for cutting a clip the
+   finding missed. Dark tracks, as a video's own bar is, so they show on a light page or a dark one. */
+.bpm-cut { margin-top: 8px; }
+.bpm-cut-label { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--bpm-dim); }
+.bpm-cut-label b { color: inherit; font-weight: 700; }
+.bpm-tl, .bpm-zm { position: relative; border-radius: 8px; background: #1b1b1d; border: 1px solid #3a3a3e; cursor: pointer; touch-action: none; overflow: hidden; user-select: none; -webkit-user-select: none; }
+.bpm-tl { height: 34px; }
+.bpm-zm { height: 54px; }
+.bpm-tl-clip { position: absolute; top: 6px; bottom: 6px; min-width: 3px; border-radius: 3px; background: #6f8fbf; pointer-events: none; }
+.bpm-tl-clip.on { background: var(--bpm-accent); box-shadow: 0 0 0 2px #fff; }
+.bpm-tl-mark { position: absolute; top: 0; bottom: 0; min-width: 3px; background: rgba(240, 192, 64, 0.45); border-left: 3px solid #f0c040; pointer-events: none; }
+.bpm-tl-head { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 0 1px #000; pointer-events: none; z-index: 2; }
+.bpm-tl-head::before { content: ""; position: absolute; top: -1px; left: 50%; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; background: var(--bpm-accent); border: 2px solid #fff; box-sizing: border-box; }
+.bpm-zm-tick { position: absolute; bottom: 0; width: 1px; height: 8px; background: rgba(255, 255, 255, 0.35); pointer-events: none; }
+.bpm-zm-tick.big { height: 16px; background: rgba(255, 255, 255, 0.7); }
+.bpm-zm-tick small { position: absolute; bottom: 17px; left: 3px; font-size: 10px; color: rgba(255, 255, 255, 0.75); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bpm-zm-clip { position: absolute; top: 4px; height: 19px; border-radius: 4px; background: #6f8fbf; color: #fff; overflow: hidden; pointer-events: none; }
+.bpm-zm-clip.on { background: var(--bpm-accent); }
+.bpm-zm-clip small { display: block; padding: 2px 5px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.bpm-cut-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.bpm-cut-tools .bpm-btn { min-height: 34px; padding: 0 10px; font-size: 13px; }
+.bpm-now { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--bpm-dim); text-transform: none; letter-spacing: 0; }
+/* the clip playing, moved half a second at a time */
+.bpm-adjust { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1.5px solid var(--bpm-accent); background: rgba(200, 16, 46, 0.07); }
+.bpm-adjust-what { font-size: 13px; font-variant-numeric: tabular-nums; }
+.bpm-adjust-group { display: inline-flex; align-items: center; gap: 4px; }
+.bpm-adjust-group small { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--bpm-dim); margin-right: 2px; }
+.bpm-adjust .bpm-btn { min-height: 34px; padding: 0 10px; font-size: 13px; }
+/* a phone: the video smaller, so the clips and pitches have room under it, and bigger things to touch */
+@media (max-width: 600px) {
+  .bpm-thumb span { display: none; } .bpm-thumb img { width: 64px; height: 36px; }
+  .bpm-video { max-height: 27vh; }
+  .bpm-adjust-what { flex-basis: 100%; }
+  .bpm-tl { height: 40px; } .bpm-zm { height: 58px; }
+  .bpm-adjust { padding: 6px 8px; gap: 4px 10px; }
+  .bpm-adjust .bpm-btn, .bpm-cut-tools .bpm-btn { min-height: 40px; }
+}
 
 /* the queue (bullpen_app.js mountQueue) */
 .bpa-step.working { border-color: var(--bpa-accent); }
@@ -144,7 +182,7 @@
 @media (max-width: 600px) { .bpa-prog { padding: 14px 12px; } .bpa-prog-pct { font-size: 38px; } .bpa-prog-name { font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) { .bpa-bar.big i::after, .bpa-steps.big li.now b { animation: none; } .bpa-bar i { transition: none; } }
 .bpm-play { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 32px; border-radius: 6px; background: #222; color: #fff; font-size: 12px; }
-.bpm-pitch-name { display: inline-flex; align-items: center; gap: 4px; }
+.bpm-pitch-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 .bpm-pitch .bpm-tools { margin-left: auto; }
 @media (max-width: 600px) { .bpm-thumb .bpm-play + span { display: inline; } }
 /* the pitch number typed against a clip, in Match clips to pitches */
@@ -155,3 +193,28 @@
 .bpm-pitch.locked .bpm-pitch-name b { color: var(--bpm-accent); }
 .bpm-lock { font-size: 12px; }
 .bpm-type { min-height: 28px; padding: 0 4px; border: 1px solid var(--bpm-line); border-radius: 6px; background: transparent; color: inherit; font-size: 13px; color-scheme: dark; }
+/* the dashboard's progress while a bullpen video is worked on (bullpen_video.js BusyCard): a big number, a thick
+   moving bar and the steps, red on whatever the page's colors are */
+.bp-busy-card { flex-basis: 100%; width: 100%; margin: 10px 0; padding: 16px 18px; border-radius: 14px; border: 2px solid #c8102e; background: rgba(200, 16, 46, 0.07); }
+.bp-busy-top { display: flex; align-items: center; gap: 16px; }
+.bp-busy-pct { flex: none; min-width: 2.6em; font-size: 44px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; color: #c8102e; }
+.bp-busy-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.bp-busy-what b { font-size: 18px; line-height: 1.25; overflow-wrap: anywhere; }
+.bp-busy-what span { font-size: 13px; opacity: 0.75; }
+.bp-busy-bar { position: relative; height: 18px; margin: 14px 0 0; border-radius: 999px; background: rgba(128, 128, 128, 0.25); overflow: hidden; }
+.bp-busy-bar i { position: relative; display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #a3122a, #e0314f); transition: width 0.4s ease; overflow: hidden; }
+.bp-busy-bar i::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.2) 0 10px, transparent 10px 20px); background-size: 28px 28px; animation: bpa-stripes 1s linear infinite; }
+.bp-busy-bar.unknown i { opacity: 0.6; }
+.bp-busy-steps { display: flex; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.bp-busy-steps li { flex: 1; height: 6px; border-radius: 999px; background: rgba(128, 128, 128, 0.3); }
+.bp-busy-steps li.done { background: #2e7d32; }
+.bp-busy-steps li.now { background: #c8102e; }
+.bp-busy-spin { display: inline-block; width: 38px; height: 38px; border-radius: 50%; border: 5px solid rgba(200, 16, 46, 0.25); border-top-color: #c8102e; animation: bp-busy-turn 0.9s linear infinite; }
+@keyframes bp-busy-turn { to { transform: rotate(360deg); } }
+@media (max-width: 600px) { .bp-busy-card { padding: 14px 12px; } .bp-busy-pct { font-size: 36px; } .bp-busy-what b { font-size: 16px; } }
+@media (prefers-reduced-motion: reduce) { .bp-busy-bar i::after, .bp-busy-spin { animation: none; } }
+/* the phone app's card: the six steps as segments under the step's own bar */
+.bpa-segs { display: flex; gap: 5px; margin: 10px 0 0; padding: 0; list-style: none; }
+.bpa-segs li { flex: 1; height: 6px; border-radius: 999px; background: var(--bpa-line); }
+.bpa-segs li.done { background: #2e7d32; }
+.bpa-segs li.now { background: #c8102e; }
