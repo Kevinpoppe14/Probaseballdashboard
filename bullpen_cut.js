@@ -650,11 +650,17 @@
     // stretch marked. Drag on it to go a little either way (it holds still while dragged, then follows the video).
     const ZOOM = 20;
     let zoomHold = null; // (the close-up's start, held while it's dragged)
-    const zoomFrom = () => (zoomHold != null ? zoomHold : Math.max(0, Math.min(dur() - Math.min(ZOOM, dur()), (player.currentTime || 0) - ZOOM / 2)));
+    // (it moves on a whole second at a time, so while a clip plays it's drawn again about once a second, the playhead
+    // just slid along in between: drawn afresh four times a second, a slower computer's video stuttered)
+    const zoomFrom = () => (zoomHold != null ? zoomHold : Math.max(0, Math.min(dur() - Math.min(ZOOM, dur()), Math.floor((player.currentTime || 0) - ZOOM / 2))));
     function paintZoom() {
       const z = box.querySelector(".bpm-zm");
       if (!z || !dur()) return;
       const Z = Math.min(ZOOM, dur()), z0 = zoomFrom(), at = (t) => `${((t - z0) / Z) * 100}%`, kids = [];
+      const key = [z0, Z, playing ? keyOf(playing) : "", markIn, markOut, state.cl.length].join("|");
+      const head = z.querySelector(".bpm-tl-head");
+      if (z.__key === key && z.__state === state && head) { head.style.left = at(player.currentTime || 0); return; }
+      z.__key = key; z.__state = state;
       for (let s = Math.ceil(z0); s <= z0 + Z; s++) kids.push(el("span", { class: `bpm-zm-tick${s % 5 ? "" : " big"}`, style: `left:${at(s)}` }, s % 5 ? null : el("small", null, clock(s).replace(/\.0$/, ""))));
       state.cl.forEach((c, i) => {
         if (!c || c.start == null || (c.end || c.start + 2) < z0 || c.start > z0 + Z) return;
@@ -774,6 +780,10 @@
       try {
         if (still.readyState < 1) await new Promise((ok) => { still.addEventListener("loadedmetadata", ok, { once: true }); setTimeout(ok, 15000); });
         while (wanted.length && still.isConnected) {
+          // (made while the player is stopped: two copies of a long video decoding at once made a slower computer's
+          // clip stutter. A clip playing waits them out; they carry on when it's paused or the list is open idle.)
+          while (!player.paused && !player.ended && still.isConnected) await new Promise((ok) => setTimeout(ok, 500));
+          if (!still.isConnected) break;
           const c = wanted.shift(), k = keyOf(c);
           if (thumbs.has(k)) continue;
           await seekTo(still, thumbAt(c));
