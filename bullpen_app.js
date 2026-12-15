@@ -108,6 +108,7 @@
     const blank = () => ({
       id: uid(), p: null, sessions: null, session: null, fresh: false, file: null, url: null, scan: null, cut: null, clips: null,
       stage: "", f: 0, err: "", uploaded: false, link: "", wantVideo: false, made: null, open: "", mail: null, cancel: false,
+      form: "long", // "long": the whole bullpen in one recording (the pitch finder); "pre": already cut down to the pitches
     });
     const awake = async (on) => { try { if (on && !wake && navigator.wakeLock) wake = await navigator.wakeLock.request("screen"); else if (!on && wake) { await wake.release(); wake = null; } } catch (e) { wake = null; } };
     const thrown = (e) => (e.session ? (e.session.pitches || []).slice().sort((a, b) => a.no - b.no) : []);
@@ -123,24 +124,28 @@
     // the ones left. e.step is the step working now (set as each starts); the overall bar is the steps done plus this
     // one's share. (Check the clips is the coach's own step: done once the clips have been looked at.)
     const STEPS = ["Find the pitches", "Find each release", "Upload the video", "Check the clips", "Make the video", "Save it to Drive"];
+    // the steps a video goes through (their numbers in STEPS): a pre-cut one has no releases to find, and its first
+    // step finds the cuts
+    const ks = (e) => (e.form === "pre" ? [0, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5]);
+    const label = (e, k) => (k === 0 && e.form === "pre" ? "Find the cuts" : STEPS[k]);
     const stepDone = (e, k) => {
       if (working === e && e.step != null) return k < e.step;
       if (k <= 2) return !!e.uploaded;
       if (k === 3) return !!(e.checked || e.made);
       return !!e.made;
     };
-    const overall = (e) => (working === e && e.step != null ? (e.step + Math.min(1, e.f || 0)) / STEPS.length : STEPS.filter((s, k) => stepDone(e, k)).length / STEPS.length);
+    const overall = (e) => { const list = ks(e); return working === e && e.step != null ? (list.indexOf(e.step) + Math.min(1, e.f || 0)) / list.length : list.filter((k) => stepDone(e, k)).length / list.length; };
     const pct = (v) => `${Math.round(Math.max(0, Math.min(1, v || 0)) * 100)}%`;
-    // the progress while it works: the whole way (all six steps) and the step going now, each as a number
+    // the progress while it works: the whole way (every step) and the step going now, each as a number
     const busyOverall = (e) => (e.step != null ? overall(e) : e.f || 0);
-    const stepName = (e) => (e.step != null ? `Step ${e.step + 1} of ${STEPS.length} · ${STEPS[e.step]}` : (e.stage || "").replace(/…$/, ""));
+    const stepName = (e) => (e.step != null ? `Step ${ks(e).indexOf(e.step) + 1} of ${ks(e).length} · ${label(e, e.step)}` : (e.stage || "").replace(/…$/, ""));
     const bar = (v, cls) => el("div", { class: `bpa-bar${cls ? ` ${cls}` : ""}`, role: "presentation" }, el("i", { style: `width:${pct(v)}` }));
-    // the six steps as segments: done (green), going (red), to come
-    const segs = (e) => el("ol", { class: "bpa-segs", "aria-hidden": "true" }, STEPS.map((s, k) => el("li", { class: stepDone(e, k) ? "done" : working === e && e.step === k ? "now" : "" })));
-    // the six steps, a circle each: ✓ when done, the one going in red (pulsing, with its own %), then the ones left
-    const stepper = (e, big) => el("ol", { class: `bpa-steps${big ? " big" : ""}` }, STEPS.map((s, k) => {
+    // the steps as segments: done (green), going (red), to come
+    const segs = (e) => el("ol", { class: "bpa-segs", "aria-hidden": "true" }, ks(e).map((k) => el("li", { class: stepDone(e, k) ? "done" : working === e && e.step === k ? "now" : "" })));
+    // the steps, a circle each: ✓ when done, the one going in red (pulsing, with its own %), then the ones left
+    const stepper = (e, big) => el("ol", { class: `bpa-steps${big ? " big" : ""}` }, ks(e).map((k, i) => {
       const done = stepDone(e, k), now = working === e && e.step === k;
-      return el("li", { class: done ? "done" : now ? "now" : "" }, el("b", null, done ? "✓" : k + 1), el("span", null, s), now ? el("em", { class: "bpa-step-pct" }, pct(e.f)) : null);
+      return el("li", { class: done ? "done" : now ? "now" : "" }, el("b", null, done ? "✓" : i + 1), el("span", null, label(e, k)), now ? el("em", { class: "bpa-step-pct" }, pct(e.f)) : null);
     }));
     // pinned to the top of the screen while one is working, so where it's up to is always in sight; tap it to go to him
     const pin = () => {
@@ -169,15 +174,15 @@
       if (needs(e)) return el("p", { class: "bpa-hint" }, `${needs(e)}.`);
       if (!e.uploaded) return el("div", null, stepper(e), el("p", { class: "bpa-hint" }, working ? "Waiting its turn." : "Ready to go."));
       const have = Object.keys(e.clips || {}).length, spare = (e.spare || []).length;
-      const left = STEPS.filter((s, k) => !stepDone(e, k)).length;
+      const left = ks(e).filter((k) => !stepDone(e, k)).length;
       return el("div", null, stepper(e), bar(overall(e), left ? "" : "done"),
-        el("p", { class: have < thrown(e).length ? "bpa-warn" : "bpa-done" }, `${left ? `${left} step${left === 1 ? "" : "s"} left to the finished video. ` : "Done. "}Saved: ${have} of ${thrown(e).length} pitches have a clip${spare ? `, ${spare} spare clip${spare === 1 ? "" : "s"} with no pitch` : ""}, the video's in ${e.where || "Google Drive"}.${e.cut && e.cut.segs.some((s) => !s.found) ? ` ${e.cut.segs.filter((s) => !s.found).length} cut around the motion (he wasn't clear in the picture).` : ""}`));
+        el("p", { class: have < thrown(e).length ? "bpa-warn" : "bpa-done" }, `${left ? `${left} step${left === 1 ? "" : "s"} left to the finished video. ` : "Done. "}Saved: ${have} of ${thrown(e).length} pitches have a clip${spare ? `, ${spare} spare clip${spare === 1 ? "" : "s"} with no pitch` : ""}, the video's in ${e.where || "Google Drive"}.${e.cut && e.form !== "pre" && e.cut.segs.some((s) => !s.found) ? ` ${e.cut.segs.filter((s) => !s.found).length} cut around the motion (he wasn't clear in the picture).` : ""}`));
     };
 
     function render() {
       const parts = [pin(), el("h2", null, "Bullpen Video ", el("small", null, "a queue of pitchers"))].filter(Boolean);
-      parts.push(el("p", { class: "bpa-hint" }, "Add a pitcher, his TrackMan report and one video of his whole bullpen (a phone on a tripod, normal speed), then the next. They're worked through one at a time: each pitch's clip from 1.2 s before the release to 1.5 s after, the video into Google Drive, the clips onto his bullpen. Keep this page open (on a phone, the screen on and the page in front) until it's done."));
-      if (reloaded) parts.push(el("p", { class: "bpa-warn" }, `The page reloaded while it was on step ${reloaded.step != null ? `${reloaded.step + 1} of 6, ` : ""}${(reloaded.stage || "").replace(/…$/, "")}${reloaded.who ? ` for ${reloaded.who}` : ""}: the phone most likely ran out of memory. Add him again; if it stops at the same step, close the other apps and Safari tabs first, or do that step on a computer.`, " ", el("button", { type: "button", class: "bpa-btn", onclick: () => { reloaded = null; render(); } }, "OK")));
+      parts.push(el("p", { class: "bpa-hint" }, "Add a pitcher, his TrackMan report and his video, then the next. Long-form is one recording of his whole bullpen (a phone on a tripod, normal speed): each pitch's clip is found from 1.2 s before the release to 1.5 s after. Pre-cut is a video already edited down to the pitches: it's split where it cuts from one to the next. They're worked through one at a time: the video into Google Drive, the clips onto his bullpen. Keep this page open (on a phone, the screen on and the page in front) until it's done."));
+      if (reloaded) parts.push(el("p", { class: "bpa-warn" }, `The page reloaded while it was on ${reloaded.name ? `${reloaded.name}, ` : ""}${(reloaded.stage || "").replace(/…$/, "")}${reloaded.who ? ` for ${reloaded.who}` : ""}: the phone most likely ran out of memory. Add him again; if it stops at the same step, close the other apps and Safari tabs first, or do that step on a computer.`, " ", el("button", { type: "button", class: "bpa-btn", onclick: () => { reloaded = null; render(); } }, "OK")));
       entries.forEach((e, i) => parts.push(card(e, i)));
       parts.push(el("div", { class: "bpa-row" },
         el("button", { type: "button", class: "bpa-btn primary", onclick: () => { entries.push(blank()); render(); } }, entries.length ? "+ Add another pitcher" : "+ Add a pitcher")));
@@ -236,6 +241,9 @@
             el("button", { type: "button", class: "bpa-btn", onclick: () => { e.replace = true; render(); } }, "Replace it with a new video")));
       } else if (e.session) {
         if (onFile && !e.uploaded) kids.push(el("p", { class: "bpa-warn" }, "The new video replaces the one on file (its clips and made videos with it)."));
+        // pre-cut (already edited down to the pitches) or long-form (the whole bullpen), chosen before the video
+        if (!locked) kids.push(el("div", { class: "bpa-row" }, el("b", null, "Kind"),
+          [["long", "Long-form (whole bullpen)"], ["pre", "Pre-cut (one clip per pitch)"]].map(([k, t]) => el("button", { type: "button", class: `bpa-btn${e.form === k ? " on" : ""}`, "aria-pressed": e.form === k ? "true" : "false", title: k === "pre" ? "Already edited down to the pitches: split where it cuts from one to the next, no pitch finder" : "One recording of the whole bullpen: the pitch finder finds each delivery and its release", onclick: () => { e.form = k; e.cut = null; render(); } }, t))));
         kids.push(el("div", { class: "bpa-line" }, el("b", null, "Video"),
           e.file ? el("span", { class: "bpa-done" }, `${e.file.name || "Video"} · ${BC().mb(e.file.size)}${e.reused ? " (the one on file)" : ""}`) : e.reused ? el("span", { class: "bpa-done" }, "The one on file, from Drive") : null,
           !locked ? filePick("video/*", e.file ? "Another video" : "Choose the video", (f) => { e.file = f; if (e.url) URL.revokeObjectURL(e.url); e.url = URL.createObjectURL(f); e.scan = null; e.cut = null; e.err = ""; render(); pump(); }, !e.file) : null));
@@ -352,7 +360,7 @@
     // just the numbers and bars (the card's and the pinned one's), not the whole page, while it works
     const paint = (e) => {
       const b = box.querySelector(".bpa-step.working .bpa-prog"), p = box.querySelector(".bpa-pin");
-      if (!b || !p || (e.step != null && !b.querySelector(`.bpa-steps li:nth-child(${e.step + 1}).now`))) { render(); return; } // (a new step: the list redrawn)
+      if (!b || !p || (e.step != null && !b.querySelector(`.bpa-steps li:nth-child(${ks(e).indexOf(e.step) + 1}).now`))) { render(); return; } // (a new step: the list redrawn)
       const all = pct(busyOverall(e)), now = pct(e.f);
       b.querySelector(".bpa-prog-pct").textContent = now;
       b.querySelector(".bpa-prog-name").textContent = stepName(e);
@@ -368,20 +376,25 @@
     };
     // which step is going, kept on this device as it starts: if the phone runs out of memory and Safari reloads the page,
     // the queue says where it was when it comes back
-    const crumb = (e) => { try { if (e) localStorage.setItem("bpaLastStep", JSON.stringify({ who: e.p ? e.p.name : "", step: e.step, stage: e.stage, at: Date.now() })); else localStorage.removeItem("bpaLastStep"); } catch (err) { /* not kept */ } };
+    const crumb = (e) => { try { if (e) localStorage.setItem("bpaLastStep", JSON.stringify({ who: e.p ? e.p.name : "", step: e.step, name: e.step != null ? stepName(e) : "", stage: e.stage, at: Date.now() })); else localStorage.removeItem("bpaLastStep"); } catch (err) { /* not kept */ } };
     const startStep = (e, k, stage) => { e.step = k; e.stage = stage; e.f = 0; crumb(e); render(); };
     async function process(e) {
-      startStep(e, 0, "Finding the pitches…");
-      if (!e.scan) e.scan = await BC().scanVideo(e.file, progress(e, "Finding the pitches…"));
+      const pre = e.form === "pre";
+      const finding = pre ? "Finding the cuts…" : "Finding the pitches…";
+      startStep(e, 0, finding);
+      if (!e.scan) e.scan = await BC().scanVideo(e.file, progress(e, finding));
       if (e.cancel) throw new Error("cancelled");
-      startStep(e, 1, "Finding each release…");
-      e.cut = await BC().cueClips(e.file, e.scan, thrown(e), { onProgress: progress(e, "Finding each release…"), cancelled: () => e.cancel });
+      if (pre) e.cut = BC().splitPreCut(e.scan, thrown(e).length); // already cut down to the pitches: split where it cuts
+      else {
+        startStep(e, 1, "Finding each release…");
+        e.cut = await BC().cueClips(e.file, e.scan, thrown(e), { onProgress: progress(e, "Finding each release…"), cancelled: () => e.cancel });
+      }
       e.clips = clipsFrom(e, e.cut.segs);
       const where = (await BC().useDrive()) ? "Google Drive" : "the dashboard's storage";
       startStep(e, 2, `Uploading ${BC().mb(e.file.size)} to ${where}…`);
       const stored = await BC().upload(e.file, e.p, e.session.id, progress(e, `Uploading ${BC().mb(e.file.size)} to ${where}…`));
       const old = e.session.video;
-      const rec = { ...e.session, video: { files: [stored], clips: e.clips, spare: e.spare || [], camera: "phone", cued: true, addedAt: new Date().toISOString(), addedBy: await data.me() } };
+      const rec = { ...e.session, video: { files: [stored], clips: e.clips, spare: e.spare || [], camera: "phone", cut: e.form === "pre" ? "pre" : "long", cued: e.form !== "pre", addedAt: new Date().toISOString(), addedBy: await data.me() } };
       try { await data.save(rec); } catch (err) { BC().removeFiles({ files: [stored] }); throw err; }
       if (old && old.files && old.files.length) BC().removeFiles(old);
       e.session = rec; e.uploaded = true; e.where = where; e.link = stored.link || "";

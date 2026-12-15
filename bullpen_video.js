@@ -18,44 +18,13 @@
   const pitchNos = (session) => (session.pitches || []).map((p) => p.no).sort((a, b) => a - b);
   const hasClip = (session, no) => !!(session && session.video && session.video.clips && session.video.clips[no]);
   // the parts without React, shared with the phone app (bullpen_cut.js)
-  const { upload, removeFiles, linkOf, useDrive, scanVideo, splitByMotion, cueClips, fmtDay } = window.BullpenCut;
+  const { upload, removeFiles, linkOf, useDrive, scanVideo, splitByMotion, splitAt, isLongForm, cueClips, fmtDay } = window.BullpenCut;
 
-  // the n - 1 biggest jumps, no two too close together, as n stretches of the video. Each stretch starts on the first
-  // frame seen after its cut and ends on the last one seen before the next, so no pitch shows a flash of another.
-  // `clear` is how much the weakest cut taken stands out from the strongest one left out (under ~2: check them).
-  // A jump is scored against the frames around it (how many times the usual change there), since slow-motion
-  // footage of one pitcher against one background can have cuts that are small in themselves but sudden.
-  function splitAt(scan, n) {
-    const { frames, dur } = scan;
-    const minGap = Math.max(1, (dur / Math.max(1, n)) * 0.4);
-    const around = (i) => {
-      const xs = [];
-      for (let k = i - 6; k <= i + 6; k++) if (k !== i && k > 0 && k < frames.length) xs.push(frames[k].d);
-      xs.sort((a, b) => a - b);
-      return xs.length ? xs[Math.floor(xs.length / 2)] : 0;
-    };
-    const peaks = frames.map((f, i) => ({ i, t: f.t, d: f.d, s: f.d / (around(i) + 0.5) }))
-      .filter((p) => p.i > 0 && p.d >= frames[p.i - 1].d && p.d >= (frames[p.i + 1] ? frames[p.i + 1].d : 0) && p.t >= minGap && p.t <= dur - minGap)
-      .sort((a, b) => b.s - a.s);
-    const far = (list, p) => list.every((c) => Math.abs(c.t - p.t) >= minGap);
-    const cuts = [];
-    for (const p of peaks) {
-      if (cuts.length >= n - 1) break;
-      if (far(cuts, p)) cuts.push(p);
-    }
-    const left = peaks.find((p) => !cuts.includes(p) && far(cuts, p));
-    const weakest = cuts.length ? Math.min(...cuts.map((c) => c.s)) : 0;
-    cuts.sort((a, b) => a.t - b.t);
-    const segs = [];
-    let start = 0;
-    cuts.forEach((c) => { segs.push({ start, end: frames[c.i - 1].t }); start = c.t; });
-    segs.push({ start, end: dur });
-    // how many clips the video itself seems to have: jumps many times the change around them
-    const big = [];
-    peaks.forEach((p) => { if (p.s > 5 && p.d > 2 && far(big, p)) big.push(p); });
-    return { segs, clear: left && left.s > 0 ? weakest / left.s : 99, seems: big.length + 1 };
-  }
   const CAMERAS = [["edgertronic", "Edgertronic"], ["phone", "Phone"]];
+  // what kind of video it is, whatever the camera: pre-cut (clips edited together, split where the picture jumps) or
+  // long-form (the whole bullpen recorded, each pitch found by the pitch finder), or individual clips (a file per pitch,
+  // added onto the pitch picked, one at a time or several in order)
+  const FORMS = [["pre", "Pre-cut video (pitches edited together)"], ["long", "Long-form video (the whole bullpen)"], ["each", "Individual clips (one file per pitch)"]];
 
   // ---- adding video to a session ---------------------------------------------------------------------------------
   // The progress while a video is worked on, big enough to see across the room: the step going now as a big number
@@ -90,22 +59,30 @@
     const [busy, setBusy] = useState("");
     const [msg, setMsg] = useState("");
     const [camera, setCamera] = useState((video && video.camera) || "edgertronic");
+    const [form, setForm] = useState(video ? (video.cut === "each" ? "each" : isLongForm(video) ? "long" : "pre") : "pre");
+    const long = form === "long";
     const [exporting, setExporting] = useState(false);
     const [matching, setMatching] = useState(false);
+    // the first pitch without a clip yet (where individual clips start), else the first pitch
+    const firstOpen = () => { const n = nos.find((x) => !(video && video.clips && video.clips[x])); return n != null ? n : nos[0]; };
     const pick = async (e) => {
       const files = [...(e.target.files || [])].filter((f) => /^video\//i.test(f.type || "video/") || /\.(mov|mp4|m4v)$/i.test(f.name));
       e.target.value = "";
       setMsg("");
       if (!files.length) return;
+      // individual clips: one file per pitch, added onto the pitches from the one picked, the others' clips kept
+      if (form === "each") { setPlan({ kind: "each", files: files.sort(byName), from: firstOpen() }); return; }
       if (files.length > 1 || nos.length <= 1) { setPlan({ kind: "many", files: files.sort(byName) }); return; }
-      const steps = camera === "phone" ? 3 : 2; // (finding them, the releases on a phone video, then uploading)
-      const finding = `Step 1 of ${steps} · ${camera === "phone" ? "Finding the pitches" : "Finding the cuts"}`;
+      const steps = long ? 3 : 2; // (finding them, the releases in a long-form video, then uploading)
+      const finding = `Step 1 of ${steps} · ${long ? "Finding the pitches" : "Finding the cuts"}`;
       setBusy(`${finding}… 0%`);
       try {
         const scan = await scanVideo(files[0], (p) => setBusy(`${finding}… ${Math.round(p * 100)}%`));
-        // a phone video: each pitch from 1.2 s before its release to 1.5 s after (the pose model)
+        // pre-cut: split at its cuts, as many clips as the video seems to have when that's close to the report's count
+        if (!long) { setPlan({ kind: "one", file: files[0], scan, n: window.BullpenCut.splitPreCut(scan, nos.length).n, cued: null }); setBusy(""); return; }
+        // long-form: each pitch from 1.2 s before its release to 1.5 s after (the pose model)
         let cued = null;
-        if (camera === "phone") {
+        {
           const thrown = (session.pitches || []).slice().sort((a, b) => a.no - b.no);
           setBusy(`Step 2 of ${steps} · Finding each release… 0%`);
           cued = await cueClips(files[0], scan, thrown, { onProgress: (p) => setBusy(`Step 2 of ${steps} · Finding each release… ${Math.round(p * 100)}%`) }).then((c) => ({ ...c, n: thrown.length, clear: 99 }), () => null);
@@ -114,11 +91,14 @@
       } catch (err) { setMsg(err.message || String(err)); }
       setBusy("");
     };
-    const split = plan && plan.kind === "one" ? (camera === "phone" ? (plan.cued && plan.cued.n === plan.n ? plan.cued : splitByMotion(plan.scan, plan.n)) : splitAt(plan.scan, plan.n)) : null;
-    // each pitch's clip: the files in order, or the stretches of the one video
-    const clipsFor = (files) => {
+    const split = plan && plan.kind === "one" ? (long ? (plan.cued && plan.cued.n === plan.n ? plan.cued : splitByMotion(plan.scan, plan.n)) : splitAt(plan.scan, plan.n)) : null;
+    // the pitches individual clips go onto: from the one picked, one each, in order
+    const eachNos = () => { const i = Math.max(0, nos.indexOf(plan.from)); return nos.slice(i, i + plan.files.length); };
+    // each pitch's clip: the files in order (from file `base` on), or the stretches of the one video
+    const clipsFor = (files, base = 0) => {
       const clips = {};
       if (plan.kind === "many") nos.forEach((n, i) => { if (i < files.length) clips[n] = { f: i }; });
+      else if (plan.kind === "each") eachNos().forEach((n, i) => { clips[n] = { f: base + i }; });
       else return window.BullpenCut.clipsOfSegs(session, split.segs).clips;
       return clips;
     };
@@ -128,17 +108,17 @@
     // making the MP4; nothing is added to the bullpen
     const [local, setLocal] = useState(null);
     const exportLocal = () => {
-      const files = (plan.kind === "many" ? plan.files : [plan.file]).map((f) => ({ url: URL.createObjectURL(f), name: f.name, size: f.size }));
+      const files = (plan.kind === "one" ? [plan.file] : plan.files).map((f) => ({ url: URL.createObjectURL(f), name: f.name, size: f.size }));
       setLocal({ files, clips: clipsFor(files), camera });
     };
     const closeLocal = () => { local.files.forEach((f) => URL.revokeObjectURL(f.url)); setLocal(null); };
     const save = async () => {
-      const files = plan.kind === "many" ? plan.files : [plan.file];
+      const files = plan.kind === "one" ? [plan.file] : plan.kind === "each" ? plan.files.slice(0, eachNos().length) : plan.files;
       const stored = [];
       try {
         for (let i = 0; i < files.length; i++) {
           const where = (await useDrive()) ? " to Google Drive" : "";
-          const label = files.length > 1 ? `Uploading ${i + 1} of ${files.length}${where}` : `${plan.kind === "one" ? `Last step (${camera === "phone" ? 3 : 2} of ${camera === "phone" ? 3 : 2}) · ` : ""}Uploading ${mb(files[0].size)}${where}`;
+          const label = files.length > 1 ? `Uploading ${i + 1} of ${files.length}${where}` : `${plan.kind === "one" ? `Last step (${long ? 3 : 2} of ${long ? 3 : 2}) · ` : ""}Uploading ${mb(files[0].size)}${where}`;
           setBusy(`${label}…`);
           stored.push(await upload(files[i], athlete, session.id, (f) => setBusy(`${label}… ${Math.round(f * 100)}%`)));
         }
@@ -147,30 +127,64 @@
         setBusy(""); setMsg(err.message || String(err));
         return;
       }
+      // individual clips: added to the video already here (its other pitches' clips kept); a file no clip uses any more
+      // (a pitch given a new clip) is deleted, and the clips renumbered onto the files left
+      if (plan.kind === "each") {
+        const all = [...((video && video.files) || []), ...stored];
+        const add = clipsFor(stored, all.length - stored.length);
+        const merged = { ...((video && video.clips) || {}), ...add }, spareOld = (video && video.spare) || [];
+        const used = new Set([...Object.values(merged), ...spareOld].map((c) => c.f || 0));
+        const keep = all.map((f, i) => i).filter((i) => used.has(i)), at = new Map(keep.map((i, k) => [i, k]));
+        const re = (c) => ({ ...c, f: at.get(c.f || 0) });
+        const clips = {};
+        Object.keys(merged).forEach((n) => { clips[n] = re(merged[n]); });
+        const gone = all.filter((f, i) => !used.has(i));
+        onSave({ ...(video || {}), files: keep.map((i) => all[i]), clips, spare: spareOld.map(re), camera, cut: video && video.cut !== "each" ? video.cut || (video.camera === "phone" ? "long" : "pre") : "each", addedAt: (video && video.addedAt) || new Date().toISOString(), addedBy: (video && video.addedBy) || (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "" });
+        if (gone.length) removeFiles({ files: gone });
+        setPlan(null); setBusy("");
+        const got = Object.keys(add).map(Number).sort((a, b) => a - b);
+        setMsg(`${got.length === 1 ? `Pitch ${got[0]} has its clip` : `Pitches ${got[0]} to ${got[got.length - 1]} have their clips`}: ${nos.filter((n) => clips[n]).length} of ${nos.length} pitches have a clip.${nos.some((n) => !clips[n]) ? ` Add video again for the next one (it starts at pitch ${nos.find((n) => !clips[n])}).` : ""}`);
+        return;
+      }
       const clips = clipsFor(stored), spare = spareFor();
       const old = video;
-      onSave({ files: stored, clips, spare, camera, addedAt: new Date().toISOString(), addedBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "" });
+      onSave({ files: stored, clips, spare, camera, cut: plan.kind === "one" ? form : "pre", addedAt: new Date().toISOString(), addedBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "" });
       if (old) removeFiles(old);
       setPlan(null); setBusy("");
       setMsg(`Video added: ${Object.keys(clips).length} of ${nos.length} pitches have a clip${spare.length ? `, and ${spare.length} more clip${spare.length === 1 ? " was" : "s were"} found than pitches (kept as spares)` : ""}. ${spare.length || Object.keys(clips).length < nos.length ? "Use Match clips to pitches to line them up." : "Click 🎥 on a pitch to watch it."}`);
     };
     // a phone video already saved (in Drive): each delivery found again from the copy kept there, with the finding as it
     // is now (after it cut coaching moments, or missed pitches), and the clips replaced; the video isn't uploaded again
-    const recut = async () => {
-      const ok = await window.askConfirm({ title: "Find the pitches again?", text: "The saved video is read again to find each delivery, and this bullpen's clips are replaced (any matching done by hand is lost). The video stays as it is. Videos already made from it aren't changed: export again afterward.", ok: "Find them again" });
+    // (as "pre": the saved video was pre-cut after all, so it's split at its cuts instead, no pitch finder)
+    const recut = async (as) => {
+      const pre = as === "pre", steps = pre ? 2 : 3;
+      const ok = await window.askConfirm(pre
+        ? { title: "Split it at its cuts?", text: "For a video already edited down to the pitches: the saved video is read again and split where it cuts from one pitch to the next, in order onto the report's pitches, and this bullpen's clips are replaced (any matching done by hand is lost). The video stays as it is. Videos already made from it aren't changed: export again afterward.", ok: "Split at its cuts" }
+        : { title: "Find the pitches again?", text: "The saved video is read again to find each delivery, and this bullpen's clips are replaced (any matching done by hand is lost). The video stays as it is. Videos already made from it aren't changed: export again afterward.", ok: "Find them again" });
       if (!ok) return;
       setMsg("");
       let url = null;
       try {
-        setBusy("Step 1 of 3 · Getting the video from Google Drive… 0%");
-        url = await window.BullpenCut.fetchVideo(video.files[0], (f) => setBusy(`Step 1 of 3 · Getting the video from Google Drive… ${Math.round(f * 100)}%`));
-        setBusy("Step 2 of 3 · Finding the pitches… 0%");
-        const scan = await scanVideo(url, (p) => setBusy(`Step 2 of 3 · Finding the pitches… ${Math.round(p * 100)}%`));
+        const getting = `Step 1 of ${steps} · Getting the saved video`;
+        setBusy(`${getting}… 0%`);
+        url = await window.BullpenCut.fetchVideo(video.files[0], (f) => setBusy(`${getting}… ${Math.round(f * 100)}%`));
+        const finding = `Step 2 of ${steps} · ${pre ? "Finding the cuts" : "Finding the pitches"}`;
+        setBusy(`${finding}… 0%`);
+        const scan = await scanVideo(url, (p) => setBusy(`${finding}… ${Math.round(p * 100)}%`));
+        if (pre) {
+          const sp = window.BullpenCut.splitPreCut(scan, nos.length);
+          const { clips, spare } = window.BullpenCut.clipsOfSegs(session, sp.segs);
+          onSave({ ...video, clips, spare, cut: "pre" });
+          setForm("pre");
+          setMsg(`Split at its cuts: ${sp.segs.length} clip${sp.segs.length === 1 ? "" : "s"} for ${nos.length} pitches${spare.length ? ` (${spare.length} more than the pitches: kept as spares)` : sp.segs.length < nos.length ? ` (${nos.length - sp.segs.length} pitch${nos.length - sp.segs.length === 1 ? " has" : "es have"} no clip)` : ""}. Check them in Match clips to pitches.`);
+          return;
+        }
         const thrown = (session.pitches || []).slice().sort((a, b) => a.no - b.no);
         setBusy("Step 3 of 3 · Finding each release… 0%");
         const cued = await cueClips(url, scan, thrown, { onProgress: (p) => setBusy(`Step 3 of 3 · Finding each release… ${Math.round(p * 100)}%`) });
         const { clips, spare } = window.BullpenCut.clipsOfSegs(session, cued.segs);
-        onSave({ ...video, clips, spare });
+        onSave({ ...video, clips, spare, cut: "long" });
+        setForm("long");
         setMsg(`Found ${cued.segs.length} deliver${cued.segs.length === 1 ? "y" : "ies"} for ${nos.length} pitches${spare.length ? ` (${spare.length} more than the pitches: kept as spares)` : ""}. Check them in Match clips to pitches.`);
       } catch (err) { setMsg(err.message || String(err)); }
       finally { if (url && url.startsWith("blob:")) URL.revokeObjectURL(url); setBusy(""); }
@@ -194,19 +208,29 @@
       <div className="bp-video-bar no-print">
         <span className="bp-video-label"><CamIcon /> {video ? `${(CAMERAS.find((c) => c[0] === (video.camera || "edgertronic")) || CAMERAS[0])[1]} video` : "Video"}</span>
         {video
-          ? <span className="timestamp-note">{video.files.length === 1 && nos.length > 1 ? (video.camera === "phone" ? "One video, split at each delivery" : "One video, split at its cuts") : `${video.files.length} clip${video.files.length === 1 ? "" : "s"}`} · {matched} of {nos.length} pitches have a clip</span>
-          : !plan && !busy && <span className="timestamp-note">Add the clips (one per pitch) or one long video, and each pitch gets its own. A phone left recording the whole bullpen is split at each delivery. To make a video without uploading (any size), choose the file, then Export without uploading.</span>}
+          ? <span className="timestamp-note">{video.files.length === 1 && nos.length > 1 && video.cut !== "each" ? (isLongForm(video) ? "One long video, split at each delivery" : "One pre-cut video, split at its cuts") : `${video.files.length} clip${video.files.length === 1 ? "" : "s"}`} · {matched} of {nos.length} pitches have a clip</span>
+          : !plan && !busy && <span className="timestamp-note">Pick Pre-cut for a video already edited down to the pitches (split where it cuts from one to the next), or Long-form for one recording of the whole bullpen (the pitch finder finds each delivery). Individual clips: one file per pitch, onto the pitch you pick (one at a time, or several in order). To make a video without uploading (any size), choose the file, then Export without uploading.</span>}
         {!plan && !busy && (
-          <select className="bp-tag" value={camera} aria-label="Which camera" title="Which camera filmed it: an Edgertronic video is split at its cuts, a phone's at each delivery" onChange={(e) => setCamera(e.target.value)}>
+          <select className="bp-tag" value={camera} aria-label="Which camera" title="Which camera filmed it (an Edgertronic video can show the ball's spin in the exported video)" onChange={(e) => { const v = e.target.value; setCamera(v); if (!video) setForm((f) => (f === "each" ? f : v === "phone" ? "long" : "pre")); }}>
             {CAMERAS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         )}
-        {!plan && !busy && <button type="button" className="btn btn-secondary" onClick={() => fileRef.current && fileRef.current.click()}>{video ? "Replace video" : "Add video"}</button>}
+        {!plan && !busy && (
+          <select className="bp-tag" value={form} aria-label="Pre-cut or long-form" title="Pre-cut: already edited down to the pitches, split where it cuts from one to the next. Long-form: the whole bullpen in one recording, each pitch found by the pitch finder." onChange={(e) => setForm(e.target.value)}>
+            {FORMS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        )}
+        {!plan && !busy && <button type="button" className="btn btn-secondary" onClick={() => fileRef.current && fileRef.current.click()}>{form === "each" ? "Add clips" : video ? "Replace video" : "Add video"}</button>}
         {video && !plan && !busy && window.VideoExport && <button type="button" className="btn btn-primary" title="Make an MP4 of the pitches with their TrackMan numbers beside them, to download" onClick={() => setExporting(true)}>Export video</button>}
         {video && !plan && !busy && <button type="button" className="btn btn-small-grey" onClick={drop}>Remove video</button>}
-        {video && video.files.length === 1 && nos.length > 1 && !plan && !busy && <button type="button" className="btn btn-secondary" title="The clips beside the pitches, to move, delete or put gaps in, with undo" onClick={() => setMatching(true)}>Match clips to pitches</button>}
+        {video && video.files.length === 1 && video.cut !== "each" && nos.length > 1 && !plan && !busy && <button type="button" className="btn btn-secondary" title="The clips beside the pitches, to move, delete or put gaps in, with undo" onClick={() => setMatching(true)}>Match clips to pitches</button>}
         {video && !plan && !busy && (video.made || []).some((m) => m.link) && <span className="timestamp-note">Made: {(video.made || []).filter((m) => m.link).map((m, i) => <React.Fragment key={m.drive || i}>{i ? " · " : ""}<a href={m.link} target="_blank" rel="noopener">{m.layout === "vertical" ? "vertical" : "horizontal"} video</a></React.Fragment>)} (in Drive)</span>}
-        {video && !plan && !busy && video.camera === "phone" && video.files.length === 1 && video.files[0].drive && nos.length > 1 && <button type="button" className="btn btn-secondary" title="Read the saved video again to find each delivery (it cut moments that weren't pitches, or missed some), and replace the clips" onClick={recut}>Find the pitches again</button>}
+        {video && !plan && !busy && video.cut !== "each" && video.files.length === 1 && (video.files[0].drive || video.files[0].path) && nos.length > 1 && (isLongForm(video)
+          ? <React.Fragment>
+            <button type="button" className="btn btn-secondary" title="Read the saved video again to find each delivery (it cut moments that weren't pitches, or missed some), and replace the clips" onClick={() => recut("long")}>Find the pitches again</button>
+            <button type="button" className="btn btn-secondary" title="The video was already edited down to the pitches: split it where it cuts from one to the next instead, and replace the clips" onClick={() => recut("pre")}>It's pre-cut: split at its cuts</button>
+          </React.Fragment>
+          : <button type="button" className="btn btn-small-grey" title="The video is one recording of the whole bullpen: find each delivery with the pitch finder instead, and replace the clips" onClick={() => recut("long")}>It's long-form: find the pitches</button>)}
         {video && !plan && !busy && video.files.some((f) => f.drive) && <button type="button" className="btn btn-small-grey" title="His folder in Google Drive: the bullpen video, the videos made from it and his other exports. Every DST coach can open it." onClick={openDrive}>Open in Google Drive</button>}
         {exporting && <ExportDialog session={session} athlete={athlete} onMade={(made) => onSave({ ...video, made })} onClose={() => setExporting(false)} />}
         {matching && <ClipMatcher session={session} onRetag={onRetag} onSave={(clips, spare) => { onSave({ ...video, clips, spare }); setMsg(`Matching saved: ${Object.keys(clips).length} of ${nos.length} pitches have a clip${spare.length ? `, ${spare.length} spare clip${spare.length === 1 ? "" : "s"} with no pitch` : ""}.`); }} onClose={() => setMatching(false)} />}
@@ -215,7 +239,20 @@
         {msg && !busy && <span className="assess-row-note" role="status">{msg}</span>}
         {plan && !busy && (
           <div className="bp-video-plan">
-            {plan.kind === "many" ? (
+            {plan.kind === "each" ? (
+              <React.Fragment>
+                <p>
+                  <b>{plan.files.length === 1 ? plan.files[0].name : `${plan.files.length} clips`}</b> ({mb(plan.files.reduce((n, f) => n + f.size, 0))}) onto pitch
+                  {" "}<select className="bp-tag" value={plan.from} aria-label="The pitch it's for" onChange={(e) => setPlan({ ...plan, from: Number(e.target.value) })}>
+                    {nos.map((n) => { const p = (session.pitches || []).find((q) => q.no === n) || {}; return <option key={n} value={n}>{`#${n}${p.type ? ` ${p.type}` : ""}${p.speed != null ? ` · ${Number(p.speed).toFixed(1)}` : ""}${video && video.clips && video.clips[n] ? " (has a clip)" : ""}`}</option>; })}
+                  </select>
+                  {plan.files.length > 1 ? " onward, one pitch each in order by file name." : "."}
+                  {eachNos().some((n) => video && video.clips && video.clips[n]) && <span className="bp-video-warn"> {eachNos().filter((n) => video.clips[n]).map((n) => `#${n}`).join(", ")} already {eachNos().filter((n) => video.clips[n]).length === 1 ? "has a clip: it's" : "have clips: they're"} replaced.</span>}
+                  {eachNos().length < plan.files.length && <span className="bp-video-warn"> Only {eachNos().length} pitch{eachNos().length === 1 ? " is" : "es are"} left from there, so the last {plan.files.length - eachNos().length} file{plan.files.length - eachNos().length === 1 ? " isn't" : "s aren't"} added.</span>}
+                </p>
+                {plan.files.length > 1 && <p className="timestamp-note">{plan.files.slice(0, eachNos().length).map((f, i) => `#${eachNos()[i]} ← ${f.name}`).join(" · ")}</p>}
+              </React.Fragment>
+            ) : plan.kind === "many" ? (
               <p>
                 <b>{plan.files.length} clip{plan.files.length === 1 ? "" : "s"} for {nos.length} pitch{nos.length === 1 ? "" : "es"}</b>, matched in order by file name ({plan.files[0].name}{plan.files.length > 1 ? ` to ${plan.files[plan.files.length - 1].name}` : ""}; {mb(plan.files.reduce((n, f) => n + f.size, 0))}).
                 {plan.files.length !== nos.length && <span className="bp-video-warn"> The counts don't match: the first {Math.min(plan.files.length, nos.length)} pitches get a clip{plan.files.length > nos.length ? " and the extra clips go unused" : ""}. If one was missed, move clips from the player afterward.</span>}
@@ -226,7 +263,7 @@
                   <b>{plan.file.name}</b> ({mb(plan.file.size)}, {Math.round(plan.scan.dur)} s): split into
                   {" "}<input type="number" className="bp-video-n" min={1} max={300} value={plan.n} aria-label="Clips in the video" onChange={(e) => setPlan({ ...plan, n: Math.max(1, Math.min(300, Number(e.target.value) || 1)) })} />{" "}
                   clips for {nos.length} pitches.
-                  {camera === "phone"
+                  {long
                     ? <span className="bp-video-warn"> {split === plan.cued ? `Each pitch runs from 1.2 s before its release to 1.5 s after (${split.segs.filter((s) => s.found).length} found from the release${split.segs.some((s) => !s.found) ? ", the rest around the motion" : ""})` : "Each pitch is found by the motion of the delivery (2.5 s before it to 1.5 s after)"}{split.seems < plan.n ? `, and only ${split.seems} were found` : ""}: check a few after it's added, and move clips from the player if one is off.</span>
                     : <React.Fragment>
                       {split.seems !== plan.n && <span className="bp-video-warn"> The video looks like it has about {split.seems} clips. <button type="button" className="bp-link" onClick={() => setPlan({ ...plan, n: split.seems })}>Use {split.seems}</button></span>}

@@ -906,5 +906,54 @@
     (segs || []).forEach((s, i) => { if (i < nos.length) clips[nos[i]] = at(s); else spare.push(at(s)); });
     return { clips, spare };
   }
-  window.BullpenCut = { matchClips, clipsOfSegs, upload, saveMade, removeFiles, linkOf, fetchVideo, useDrive, shareLink, driveUpload, driveFolder, scanVideo, splitByMotion, cueClips, shiftClips, pitchSegment, colorOf, fmtDay, flightOf, mb };
+
+  // ---- a pre-cut video: clips already edited together, one per pitch, so it's split where the picture jumps ----
+  // the n - 1 biggest jumps, no two too close together, as n stretches of the video. Each stretch starts on the first
+  // frame seen after its cut and ends on the last one seen before the next, so no pitch shows a flash of another.
+  // `clear` is how much the weakest cut taken stands out from the strongest one left out (under ~2: check them).
+  // A jump is scored against the frames around it (how many times the usual change there), since slow-motion
+  // footage of one pitcher against one background can have cuts that are small in themselves but sudden.
+  function splitAt(scan, n) {
+    const { frames, dur } = scan;
+    const minGap = Math.max(1, (dur / Math.max(1, n)) * 0.4);
+    const around = (i) => {
+      const xs = [];
+      for (let k = i - 6; k <= i + 6; k++) if (k !== i && k > 0 && k < frames.length) xs.push(frames[k].d);
+      xs.sort((a, b) => a - b);
+      return xs.length ? xs[Math.floor(xs.length / 2)] : 0;
+    };
+    const peaks = frames.map((f, i) => ({ i, t: f.t, d: f.d, s: f.d / (around(i) + 0.5) }))
+      .filter((p) => p.i > 0 && p.d >= frames[p.i - 1].d && p.d >= (frames[p.i + 1] ? frames[p.i + 1].d : 0) && p.t >= minGap && p.t <= dur - minGap)
+      .sort((a, b) => b.s - a.s);
+    const far = (list, p) => list.every((c) => Math.abs(c.t - p.t) >= minGap);
+    const cuts = [];
+    for (const p of peaks) {
+      if (cuts.length >= n - 1) break;
+      if (far(cuts, p)) cuts.push(p);
+    }
+    const left = peaks.find((p) => !cuts.includes(p) && far(cuts, p));
+    const weakest = cuts.length ? Math.min(...cuts.map((c) => c.s)) : 0;
+    cuts.sort((a, b) => a.t - b.t);
+    const segs = [];
+    let start = 0;
+    cuts.forEach((c) => { segs.push({ start, end: frames[c.i - 1].t }); start = c.t; });
+    segs.push({ start, end: dur });
+    // how many clips the video itself seems to have: jumps many times the change around them
+    const big = [];
+    peaks.forEach((p) => { if (p.s > 5 && p.d > 2 && far(big, p)) big.push(p); });
+    return { segs, clear: left && left.s > 0 ? weakest / left.s : 99, seems: big.length + 1 };
+  }
+  // A pre-cut video onto a report of n pitches: split at its cuts. The video's own count of clear cuts is used when it's
+  // close to the report's (a clip left out, or one extra: the spare goes to the matching instead of two clips being run
+  // together); otherwise the report's count, the n - 1 biggest jumps. { segs, seems, clear, n } (n: the clips made)
+  function splitPreCut(scan, n) {
+    const first = splitAt(scan, n);
+    const near = first.seems > 1 && first.seems !== n && Math.abs(first.seems - n) <= Math.max(2, Math.round(n / 4));
+    const out = near ? { ...splitAt(scan, first.seems), seems: first.seems } : first;
+    return { ...out, n: out.segs.length };
+  }
+  // whether a bullpen's video is one long recording (each pitch found by the pitch finder) rather than pre-cut clips.
+  // Saved since 12/2026 as video.cut ("long" or "pre"); before that a phone video was long and an Edgertronic one pre-cut.
+  const isLongForm = (v) => !!v && (v.cut ? v.cut === "long" : v.camera === "phone");
+  window.BullpenCut = { matchClips, clipsOfSegs, splitAt, splitPreCut, isLongForm, upload, saveMade, removeFiles, linkOf, fetchVideo, useDrive, shareLink, driveUpload, driveFolder, scanVideo, splitByMotion, cueClips, shiftClips, pitchSegment, colorOf, fmtDay, flightOf, mb };
 })();
