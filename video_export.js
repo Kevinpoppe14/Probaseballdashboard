@@ -228,18 +228,27 @@
   // An iPhone or iPad makes the video a frame at a time, as a computer does, and checks that it plays the result. If any
   // of that fails it records the video as it plays instead, the way it did before: that always gives a file, but one
   // that stutters wherever the phone falls behind. (An exercise clip, "plain", is still recorded.)
+  const how = new WeakMap(); // each iPhone video made: which way
   async function render(opts) {
     const cancelled = opts.cancelled || (() => false), onProgress = opts.onProgress || (() => {});
     if (!(appleTouch() && canRecord())) return renderWith(opts, false);
     if (!canEncode() || opts.layout === "plain") return renderWith(opts, true);
-    let lock = null; // the screen kept on: an iPhone that locks stops the work
+    let why = "", lock = null; // the screen kept on: an iPhone that locks stops the work
     try { if (navigator.wakeLock) lock = await navigator.wakeLock.request("screen"); } catch (e) { /* as it was */ }
     try {
-      try { return await renderWith(opts, false); } catch (e) {
+      // (for the phone test: which way it was made is said as it's made, and in the file's name)
+      try {
+        const out = await renderWith({ ...opts, onProgress: (text, f) => onProgress(text.replace("Making the video", "Making the video frame by frame"), f) }, false);
+        how.set(out, "frame-by-frame");
+        return out;
+      } catch (e) {
         if (cancelled() || (e && e.source)) throw e; // (the video itself won't open: recording it wouldn't either)
         console.warn("Video export: recording instead.", e);
+        why = (e && (e.message || e.name)) || "unknown";
       }
-      return await renderWith({ ...opts, onProgress: (text, f) => onProgress(text.replace("Making the video", "Recording the video instead"), f) }, true);
+      const out = await renderWith({ ...opts, onProgress: (text, f) => onProgress(text.replace("Making the video", `Recording the video instead (${why})`), f) }, true);
+      how.set(out, `recorded-${why.replace(/[^a-z0-9]+/gi, "_").slice(0, 60)}`);
+      return out;
     } finally { if (lock) lock.release().catch(() => {}); }
   }
 
@@ -500,7 +509,7 @@
     // a phone that couldn't share it has it in its downloads (an iPhone: Files › Downloads), not its photos
     return share ? "files" : "done";
   }
-  const fileName = (who, what, date, blob) => `${String(who || "athlete").replace(/[^a-z0-9]+/gi, "_")}-${what}${date ? `-${date}` : ""}.${/webm/.test((blob && blob.type) || "") ? "webm" : "mp4"}`;
+  const fileName = (who, what, date, blob) => `${String(who || "athlete").replace(/[^a-z0-9]+/gi, "_")}-${what}${date ? `-${date}` : ""}${blob && how.has(blob) ? `-${how.get(blob)}` : ""}.${/webm/.test((blob && blob.type) || "") ? "webm" : "mp4"}`;
   // (an iPad, or an iPhone asking for the desktop site, says it's a Mac: one with a touch screen is one of them)
   const isPhone = () => /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "") || (/Macintosh/.test(navigator.userAgent || "") && navigator.maxTouchPoints > 1);
   // the video in a tab of its own, to watch and save from there (Share › Save Video on an iPhone): from a tap
