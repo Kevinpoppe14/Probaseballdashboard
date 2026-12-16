@@ -14,7 +14,7 @@
 // every frame it shows is drawn: the video fitted into its area, `overlay` over it (a skeleton, say), and `panel` into
 // the panel. info is { k (which segment), t (seconds into the file), elapsed (seconds into the segment as it plays) }.
 // The MP4 is made with the browser's own encoder (WebCodecs, H.264); a browser without it records the canvas as it
-// plays instead (MP4 where it can, WebM otherwise).
+// plays instead (MP4 where it can, WebM otherwise), and so does an iPhone or iPad whose encoded file doesn't play.
 (function () {
   const MUXER = "https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js";
   const LOGO = "assets/dst-logo-light.png";
@@ -155,7 +155,7 @@
   // A video to read frames from. It goes on the page, out of sight (Safari on an iPhone or iPad won't load one that
   // isn't), and waits for its length, then its first frame (an iPhone doesn't load the picture until it's asked for).
   // Nothing here waits forever: a browser that doesn't answer gets an error, or the next step, instead of a hang.
-  async function openVideo(url) {
+  async function openVideo(url, wait = 45000) {
     const v = document.createElement("video");
     v.muted = true; v.defaultMuted = true; v.playsInline = true; v.preload = "auto"; v.crossOrigin = "anonymous"; // stored clips come from another origin: without this the frames couldn't be read back
     v.setAttribute("muted", ""); v.setAttribute("playsinline", "");
@@ -164,7 +164,7 @@
     v.src = url;
     try {
       await new Promise((ok, bad) => {
-        const timer = setTimeout(() => bad(new Error("A video took too long to open. Check the connection and try again.")), 45000);
+        const timer = setTimeout(() => bad(new Error("A video took too long to open. Check the connection and try again.")), wait);
         v.addEventListener("loadedmetadata", () => { clearTimeout(timer); ok(); }, { once: true });
         v.addEventListener("error", () => { clearTimeout(timer); bad(new Error("A video wouldn't open in this browser (it needs to be an MP4 or MOV it can play).")); }, { once: true });
       });
@@ -175,7 +175,7 @@
       }
       await seek(v, 0.01);
       return v;
-    } catch (e) { closeVideo(v); throw e; }
+    } catch (e) { closeVideo(v); e.source = true; throw e; }
   }
   const closeVideo = (v) => { try { v.pause(); v.removeAttribute("src"); v.load(); v.remove(); } catch (e) { /* gone */ } };
   // to time t, once the frame there is ready (or after a few seconds, whatever happens)
@@ -187,10 +187,66 @@
     v.currentTime = t;
   });
 
+  // the same, on an iPhone or iPad making its video a frame at a time: there "seeked" can come before the picture has
+  // changed, so the new picture is waited for too (briefly: a moment on the same frame has none to hand over). A seek
+  // that never lands is an error, not a frozen picture in the file.
+  const seekFrame = async (v, t, cancelled) => {
+    for (let tries = 0; tries < 2; tries++) {
+      const landed = await new Promise((ok) => {
+        let seeked = false, shown = !v.requestVideoFrameCallback, over = false, grace = null, cb = null;
+        const end = (how) => {
+          if (over) return;
+          over = true; clearTimeout(grace); clearTimeout(timer); clearInterval(watch); v.removeEventListener("seeked", onSeeked);
+          if (cb != null && !shown && v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(cb);
+          ok(how);
+        };
+        const check = () => { if (seeked && shown) end(true); };
+        const onSeeked = () => { seeked = true; grace = setTimeout(() => end(true), 150); check(); };
+        const timer = setTimeout(() => end(false), 15000);
+        const watch = setInterval(() => { if (cancelled()) end(true); }, 250);
+        if (!shown) cb = v.requestVideoFrameCallback(() => { shown = true; check(); });
+        v.addEventListener("seeked", onSeeked);
+        v.currentTime = t;
+      });
+      if (cancelled()) throw new Error("cancelled");
+      if (landed) return;
+    }
+    throw new Error("The video stopped loading. Check the connection and try again.");
+  };
+  // whether this device plays the file just made: it opens, runs its full length, and shows a picture partway in
+  async function plays(blob, seconds) {
+    const u = URL.createObjectURL(blob);
+    let v = null;
+    try {
+      v = await openVideo(u, 10000);
+      if (!v.videoWidth || Math.abs(v.duration - seconds) > 1) return false;
+      await seek(v, v.duration / 2);
+      return !v.error && !v.seeking && v.readyState >= 2;
+    } catch (e) { return false; } finally { if (v) closeVideo(v); URL.revokeObjectURL(u); }
+  }
+
+  // An iPhone or iPad makes the video a frame at a time, as a computer does, and checks that it plays the result. If any
+  // of that fails it records the video as it plays instead, the way it did before: that always gives a file, but one
+  // that stutters wherever the phone falls behind. (An exercise clip, "plain", is still recorded.)
+  async function render(opts) {
+    const cancelled = opts.cancelled || (() => false), onProgress = opts.onProgress || (() => {});
+    if (!(appleTouch() && canRecord())) return renderWith(opts, false);
+    if (!canEncode() || opts.layout === "plain") return renderWith(opts, true);
+    let lock = null; // the screen kept on: an iPhone that locks stops the work
+    try { if (navigator.wakeLock) lock = await navigator.wakeLock.request("screen"); } catch (e) { /* as it was */ }
+    try {
+      try { return await renderWith(opts, false); } catch (e) {
+        if (cancelled() || (e && e.source)) throw e; // (the video itself won't open: recording it wouldn't either)
+        console.warn("Video export: recording instead.", e);
+      }
+      return await renderWith({ ...opts, onProgress: (text, f) => onProgress(text.replace("Making the video", "Recording the video instead"), f) }, true);
+    } finally { if (lock) lock.release().catch(() => {}); }
+  }
+
   // layout "plain": the video alone at its own size (up to 1920 on its long side) with the logo in its corner, no panel
   // (an exercise library video, athlete.js); `audioFrom` (the original file) carries its sound across, for a single
   // segment played whole at its own speed
-  async function render({ layout = "horizontal", fill = false, title = null, segments, audioFrom = null, onProgress = () => {}, cancelled = () => false }) {
+  async function renderWith({ layout = "horizontal", fill = false, title = null, segments, audioFrom = null, onProgress = () => {}, cancelled = () => false }, record) {
     if (!supported()) throw new Error("This browser can't make videos. Use Chrome or Edge on a computer, or Chrome on Android, or a recent iPhone.");
     // How big: big enough that the video shows at its own resolution, not shrunk into its area (a 1080p Edgertronic clip
     // in the horizontal frame makes a 2560 x 1440 file, in the vertical one 4K), as far as this browser's encoder goes.
@@ -205,9 +261,10 @@
     const want = 1 / Math.min((fill ? Math.max : Math.min)(L.video.w / srcW, L.video.h / srcH), 1);
     // (on a phone, 1080p at a modest bitrate: a 4K bullpen ran to half a gigabyte, more than an iPhone will share to Photos)
     const small = isPhone();
-    // An iPhone or iPad records it instead (as its camera would, in real time): what its own Safari encodes with
-    // WebCodecs came out as a file the phone then wouldn't play.
-    const encode = canEncode() && !(appleTouch() && canRecord());
+    const encode = canEncode() && !record, apple = encode && appleTouch();
+    // On an iPhone or iPad, Baseline first: its frames come out in the order they're shown (the other profiles may hand
+    // them over out of order, which the MP4 maker refuses), and it's what the phone's own recordings use.
+    const CODECS = apple ? ["avc1.42e028", "avc1.420028", "avc1.4d0028", "avc1.640028"] : ["avc1.640033", "avc1.640028", "avc1.4d0033", "avc1.4d0028", "avc1.420033", "avc1.420028"];
     const SCALES = L.plain || small ? [1] : [1, 4 / 3, 2];
     let scale = SCALES.find((s) => s >= want - 0.01) || SCALES[SCALES.length - 1], cfg = null;
     const bitrateAt = (s) => Math.round((L.plain ? 8_000_000 : small ? 8_000_000 : 16_000_000) * ((L.W * s * L.H * s) / (1920 * 1080)));
@@ -218,7 +275,7 @@
     const turned = !L.plain && L.H > L.W;
     if (encode) {
       for (const s of SCALES.filter((x) => x <= scale).reverse()) {
-        for (const codec of ["avc1.640033", "avc1.640028", "avc1.4d0033", "avc1.4d0028", "avc1.420033", "avc1.420028"]) {
+        for (const codec of CODECS) {
           const w = Math.round(L.W * s), h = Math.round(L.H * s);
           const c = { codec, width: turned ? h : w, height: turned ? w : h, bitrate: bitrateAt(s), framerate: FPS, avc: { format: "avc" } }; // (avc: the form an MP4 file holds)
           try { if ((await VideoEncoder.isConfigSupported(c)).supported) { cfg = c; break; } } catch (e) { /* try the next */ }
@@ -344,11 +401,16 @@
             onProgress(segments.length > 1 ? `Making the video: ${k + 1} of ${segments.length}` : "Making the video", Math.min(1, (done + info.elapsed) / total));
           };
           if (realTime) hold(true); // (resumed once the clip is playing)
-          await seek(v, start);
+          if (apple) await seekFrame(v, start + 0.002, cancelled); else await seek(v, start);
           await drawAt(start);
           // stepped through, a frame of the output at a time, from `from` on: sure, but slower (each one a seek)
           const stepFrom = async (from) => { for (let t = from + rate / FPS; t < end; t += rate / FPS) { if (cancelled()) throw new Error("cancelled"); await seek(v, t); await drawAt(t); } };
-          if (v.requestVideoFrameCallback && !realTime && document.visibilityState === "visible") {
+          if (apple) {
+            // an iPhone can't be counted on to hand over every frame as it plays: each is asked for (a hair past its
+            // start, so rounding never lands on the one before)
+            const n = Math.ceil(((end - start) / rate) * FPS - 1e-6);
+            for (let i = 1; i < n; i++) { const t = start + (i * rate) / FPS; await seekFrame(v, Math.min(t + 0.002, end), cancelled); await drawAt(t); }
+          } else if (v.requestVideoFrameCallback && !realTime && document.visibilityState === "visible") {
             // played, each frame it shows drawn as it comes (paused while the encoder catches up; the timing comes from the
             // file's own clock, so the playback speed doesn't matter). A browser window that's hidden or behind another
             // one stops handing over frames: then the rest is stepped through instead.
@@ -406,7 +468,9 @@
       if (open) { closeVideo(open.v); open = null; }
       await emit(tOut); // the last frame held to the end
       onProgress("Finishing…", 1);
-      return await finish();
+      const made = await finish();
+      if (apple && !(await plays(made, tOut))) throw new Error("This device can't play the video it made.");
+      return made;
     } catch (e) { if (open) closeVideo(open.v); abort(); throw e; }
   }
 
