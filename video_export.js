@@ -384,6 +384,10 @@
             // played, each frame it shows drawn as it comes (paused while the encoder catches up; the timing comes from the
             // file's own clock, so the playback speed doesn't matter). A browser window that's hidden or behind another
             // one stops handing over frames: then the rest is stepped through instead.
+            // (played at half speed: a 4K 60 fps phone video played at full speed was more than a computer could decode, and the
+            // frames it skipped showed as hitches. A frame skipped anyway is filled in, stepped to exactly.)
+            v.playbackRate = 0.5;
+            let gapMin = Infinity; // the source's own frame spacing, the smallest step seen (a 60 fps video's 1/60 s)
             const left = await new Promise((ok, bad) => {
               let over = false, prev = start, heard = Date.now(), drawing = false;
               // Cancel answered at once, and a video that stops handing over frames (4 s with none) stepped through instead
@@ -399,10 +403,20 @@
                 if (cancelled()) { over = true; clearInterval(watch); v.pause(); bad(new Error("cancelled")); return; }
                 const t = meta.mediaTime;
                 if (t >= end - 1e-3) { stop(null); return; }
-                if (t - prev > 3 / FPS) { stop(prev); return; } // frames being skipped
+                if (t - prev > 0.5) { stop(prev); return; } // far behind (a stall): stepped through from where it got to
                 v.pause();
                 drawing = true;
-                try { await drawAt(t); } catch (e) { over = true; clearInterval(watch); bad(e); return; } finally { drawing = false; heard = Date.now(); }
+                try {
+                  const gap = t - prev;
+                  if (gap > 1e-4 && prev > start + 1e-4) gapMin = Math.min(gapMin, gap);
+                  // frames skipped between the last one drawn and this: each output frame's moment there stepped to and drawn
+                  const step = Math.max(rate / FPS, Number.isFinite(gapMin) ? gapMin : 0);
+                  if (gap > step * 1.5) {
+                    for (let tm = prev + step; tm < t - step / 2; tm += step) { if (cancelled()) throw new Error("cancelled"); await seek(v, tm); await drawAt(tm); }
+                    await seek(v, t);
+                  }
+                  await drawAt(t);
+                } catch (e) { over = true; clearInterval(watch); bad(e); return; } finally { drawing = false; heard = Date.now(); }
                 prev = t;
                 if (over) return;
                 v.requestVideoFrameCallback(onFrame);
