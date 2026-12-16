@@ -190,8 +190,42 @@
   // layout "plain": the video alone at its own size (up to 1920 on its long side) with the logo in its corner, no panel
   // (an exercise library video, athlete.js); `audioFrom` (the original file) carries its sound across, for a single
   // segment played whole at its own speed
-  async function render({ layout = "horizontal", fill = false, title = null, segments, audioFrom = null, onProgress = () => {}, cancelled = () => false }) {
+  // An iPhone or iPad made the video by recording it as it played (MediaRecorder, in real time) after a WebCodecs file
+  // of 11/2026 wouldn't play on the phone (fixed in the same change: the encoder now gives the MP4 form). Recorded in
+  // real time, a phone that fell behind dropped and froze frames (about 16 a second, pauses of a quarter second) and its
+  // encoder started blurry, the first seconds worst. So a phone now makes it frame by frame as a computer does, then
+  // checks the file plays here; if it doesn't, it's made again the old way, and that phone keeps to the old way after.
+  const RECORD_KEY = "veRecordOnly";
+  async function playable(blob) {
+    const url = URL.createObjectURL(blob);
+    let v = null;
+    try {
+      v = await openVideo(url);
+      if (!(v.videoWidth > 0) || !(v.duration > 0.5)) return false;
+      await seek(v, Math.max(0.1, Math.min(v.duration - 0.2, v.duration / 2)));
+      if (v.readyState < 2) return false;
+      const c = document.createElement("canvas"); c.width = 32; c.height = 32;
+      const g = c.getContext("2d", { willReadFrequently: true });
+      g.drawImage(v, 0, 0, 32, 32);
+      const d = g.getImageData(0, 0, 32, 32).data;
+      let lit = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) lit++;
+      return lit > 8; // a picture, not a blank (a file the phone can't decode draws nothing)
+    } catch (e) { return false; } finally { if (v) closeVideo(v); URL.revokeObjectURL(url); }
+  }
+  async function render(opts) {
     if (!supported()) throw new Error("This browser can't make videos. Use Chrome or Edge on a computer, or Chrome on Android, or a recent iPhone.");
+    let recordOnly = false; try { recordOnly = localStorage.getItem(RECORD_KEY) === "1"; } catch (e) { /* not kept */ }
+    if (!(appleTouch() && canEncode() && canRecord())) return renderWith(opts, canEncode());
+    if (recordOnly) return renderWith(opts, false);
+    let blob = null;
+    try { blob = await renderWith(opts, true); }
+    catch (e) { if ((e && e.message) === "cancelled" || (opts.cancelled && opts.cancelled())) throw e; blob = null; } // (its encoder refused: the other way)
+    if (blob && await playable(blob)) return blob;
+    if (blob) try { localStorage.setItem(RECORD_KEY, "1"); } catch (e) { /* not kept */ } // (made, but it won't play here)
+    (opts.onProgress || (() => {}))("Making the video again, this phone's other way", 0);
+    return renderWith(opts, false);
+  }
+  async function renderWith({ layout = "horizontal", fill = false, title = null, segments, audioFrom = null, onProgress = () => {}, cancelled = () => false }, encode) {
     // How big: big enough that the video shows at its own resolution, not shrunk into its area (a 1080p Edgertronic clip
     // in the horizontal frame makes a 2560 x 1440 file, in the vertical one 4K), as far as this browser's encoder goes.
     // Everything is laid out in the layout's own units (1920 x 1080 or 1080 x 1920) and drawn scaled up.
@@ -205,9 +239,7 @@
     const want = 1 / Math.min((fill ? Math.max : Math.min)(L.video.w / srcW, L.video.h / srcH), 1);
     // (on a phone, 1080p at a modest bitrate: a 4K bullpen ran to half a gigabyte, more than an iPhone will share to Photos)
     const small = isPhone();
-    // An iPhone or iPad records it instead (as its camera would, in real time): what its own Safari encodes with
-    // WebCodecs came out as a file the phone then wouldn't play.
-    const encode = canEncode() && !(appleTouch() && canRecord());
+    // (encode: frame by frame with WebCodecs; otherwise recorded as it plays, in real time: see render)
     const SCALES = L.plain || small ? [1] : [1, 4 / 3, 2];
     let scale = SCALES.find((s) => s >= want - 0.01) || SCALES[SCALES.length - 1], cfg = null;
     const bitrateAt = (s) => Math.round((L.plain ? 8_000_000 : small ? 8_000_000 : 16_000_000) * ((L.W * s * L.H * s) / (1920 * 1080)));
