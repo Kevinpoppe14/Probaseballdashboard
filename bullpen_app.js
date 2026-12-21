@@ -7,7 +7,8 @@
 // video into Google Drive (shared by link) and the clips onto the bullpen, so they play on the dashboard too. Then for
 // each: Check the clips (the clips beside the pitches, to move, delete or put gaps in, saved as they change), Make the
 // video (the MP4 of the pitches with their TrackMan numbers, video_export.js, from the video on this device), and
-// Email the report (bullpen_pdf.js, with the video's link). "Make every video" queues every video still to be made.
+// Email the report (bullpen_pdf.js, with the video's link). A video made here is emailed to its pitcher by itself (its
+// link, bullpen_cut.js emailMade) when his email is on file, unless "Email each pitcher" is unticked. "Make every video" queues every video still to be made.
 // It runs while the page is open: on a phone, with the screen on and the page in front.
 //   window.BullpenApp.open({ overlay, close })   the phone app: its sheet layer and its close
 //   window.BullpenApp.mountQueue(box)            the dashboard (AthleteStore holds its data)
@@ -104,7 +105,7 @@
     const entries = []; // each pitcher's: see blank()
     // where it was when the page last went away mid-step (Safari reloading a page that ran out of memory), within the hour
     let reloaded = (() => { try { const r = JSON.parse(localStorage.getItem("bpaLastStep") || "null"); localStorage.removeItem("bpaLastStep"); return r && Date.now() - r.at < 3600000 ? r : null; } catch (err) { return null; } })();
-    const exp = { layout: window.VideoExport && window.VideoExport.isPhone() ? "vertical" : "horizontal", title: true, plot: true, rate: 1, auto: false };
+    const exp = { layout: window.VideoExport && window.VideoExport.isPhone() ? "vertical" : "horizontal", title: true, plot: true, rate: 1, auto: false, mail: true };
     const blank = () => ({
       id: uid(), p: null, sessions: null, session: null, fresh: false, file: null, url: null, scan: null, cut: null, clips: null,
       stage: "", f: 0, err: "", uploaded: false, link: "", wantVideo: false, made: null, open: "", mail: null, cancel: false,
@@ -197,6 +198,7 @@
             [["vertical", "Vertical (phone)"], ["horizontal", "Horizontal (TV)"]].map(([k, t]) => el("button", { type: "button", class: `bpa-btn${exp.layout === k ? " on" : ""}`, "aria-pressed": exp.layout === k ? "true" : "false", onclick: () => { exp.layout = k; render(); } }, t))),
           el("div", { class: "bpa-row" }, el("b", null, "Show"), toggle("Title card", exp.title, (on) => { exp.title = on; }), toggle("Movement plot", exp.plot, (on) => { exp.plot = on; }),
             el("select", { "aria-label": "Speed", onchange: (ev) => { exp.rate = Number(ev.target.value); } }, [[1, "Speed as filmed"], [0.5, "½ speed"], [0.25, "¼ speed"]].map(([v, t]) => el("option", { value: v, selected: exp.rate === v }, t)))),
+          el("div", { class: "bpa-row" }, el("b", null, "Email"), toggle("Email each pitcher the link when his video is made", exp.mail, (on) => { exp.mail = on; })),
           el("p", { class: "bpa-hint" }, `Each is every pitch with its TrackMan numbers, made on this ${VE.isPhone() ? "phone" : "computer"} from the video here, one at a time.${VE.isPhone() ? " Save video on each then puts it in Photos." : " Each goes to your downloads."}`),
           left.length ? el("button", { type: "button", class: "bpa-btn primary", onclick: () => { left.forEach((e) => { e.wantVideo = true; }); pump(); } }, `Make every video (${left.length})`) : null,
           redo.length ? el("button", { type: "button", class: "bpa-btn", onclick: () => { redo.forEach((e) => { e.made = null; e.wantVideo = true; }); pump(); render(); } }, `Make them again: ${exp.layout} (${redo.length})`) : null));
@@ -262,6 +264,8 @@
           (() => { const m = ((e.session.video && e.session.video.made) || []).find((x) => x.layout === (e.made ? e.made.layout : exp.layout)); return m && m.link ? el("a", { class: "bpa-btn bpa-a", href: m.link, target: "_blank", rel: "noopener" }, "In Drive") : null; })(),
           e.made && !e.wantVideo ? el("button", { type: "button", class: `bpa-btn${e.made.layout !== exp.layout ? " primary" : ""}`, title: "Make it again with the shape and options set below", onclick: () => { e.made = null; e.wantVideo = true; pump(); render(); } }, e.made.layout !== exp.layout ? `Make it again: ${exp.layout}` : "Make it again") : null,
           window.BullpenPdf ? el("button", { type: "button", class: `bpa-btn${e.open === "mail" ? " on" : ""}`, onclick: () => { e.open = e.open === "mail" ? "" : "mail"; if (!e.mail) e.mail = { to: e.p.email || "", body: window.BullpenPdf.mailText({ athlete: e.p, session: e.session, link: e.link }), msg: "", busy: false, sent: false }; render(); } }, "Email the report") : null));
+        if (!e.made && VE && VE.supported()) kids.push(el("p", { class: "bpa-hint" }, !BC().emailOf(e.p) ? `No email on file for ${e.p.name}, so the video won't be emailed.` : exp.mail ? `When the video is made, its link is emailed to ${BC().emailOf(e.p)}.` : "The video won't be emailed (turned off below)."));
+        if (e.made && e.mailed) kids.push(el("p", { class: e.mailed.ok ? "bpa-done" : "bpa-warn" }, e.mailed.msg));
         if (e.made) kids.push(el("p", { class: "bpa-done" }, e.made.tap ? `Video saved to ${e.savedTo || "Google Drive"} and his bullpen (${BC().mb(e.made.blob.size)}). For your Photos: tap Save to camera roll, then Save Video in the share sheet. No Save Video there? Tap Open it, then Share › Save Video.${e.made.said ? ` (The phone said: ${e.made.said})` : ""}` : e.made.files ? `Saved to ${e.savedTo || "Google Drive"} and his bullpen. On this phone it went to Files › Downloads instead of Photos: open it in Files, tap Share, then Save Video.` : `Video done and saved to ${e.savedTo || "Google Drive"} (on his bullpen too): ${e.made.name}, ${BC().mb(e.made.blob.size)}.`));
         if (e.open === "match") {
           // mounted once and kept (its undo history and player with it) however often the page is drawn again
@@ -423,10 +427,11 @@
       // phone's own save goes
       const where = (await BC().useDrive()) ? "Google Drive" : "the dashboard's storage";
       startStep(e, 5, `Saving the video to ${where}…`);
-      const madeList = await BC().saveMade(blob, name, e.p, e.session, exp.layout, progress(e, `Saving the video to ${where}…`));
+      const before = e.session, madeList = await BC().saveMade(blob, name, e.p, e.session, exp.layout, progress(e, `Saving the video to ${where}…`));
       e.session = { ...e.session, video: { ...e.session.video, made: madeList } };
       await data.save(e.session);
-      e.savedTo = where;
+      e.savedTo = where; e.mailed = null;
+      if (exp.mail && !e.cancel) { e.stage = "Emailing the link…"; paint(e); e.mailed = await BC().emailMade(e.p, before, madeList, live.length); }
       if (e.mail && !e.mail.sent) e.mail.body = window.BullpenPdf.mailText({ athlete: e.p, session: e.session, link: e.link });
       const how = await VE.download(blob, name, { share: VE.isPhone() });
       e.made = { blob, name, tap: how === "tap", files: how === "files", layout: exp.layout };

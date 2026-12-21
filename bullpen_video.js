@@ -311,6 +311,8 @@
     const [plot, setPlot] = useState(true);
     const [title, setTitle] = useState(true);
     const [fill, setFill] = useState(false);
+    const mailTo = window.BullpenCut.emailOf(athlete);
+    const [mail, setMail] = useState(true); // emailed to him by itself once it's saved, when his email is on file
     // a tall video (a phone held upright) suits the vertical shape: start there unless it's been picked
     const picked = useRef(false);
     useEffect(() => {
@@ -348,17 +350,22 @@
         });
         const name = VE.fileName(athlete.name, `bullpen-${layout}`, session.date, blob);
         // kept in his Drive folder (shared by link) and on his bullpen first, however the download or phone save goes
-        let savedTo = "";
+        let savedTo = "", mailed = null;
         if (onMade && window.BullpenCut) {
           const where = (await useDrive()) ? "Google Drive" : "the dashboard's storage";
           setBusy({ text: `Saving the video to ${where}…`, f: 0 });
-          onMade(await window.BullpenCut.saveMade(blob, name, athlete, session, layout, (f) => setBusy({ text: `Saving the video to ${where}…`, f })));
+          const madeList = await window.BullpenCut.saveMade(blob, name, athlete, session, layout, (f) => setBusy({ text: `Saving the video to ${where}…`, f }));
+          onMade(madeList);
           savedTo = where;
+          if (mail && !stop.current) {
+            setBusy({ text: "Emailing the link…", f: 1 });
+            mailed = await window.BullpenCut.emailMade(athlete, session, madeList, chosen.length);
+          }
         }
         setBusy(null);
         // (a phone that won't open its share sheet this long after the tap gets a Save video button instead)
         const how = await VE.download(blob, name, { share: VE.isPhone() });
-        setMade({ blob, name, tap: how === "tap", files: how === "files", savedTo });
+        setMade({ blob, name, tap: how === "tap", files: how === "files", savedTo, mailed });
       } catch (e) {
         setBusy(null);
         if ((e && e.message) !== "cancelled") setErr((e && e.message) || String(e));
@@ -395,6 +402,11 @@
                   <option value={1}>Speed as filmed</option><option value={0.5}>½ speed</option><option value={0.25}>¼ speed</option>
                 </select>
               </div>
+              <div className="bp-export-row">
+                <b>Email</b>
+                {!onMade ? <span className="timestamp-note">Not emailed: this video is only downloaded, so it has no link to send.</span> : mailTo ? box(`Email the link to ${athlete.name} (${mailTo}) when it's done`, mail, setMail, "Sent by itself from your own address once the video is saved. Untick it for a video that's only for you.")
+                  : <span className="timestamp-note">No email on file for {athlete.name}, so it won't be emailed.</span>}
+              </div>
               <p className="timestamp-note">{chosen.length} pitch{chosen.length === 1 ? "" : "es"} with video. It's made on this {VE.isPhone() ? "phone" : "computer"} (about as long as the video runs, a little longer if this window is behind another; keep this tab open) then saved to his Drive folder (shared by link) and his bullpen, and goes to your {VE.isPhone() ? "phone (Save video)" : "downloads"}.</p>
               {busy ? (
                 <BusyCard text={busy.text} f={busy.f || 0} onCancel={() => { stop.current = true; }} />
@@ -406,6 +418,7 @@
                   {made && <span className="assess-row-note" role="status">{made.savedTo ? `Saved to ${made.savedTo} and his bullpen. ` : ""}{made.tap ? `Ready (${Math.max(1, Math.round(made.blob.size / 1048576))} MB): tap Save to camera roll, then Save Video in the share sheet to put it in Photos. No Save Video there? Tap Open it, then Share › Save Video.${made.said ? ` (The phone said: ${made.said})` : ""}` : made.files ? `It went to Files › Downloads instead of Photos: open it in Files, tap Share, then Save Video.` : `Done: ${made.name} (${Math.max(1, Math.round(made.blob.size / 1048576))} MB)`}</span>}
                 </div>
               )}
+              {!busy && made && made.mailed && <p className="assess-row-note" role="status" style={made.mailed.ok ? null : { color: "var(--danger)" }}>{made.mailed.msg}</p>}
               {err && <p className="assess-row-note" style={{ color: "var(--danger)" }}>{err}</p>}
             </div>
           )}

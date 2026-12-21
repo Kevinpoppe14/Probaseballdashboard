@@ -2,7 +2,7 @@
 // app (bullpen_app.js): keeping the video (Google Drive, or storage here), finding the pitches in one long video,
 // cutting each pitch's clip from 1.2 s before its release to 1.5 s after, and the video
 // export's panel for a pitch.
-//   window.BullpenCut = { matchClips, upload, saveMade, removeFiles, linkOf, fetchVideo, useDrive, shareLink, scanVideo, splitByMotion, cueClips, shiftClips,
+//   window.BullpenCut = { matchClips, upload, saveMade, emailMade, emailOf, removeFiles, linkOf, fetchVideo, useDrive, shareLink, scanVideo, splitByMotion, cueClips, shiftClips,
 //     pitchSegment, colorOf, fmtDay, flightOf }
 (function () {
   const BUCKET = "bullpen-videos";
@@ -118,6 +118,36 @@
     const old = before.filter((m) => m.layout === layout);
     if (old.length) removeFiles({ files: old });
     return [...before.filter((m) => m.layout !== layout), made];
+  }
+  // The athlete's email on file, or "" (none, or not an address)
+  const emailOf = (athlete) => { const t = String((athlete && athlete.email) || "").trim(); return /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(t) ? t : ""; };
+  // The video just made, emailed to the athlete: its link (a video is far too big to attach), from the coach's own
+  // address. `madeList` is what saveMade gave back (the new one last), `session` the bullpen as it was before it, `count`
+  // how many pitches are in it. The video is saved already, so this never throws: { ok, msg }, msg saying what happened.
+  async function emailMade(athlete, session, madeList, count) {
+    const made = (madeList || [])[(madeList || []).length - 1], to = emailOf(athlete), name = (athlete && athlete.name) || "this athlete";
+    if (!to) return { ok: false, msg: `Not emailed: there's no email on file for ${name}.` };
+    if (!made || !made.link) return { ok: false, msg: `Not emailed to ${name}: the video has no share link.` };
+    try {
+      const { data } = await sb().auth.getSession();
+      const token = data && data.session && data.session.access_token;
+      if (!token) throw new Error("you're not signed in");
+      const again = ((session.video && session.video.made) || []).some((m) => m.layout === made.layout); // (the one it replaces is gone, and its link with it)
+      const body = [
+        `Hi ${String(name).trim().split(/\s+/)[0]},`,
+        `Here's your bullpen video from ${fmtDay(session.date)}${session.facility ? ` at ${session.facility}` : ""}: ${count} pitch${count === 1 ? "" : "es"} with the TrackMan numbers.\n${made.link}`,
+        ...(again ? ["This is a new version. If you were sent an earlier one, use this link instead."] : []),
+        "If it says the video is still processing, give it a few minutes, or download it from that page to watch it now.",
+        "Dynamic Sports Training",
+      ].join("\n\n");
+      const res = await fetch("/api/send-athlete-email", {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ to, subject: `Your bullpen video · ${fmtDay(session.date)}`, body, kind: "bullpen-video", athleteName: name, tab: "Bullpens" }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.error || `the server said ${res.status}`);
+      return { ok: true, msg: `Emailed to ${to}.` };
+    } catch (e) { return { ok: false, msg: `The video is saved, but the email to ${to} didn't send: ${(e && e.message) || e}` }; }
   }
   async function upload(file, athlete, sessionId, onProgress) {
     if (await useDrive()) {
@@ -965,5 +995,5 @@
   // whether a bullpen's video is one long recording (each pitch found by the pitch finder) rather than pre-cut clips.
   // Saved since 12/2026 as video.cut ("long" or "pre"); before that a phone video was long and an Edgertronic one pre-cut.
   const isLongForm = (v) => !!v && (v.cut ? v.cut === "long" : v.camera === "phone");
-  window.BullpenCut = { matchClips, clipsOfSegs, splitAt, splitPreCut, isLongForm, upload, saveMade, removeFiles, linkOf, fetchVideo, useDrive, shareLink, driveUpload, driveFolder, scanVideo, splitByMotion, cueClips, shiftClips, pitchSegment, colorOf, fmtDay, flightOf, mb };
+  window.BullpenCut = { matchClips, clipsOfSegs, splitAt, splitPreCut, isLongForm, upload, saveMade, emailMade, emailOf, removeFiles, linkOf, fetchVideo, useDrive, shareLink, driveUpload, driveFolder, scanVideo, splitByMotion, cueClips, shiftClips, pitchSegment, colorOf, fmtDay, flightOf, mb };
 })();

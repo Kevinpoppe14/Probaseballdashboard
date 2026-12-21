@@ -7,6 +7,9 @@
 // authorized in the Workspace Admin Console (Security > API Controls > Domain-wide Delegation) to
 // impersonate any address in the domain for the gmail.send scope. That means no per-coach OAuth or
 // password is ever stored here — only the service account's own key (GMAIL_SERVICE_ACCOUNT_JSON).
+//
+// The one email here with no PDF is kind "bullpen-video": a message with the link to a bullpen video that was just
+// exported, sent by itself when the export is done (bullpen_cut.js, emailMade).
 
 const SUPABASE_URL = "https://avgfxwhxglftftmlydiz.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF2Z2Z4d2h4Z2xmdGZ0bWx5ZGl6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAxMTc3NzcsImV4cCI6MjEwNTY5Mzc3N30.-g6HIvyDfsCIiVt4fIhswKqhLNMY8jqSDFbAN2pOHYs";
@@ -38,6 +41,13 @@ async function getSignedInCoachEmail(bearerToken) {
 function buildMimeEmail({ from, to, cc, subject, bodyText, filename, pdfBase64 }) {
   const boundary = `dst_${Date.now()}_${Math.random().toString(36).slice(2)}`;
   const encodeHeader = (s) => `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
+  if (!pdfBase64) {
+    return [
+      `From: ${from}`, `To: ${to}`, ...(cc ? [`Cc: ${cc}`] : []), `Subject: ${encodeHeader(subject)}`,
+      "MIME-Version: 1.0", 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "",
+      Buffer.from(bodyText, "utf8").toString("base64").replace(/.{76}/g, "$&\r\n"), "",
+    ].join("\r\n");
+  }
   const lines = [
     `From: ${from}`,
     `To: ${to}`,
@@ -130,7 +140,7 @@ module.exports = async (req, res) => {
     res.status(400).json({ error: "subject and body are required" });
     return;
   }
-  if (!pdfBase64) {
+  if (!pdfBase64 && kind !== "bullpen-video") {
     res.status(400).json({ error: "pdfBase64 is required" });
     return;
   }
