@@ -208,6 +208,8 @@
   // throwing program day by day (program_pdf.js buildProgramPdfByDay) when there is one ----
   const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   const light = (hex, f) => rgb(hex).map((c) => Math.round(c + (255 - c) * f));
+  // the PDF's built-in font has no ≤ or ≥ (they print as junk): "≤82 mph" prints as "max 82 mph"
+  const pdfText = (s) => String(s == null ? "" : s).replace(/≤\s*/g, "max ").replace(/≥\s*/g, "min ").replace(/✓/g, "+");
   function drawOverview(pdf, sum, name, subtitle) {
     const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight(), M = 28;
     const { weeks, loads } = sum;
@@ -225,15 +227,25 @@
     const labelW = 64, n = Math.max(1, weeks.length), per = Math.ceil(n / Math.ceil(n / 16)), colW = (W - 2 * M - labelW) / per, rowH = 17;
     for (let first = 0; first < weeks.length; first += per) {
       const span = weeks.slice(first, first + per);
-      room(rowH * 12 + 10);
+      room(rowH * 5 + 26 * 7 + 10);
+      // a cell's text wraps onto a second line (a size smaller if it still doesn't fit) rather than being cut off
       const cell = (cx, cy, w, text, opt) => {
-        const p = opt || {};
-        if (p.fill) { pdf.setFillColor(...p.fill); pdf.rect(cx, cy, w, rowH, "F"); }
-        pdf.setDrawColor(190); pdf.setLineWidth(0.5); pdf.rect(cx, cy, w, rowH, "S");
-        pdf.setTextColor(p.color != null ? p.color : 20); pdf.setFont("helvetica", p.bold ? "bold" : "normal"); pdf.setFontSize(p.fs || 7.5);
-        const t = pdf.splitTextToSize(String(text), w - 3)[0] || "";
-        pdf.text(t, p.left ? cx + 4 : cx + w / 2, cy + rowH / 2 + 2.6, { align: p.left ? "left" : "center" });
+        const p = opt || {}, h = p.h || rowH;
+        if (p.fill) { pdf.setFillColor(...p.fill); pdf.rect(cx, cy, w, h, "F"); }
+        pdf.setDrawColor(190); pdf.setLineWidth(0.5); pdf.rect(cx, cy, w, h, "S");
+        pdf.setTextColor(p.color != null ? p.color : 20); pdf.setFont("helvetica", p.bold ? "bold" : "normal");
+        let fs = p.fs || 7.5;
+        const fit = () => { pdf.setFontSize(fs); return pdf.splitTextToSize(pdfText(text), w - 4); };
+        const most = () => Math.max(1, Math.floor((h - 3) / (fs + 1.2)));
+        let lines = fit();
+        if (lines.length > most() && fs > 6.2) { fs -= 1; lines = fit(); }
+        lines = lines.slice(0, most());
+        const lh = fs + 1.2, top = cy + h / 2 - (lines.length * lh) / 2 + fs * 0.78;
+        lines.forEach((t, i) => pdf.text(t, p.left ? cx + 4 : cx + w / 2, top + i * lh, { align: p.left ? "left" : "center" }));
       };
+      // a band's day rows are taller when a day's text needs two lines (a speed cap, "LT + FG"...)
+      pdf.setFont("helvetica", "bold"); pdf.setFontSize(7.5);
+      const dayH = span.some((w) => (w.days || []).some((d) => pdf.getTextWidth(`${pdfText(label(d))} +000`) > colW - 4)) ? 26 : rowH;
       pdf.setDrawColor(190); pdf.setLineWidth(0.5); pdf.rect(M, y, labelW, rowH * 2, "S");
       span.forEach((w, k) => {
         const wi = first + k;
@@ -246,12 +258,12 @@
       });
       y += rowH * 2;
       DAYS.forEach((dn, di) => {
-        cell(M, y, labelW, dn.slice(0, 3), { bold: true, left: true });
+        cell(M, y, labelW, dn.slice(0, 3), { bold: true, left: true, h: dayH });
         span.forEach((w, k) => {
           const wi = first + k, d = w.days[di] || {}, a = sum.actualOf(wi, di);
-          cell(M + labelW + k * colW, y, colW, `${label(d)}${a != null ? ` ✓${Math.round(a)}` : ""}`.replace("✓", "+"), d.level ? { fill: light(LEVEL_COLORS[d.level], 0.15), bold: a != null } : { color: 150 });
+          cell(M + labelW + k * colW, y, colW, `${label(d)}${a != null ? ` ✓${Math.round(a)}` : ""}`.replace("✓", "+"), d.level ? { fill: light(LEVEL_COLORS[d.level], 0.15), bold: a != null, h: dayH } : { color: 150, h: dayH });
         });
-        y += rowH;
+        y += dayH;
       });
       const acrFill = (v) => (v == null ? null : light(ACR_COLORS[acrClass(v)], 0.1));
       [["Throws", (r) => `${round(r.throws)}${r.unknown ? "*" : ""}`, () => null], ["ACR (4-wk)", (r) => (r.acr == null ? "–" : r.acr.toFixed(2)), (r) => acrFill(r.acr)], ["ACR (EWMA)", (r) => (r.ewma == null ? "–" : r.ewma.toFixed(2)), (r) => acrFill(r.ewma)]].forEach(([lab, val, fill]) => {
