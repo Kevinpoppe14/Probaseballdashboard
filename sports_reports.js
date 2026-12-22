@@ -346,7 +346,7 @@
   // horizontal bars: rows [{ label, bars: [{ v, color, text }] }]
   function hbars({ w = 460, t, rows, xLabel, legend }) {
     const v = vals(rows.flatMap((r) => r.bars.map((b) => b.v)));
-    const per = Math.max(...rows.map((r) => r.bars.length), 1), rowH = per > 1 ? 30 : 22, L = 78, R = 112, T = (t ? 26 : 8) + (legend ? 14 : 0), B = 30;
+    const per = Math.max(...rows.map((r) => r.bars.length), 1), rowH = per > 1 ? 30 : 22, L = 70, R = 92, T = (t ? 26 : 8) + (legend ? 14 : 0), B = 30;
     const h = T + B + rows.length * rowH;
     if (!v.length) return empty(w, Math.max(h, 120), t);
     const tk = ticks(0, Math.max(...v) * 1.05, 5), mx = tk[tk.length - 1];
@@ -431,7 +431,7 @@ h2.sec{font-size:12.5px;font-weight:800;letter-spacing:.05em;text-transform:uppe
 .box{border:1px solid ${LINE};border-radius:7px;padding:10px;background:#fff;break-inside:avoid}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}.t55{grid-template-columns:1.25fr 1fr}
 table.t{width:100%;border-collapse:collapse;font-size:10.5px}table.t th{background:${INK};color:#fff;text-align:left;font-size:9px;letter-spacing:.06em;text-transform:uppercase;padding:6px 7px;font-weight:700}
 table.t.light th{background:#f1f1f1;color:${INK}}table.t td{padding:5px 7px;border-bottom:1px solid #eee;vertical-align:middle}table.t td.n,table.t th.n{text-align:right;white-space:nowrap}
-table.t tr.hi td{background:#fbf3f4}table.t td b{font-weight:800}
+table.t tr.hi td{background:#fbf3f4}table.t.tight{font-size:9.5px;table-layout:fixed}table.t.tight th{font-size:8px;padding:5px 4px;letter-spacing:.03em}table.t.tight td{padding:4px}table.t td b{font-weight:800}
 .pill{display:inline-block;padding:1px 6px;border-radius:3px;font-size:9px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;white-space:nowrap;margin-right:4px}
 .p-good{background:#e7f5ec;color:${GOOD}}.p-warn{background:#fdf1dc;color:${WARN}}.p-bad{background:#fde8e8;color:${BAD}}.p-info{background:#eaf0fb;color:${BLUE}}.p-red{background:#f6e6e8;color:${RED}}.p-none{background:#efefef;color:${DIM}}
 .pri{border:1px solid ${LINE};border-left:4px solid ${RED};border-radius:5px;padding:7px 10px;margin-bottom:7px;font-size:10.5px;line-height:1.4;background:#fcfcfc;break-inside:avoid}.pri b{display:block;font-size:11px;margin-bottom:2px}
@@ -663,7 +663,7 @@ table.t tr.hi td{background:#fbf3f4}table.t td b{font-weight:800}
     const dcol = (P) => { const z = dsiZone(P.dsi.v); return !z ? GRAY : z.k === "low" ? RED : z.k === "high" ? "#d97706" : INK; };
     html += `<div class="box two">${hbars({
       w: 380, t: "Roster maximal force (IMTP) & DSI status", xLabel: "IMTP iso peak force (N)",
-      rows: isoR.slice(0, 14).map((P) => ({ label: nm(P), bars: [{ v: P.iso, color: dcol(P), text: `${f(P.iso)} N${P.bwN ? ` (${f(P.iso / P.bwN, 2)}×)` : ""} | DSI ${f(P.dsi.v, 2)}` }] })),
+      rows: isoR.slice(0, 14).map((P) => ({ label: nm(P), bars: [{ v: P.iso, color: dcol(P), text: `${f(P.iso)} N · DSI ${f(P.dsi.v, 2)}` }] })),
       legend: [["DSI < 0.60", RED], ["0.60–0.80", INK], ["> 0.80", "#d97706"]],
     })}${scatter({
       w: 380, h: 260, t: `${n}-athlete elastic-reactive strategy map (mRSI vs. EUR)`, xr: [0.95, 1.35], yr: [0.45, 0.95], xs: 1.1, ys: 0.7, optimal: [1.05, 1.15], xLabel: "Eccentric utilization ratio (EUR = CMJ / SJ)", yLabel: "mRSI (JH / TTO)",
@@ -673,7 +673,7 @@ table.t tr.hi td{background:#fbf3f4}table.t td b{font-weight:800}
     const missing = ps.filter((P) => P.eur == null).map(nm);
     if (missing.length) html += `<div class="note">Not on the map (no squat jump near a CMJ in this window): ${esc(missing.join(", "))}.</div>`;
     html += sec(2, `Complete ${n}-athlete force-plate & speed comparison matrix`);
-    html += `<table class="t"><tr><th>Athlete</th><th>Weight</th><th>IMTP (rel.) / DSI</th><th>CMJ height (peak)</th><th>SJ / EUR</th><th>mRSI (peak)</th><th>Power / sprint</th><th>Status &amp; primary focus</th></tr>${ps.slice().sort((x, y) => (y.iso || 0) - (x.iso || 0) || String(x.a.name).localeCompare(y.a.name)).map((P) => {
+    html += `<table class="t tight"><colgroup><col style="width:13%"><col style="width:7%"><col style="width:15%"><col style="width:12%"><col style="width:10%"><col style="width:10%"><col style="width:11%"><col style="width:22%"></colgroup><tr><th>Athlete</th><th>Weight</th><th>IMTP (rel.) / DSI</th><th>CMJ height (peak)</th><th>SJ / EUR</th><th>mRSI (peak)</th><th>Power / sprint</th><th>Status &amp; primary focus</th></tr>${ps.slice().sort((x, y) => (y.iso || 0) - (x.iso || 0) || String(x.a.name).localeCompare(y.a.name)).map((P) => {
       const st = statusOf(P), foc = priorities(P)[0];
       return `<tr><td><b>${esc(P.a.name)}</b></td><td>${P.lbs ? `~${f(P.lbs)} lbs` : "–"}</td><td>${P.iso != null ? `<b>${f(P.iso)} N</b>${P.bwN ? ` (${f(P.iso / P.bwN, 2)}×)` : ""} / ${P.dsi.v != null ? `<b>${f(P.dsi.v, 2)}</b>` : "–"}` : `<span class="muted">Needs IMTP</span>`}</td><td>${P.jhCur != null ? `${f(P.jhCur, 2)}" (${f(P.jhPeak, 2)}" pk)` : "–"}</td><td>${P.sj != null ? `${f(P.sj, 2)}" / ${P.eur != null ? `<b>${f(P.eur, 2)}</b>` : "–"}` : "–"}</td><td>${P.mrsiCur != null ? `${f(P.mrsiCur, 2)} (${f(P.mrsiPeak, 2)} pk)` : "–"}</td><td>${P.sp.peakAccel ? `<b>${f(P.sp.peakAccel.best, 2)} s 10-yd</b>` : P.relPAvg != null ? `${f(P.relPAvg, 2)} W/kg` : "–"}</td><td>${pill(st)} ${esc(foc.short)}</td></tr>`;
     }).join("")}</table>`;
@@ -733,7 +733,7 @@ table.t tr.hi td{background:#fbf3f4}table.t td b{font-weight:800}
     const minSd = min(fly.map((P) => P.sp.flySd));
     const profileOf = (P) => (rk(acc, P) === 1 && rk(fly, P) === 1 ? "Dual-threat speed leader" : rk(fly, P) === 1 ? "Top-end speed leader" : rk(acc, P) === 1 ? "#1 initial acceleration" : P.sp.flySd != null && P.sp.flySd === minSd ? "High repeatability" : P.sp.gain != null && P.sp.gain <= -0.03 ? "Block responder" : P.sp.peakAccel && P.sp.peakAccel.best <= 1.36 ? "Elite acceleration" : "Developing");
     html += sec(null, "Leaderboard & progression summary");
-    html += `<table class="t"><tr><th>Rk</th><th>Athlete</th><th class="n">Clean reps</th><th class="n">Best 3yd-start (mph)</th><th class="n">Block mean</th><th class="n">Mean gain*</th><th class="n">Best fly-10 (mph)</th><th class="n">Fly-10 mean (SD)</th><th class="n">Speed jump</th><th>Athletic profile</th></tr>${board.map((P, i) => {
+    html += `<table class="t tight"><colgroup><col style="width:4%"><col style="width:14%"><col style="width:7%"><col style="width:13%"><col style="width:8%"><col style="width:8%"><col style="width:13%"><col style="width:12%"><col style="width:9%"><col style="width:12%"></colgroup><tr><th>Rk</th><th>Athlete</th><th class="n">Clean reps</th><th class="n">Best 3yd-start (mph)</th><th class="n">Block mean</th><th class="n">Mean gain*</th><th class="n">Best fly-10 (mph)</th><th class="n">Fly-10 mean (SD)</th><th class="n">Speed jump</th><th>Profile</th></tr>${board.map((P, i) => {
       const s = P.sp, pa = s.peakAccel, pf = s.peakFly;
       return `<tr class="${i === 0 ? "hi" : ""}"><td><b>${i + 1}</b></td><td><b>${esc(P.a.name)}</b></td><td class="n">${s.totalReps}</td><td class="n">${pa ? `${rk(acc, P) === 1 ? "<b>" : ""}${f(pa.best, 3)} s (${f(pa.peakMph, 2)})${rk(acc, P) === 1 ? "</b>" : ""}` : "–"}</td><td class="n">${s.blockMean != null ? `${f(s.blockMean, 3)} s` : "–"}</td><td class="n" style="color:${s.gain != null && s.gain < 0 ? GOOD : INK};font-weight:700">${s.gain != null ? sgn(s.gain, 3, " s") : "–"}</td><td class="n">${pf ? `${rk(fly, P) === 1 ? "<b>" : ""}${f(pf.best, 3)} s (${f(pf.peakMph, 2)})${rk(fly, P) === 1 ? "</b>" : ""}` : "–"}</td><td class="n">${s.flyMean != null ? `${f(s.flyMean, 3)} s${s.flySd != null ? ` (±${f(s.flySd, 3)})` : ""}` : "–"}</td><td class="n">${s.speedJump != null ? sgn(s.speedJump, 2, " mph") : "–"}</td><td>${esc(profileOf(P))}</td></tr>`;
     }).join("")}</table>`;
