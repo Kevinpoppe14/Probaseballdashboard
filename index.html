@@ -79,6 +79,7 @@
 <script src="velocity_log.js"></script>
 <script src="program_results.js"></script>
 <script src="reports_engine.js"></script>
+<script src="sports_reports.js"></script>
 <script src="whats_new.js"></script>
 <script src="program_pdf.js"></script>
 <script type="text/babel" data-presets="react" src="app_ask.js"></script>
@@ -4730,6 +4731,8 @@ function ReportsPage() {
   const people = useMemo(() => window.AthleteStore.allAthletes().filter((a) => a.rosterGroup !== "coaches" && !/^(alumni|inactive)$/i.test(String(a.status || "active"))).sort((a, b) => (a.name || "").localeCompare(b.name || "")), []);
   const coachEmails = useMemo(() => window.AthleteStore.allAthletes().filter((a) => a.rosterGroup === "coaches" && a.coachEmail && !/test@|pdf-renderer/.test(a.coachEmail)).map((a) => ({ name: a.name, email: String(a.coachEmail).toLowerCase() })).sort((a, b) => a.name.localeCompare(b.name)), []);
   const [kind, setKind] = useState("group");
+  const [sport, setSport] = useState(""); // a sports science report (sports_reports.js) in place of the standard one: its id, or ""
+  const [sportWin, setSportWin] = useState("season");
   const [where, setWhere] = useState("loc:DST North"); // "loc:<location>" | "roster:<group>"
   const [athleteId, setAthleteId] = useState("");
   const [athleteFilter, setAthleteFilter] = useState("");
@@ -4782,6 +4785,18 @@ function ReportsPage() {
   const preview = async () => {
     if (kind === "individual" && !athleteId) { setError("Pick an athlete."); return; }
     if (kind === "group" && where === "pick:" && !picked.length) { setError("Pick at least one athlete."); return; }
+    if (sport && window.SportsReports) { // the sports science reports: built here from the force plate and sprint data
+      setBusy(true); setError("");
+      try {
+        const s = spec();
+        const athletes = await E.athletesFor(reportQuery, s.target);
+        const label = kind === "individual" ? "" : targetText(s);
+        setHtml(await window.SportsReports.build(sport, athletes, { window: sportWin, label: label || undefined }));
+        setShown({ spec: { ...s, sport, sportWindow: sportWin }, title: kind === "individual" ? targetText(s) : label });
+      } catch (e) { setError((e && e.message) || "Couldn't build the report."); }
+      setBusy(false);
+      return;
+    }
     setBusy(true); setError("");
     try {
       const s = spec();
@@ -4823,7 +4838,7 @@ function ReportsPage() {
   const saveReport = async () => {
     if (!html || !shown) return;
     const tpl = shown.spec.template;
-    const name = window.prompt("Name this saved report", `${shown.title} · ${shown.spec.kind === "individual" ? "athlete report" : (tpl && tpl.name) || "group report"} · ${new Date().toLocaleDateString()}`);
+    const name = window.prompt("Name this saved report", `${shown.title} · ${shown.spec.sport && window.SportsReports ? window.SportsReports.nameOf(shown.spec.sport) : shown.spec.kind === "individual" ? "athlete report" : (tpl && tpl.name) || "group report"} · ${new Date().toLocaleDateString()}`);
     if (!name) return;
     const id = `sr-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const { error: err } = await sb.from("saved_reports").insert({ id, html, created_by: window.AthleteStore.currentUserEmail(), data: { name: name.trim().slice(0, 120), kind: shown.spec.kind, target: shown.spec.target, weeks: shown.spec.weeks, template: tpl || null, title: shown.title } });
@@ -4867,8 +4882,8 @@ function ReportsPage() {
         <div className="rp-step">
           <span className="rp-step-label">Who</span>
           <div className="rp-seg">
-            <button className={kind === "group" ? "on" : ""} onClick={() => setKind("group")}>Group report</button>
-            <button className={kind === "individual" ? "on" : ""} onClick={() => setKind("individual")}>Athlete report</button>
+            <button className={kind === "group" ? "on" : ""} onClick={() => { setKind("group"); setSport(""); }}>Group report</button>
+            <button className={kind === "individual" ? "on" : ""} onClick={() => { setKind("individual"); setSport(""); }}>Athlete report</button>
           </div>
           {kind === "group" ? (
             <select value={where} onChange={(e) => setWhere(e.target.value)} aria-label="Location or roster">
@@ -4890,33 +4905,46 @@ function ReportsPage() {
           <span className="rp-step-label">What</span>
           {kind === "group" && (
             <React.Fragment>
-              <select value={draft ? "__draft" : tplId} onChange={(e) => { setDraft(null); setTplId(e.target.value); }} aria-label="Template">
+              <select value={sport ? `sr:${sport}` : draft ? "__draft" : tplId} onChange={(e) => { const v = e.target.value; setDraft(null); if (v.startsWith("sr:")) { setSport(v.slice(3)); return; } setSport(""); setTplId(v); }} aria-label="Template">
                 <option value="standard">Standard report</option>
                 {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                 {draft && <option value="__draft">{draft.name || "New template"} (editing)</option>}
+                {window.SportsReports && <optgroup label="Sports science">{window.SportsReports.TYPES.group.map((t) => <option key={t.id} value={`sr:${t.id}`}>{t.name}</option>)}</optgroup>}
               </select>
-              {tplId !== "standard" && !draft && <button className="btn-link" onClick={() => setDraft(JSON.parse(JSON.stringify(templates.find((t) => t.id === tplId) || blankTemplate())))}>Edit template</button>}
-              <button className="btn-link" onClick={() => setDraft(blankTemplate())}>+ New template</button>
-              <select value={layout} onChange={(e) => setLayout(e.target.value)} aria-label="Layout" title="By metric: a section for each metric (jump height, 10-yard start…), every athlete with a result listed under it with their own trend chart. Table: a row an athlete, a column a metric.">
+              {!sport && tplId !== "standard" && !draft && <button className="btn-link" onClick={() => setDraft(JSON.parse(JSON.stringify(templates.find((t) => t.id === tplId) || blankTemplate())))}>Edit template</button>}
+              {!sport && <button className="btn-link" onClick={() => setDraft(blankTemplate())}>+ New template</button>}
+              {!sport && <select value={layout} onChange={(e) => setLayout(e.target.value)} aria-label="Layout" title="By metric: a section for each metric (jump height, 10-yard start…), every athlete with a result listed under it with their own trend chart. Table: a row an athlete, a column a metric.">
                 <option value="metric">By metric (each athlete's trend)</option>
                 <option value="table">Table (a row an athlete)</option>
-              </select>
+              </select>}
             </React.Fragment>
           )}
-          <label className="rp-check" title="Adds bullpens (velo, pitches, video), the velocity log, throws logged and the throwing program to the report"><input type="checkbox" checked={throwing} onChange={(e) => setThrowing(e.target.checked)} /> Throwing &amp; bullpens</label>
+          {kind === "individual" && window.SportsReports && (
+            <select value={sport} onChange={(e) => setSport(e.target.value)} aria-label="Report">
+              <option value="">Standard athlete report</option>
+              {window.SportsReports.TYPES.individual.map((t) => <option key={t.id} value={t.id} title={t.hint}>{t.name}</option>)}
+            </select>
+          )}
+          {!sport && <label className="rp-check" title="Adds bullpens (velo, pitches, video), the velocity log, throws logged and the throwing program to the report"><input type="checkbox" checked={throwing} onChange={(e) => setThrowing(e.target.checked)} /> Throwing &amp; bullpens</label>}
         </div>
         <div className="rp-step">
           <span className="rp-step-label">When</span>
-          <select value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} aria-label="Weeks">
-            {[4, 8, 12, 26, 52].map((w) => <option key={w} value={w}>Last {w} weeks</option>)}
-          </select>
+          {sport ? (
+            <select value={sportWin} onChange={(e) => setSportWin(e.target.value)} aria-label="Window">
+              {window.SportsReports.WINDOWS.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+          ) : (
+            <select value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} aria-label="Weeks">
+              {[4, 8, 12, 26, 52].map((w) => <option key={w} value={w}>Last {w} weeks</option>)}
+            </select>
+          )}
         </div>
       </div>
       <div className="rp-controls rp-actions">
         <button className="btn btn-primary" disabled={busy} onClick={preview}>{busy ? "Building…" : "Show report"}</button>
         {html && <button className="btn btn-secondary" onClick={() => frame.current && frame.current.contentWindow.print()}>Print / Save PDF</button>}
         {html && shown && <button className="btn btn-secondary" onClick={saveReport}>Save report</button>}
-        <button className="btn btn-secondary" onClick={newSchedule}>Email this report…</button>
+        {!sport && <button className="btn btn-secondary" onClick={newSchedule}>Email this report…</button>}
       </div>
       {error && <p className="ideas-error">{error}</p>}
       {kind === "group" && where === "pick:" && (
@@ -8690,6 +8718,7 @@ const PITCHING_TABS = ["pitching", "bullpens", "design", "mocap", "statcast", "t
 const HITTING_TABS = ["statcast", "throwing", "hitmocap"]; // everyone else: the Hitting / Fielding tab, their Statcast, Throwing Progression and swing motion capture
 const MOVEMENT_TABS = ["sprint", "jump", "sprintassess"]; // everyone: the Movement tab, sprint and jump motion capture and the sprint assessment
 const NUTRITION_TABS = ["nutrition", "meallog"]; // the Nutrition tab: the plan, and the meal log
+const METRICS_TABS = ["performance", "perfreports"]; // the Metrics tab: the charts, and the sports science reports (sports_reports.js)
 function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabChange, fromView = "team", onGoFrom }) {
   // the open tab is kept by App so that switching tabs is a step in the Back history
   // (the Pitching Assessment tab only exists for pitchers, so anyone else falls back to the plan)
@@ -8780,7 +8809,7 @@ function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabC
       <div className="pill-tabs tabbar profile-tabs no-print">
         <button className={`pill-tab ${activeTab === "plan" ? "active" : ""}`} data-tab="plan" onClick={() => setActiveTab("plan")} title="Player Plan">Plan</button>
         <button className={`pill-tab ${activeTab === "programming" ? "active" : ""}`} data-tab="programming" onClick={() => { setProgramOpen(null); setActiveTab("programming"); }} title="Programming">Program</button>
-        <button className={`pill-tab ${activeTab === "performance" ? "active" : ""}`} data-tab="performance" onClick={() => setActiveTab("performance")} title="Performance Metrics">Metrics</button>
+        <button className={`pill-tab ${METRICS_TABS.includes(activeTab) ? "active" : ""}`} data-tab="performance" onClick={() => setActiveTab(METRICS_TABS.includes(activeTab) ? activeTab : "performance")} title="Performance Metrics">Metrics</button>
         {/* Assessments: the biomechanical assessment, body composition and (for pitchers) the pitching assessment,
             each a tab of its own in the row underneath; it opens on whichever of them was open last */}
         <button className={`pill-tab ${ASSESSMENT_TABS.includes(activeTab) ? "active" : ""}`} data-tab="assessments" onClick={() => setActiveTab(ASSESSMENT_TABS.includes(lastAssessTab) ? lastAssessTab : "assessment")}>Assessments</button>
@@ -8797,6 +8826,12 @@ function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabC
         {/* remote athletes only: what they have to train with, which their programs are checked against */}
         {isRemote && <button className={`pill-tab ${activeTab === "equipment" ? "active" : ""}`} data-tab="equipment" onClick={() => setActiveTab("equipment")} title="Remote Equipment Access">Equipment</button>}
       </div>
+      {METRICS_TABS.includes(activeTab) && window.SportsReports && (
+        <div className="pill-tabs profile-subtabs section-tabs no-print">
+          <button className={`pill-tab ${activeTab === "performance" ? "active" : ""}`} data-tab="performance" onClick={() => setActiveTab("performance")}>Charts</button>
+          <button className={`pill-tab ${activeTab === "perfreports" ? "active" : ""}`} data-tab="perfreports" onClick={() => setActiveTab("perfreports")}>Reports</button>
+        </div>
+      )}
       {ASSESSMENT_TABS.includes(activeTab) && (
         <div className="pill-tabs profile-subtabs no-print">
           <button className={`pill-tab ${activeTab === "assessment" ? "active" : ""}`} data-tab="assessment" onClick={() => setActiveTab("assessment")}>Biomechanical</button>
@@ -8890,6 +8925,9 @@ function AthleteDetail({ athleteId, rangeDays, onBack, onDataChange, tab, onTabC
         {/* performance tests from the biomechanical assessments and re-assessments, once there are two results */}
         {window.AssessmentTrends && <window.AssessmentTrends athleteId={athlete.id} only="performance" title="Assessment performance tests" hint="from biomechanical assessments and re-assessments; blanks are left out" />}
       </div>
+
+      {/* the sports science reports (Sports Science Report, Force-Plate Snapshot, Sprint Report, ASH Test Sheet), built live */}
+      {activeTab === "perfreports" && window.SportsReports && <window.SportsReports.Panel athlete={athlete} />}
 
       <div className={activeTab === "bodycomp" ? "" : "tab-hidden"} data-tab-content="bodycomp">
         <div className="no-print" style={{ marginBottom: 10 }}><EmailPackageButton athlete={athlete} /></div>

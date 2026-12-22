@@ -196,7 +196,8 @@
     const cmjS = sessions(cmjT), sjS = sessions(sjT);
     const isoS = sessions(isoAll).filter((s) => s.date <= to);
     const isoW = isoS.filter((s) => s.date >= from);
-    const bwTest = all.filter((d) => d.date <= to && F.bw(d) > 300).sort((x, y) => x.date.localeCompare(y.date)).pop();
+    // body weight from an unloaded jump or a weigh-in (an IMTP's system weight includes the pull on the bar)
+    const bwTest = all.filter((d) => d.date <= to && (isCmj(d) || isSj(d) || ty(d) === "weigh in") && F.bw(d) > 300).sort((x, y) => x.date.localeCompare(y.date)).pop();
     const bwN = bwTest ? F.bw(bwTest) : num(a.weight) ? num(a.weight) * N_PER_LB : null;
     const kg = bwN ? bwN / G : null, lbs = bwN ? bwN / N_PER_LB : null;
     const cur = cmjS[cmjS.length - 1] || null, firstS = cmjS[0] || null;
@@ -378,7 +379,7 @@
     [[L, T, qx - L, qy - T], [qx, T, rt - qx, qy - T], [L, qy, qx - L, h - B - qy], [qx, qy, rt - qx, h - B - qy]].forEach((r, i) => { s += `<rect x="${r[0]}" y="${r[1]}" width="${Math.max(0, r[2])}" height="${Math.max(0, r[3])}" fill="${fills[i]}"/>`; });
     if (optimal) s += `<rect x="${X(optimal[0])}" y="${T}" width="${Math.abs(X(optimal[1]) - X(optimal[0]))}" height="${h - T - B}" fill="${GOOD}" opacity="0.07"/>`;
     const qa = [[L + (qx - L) / 2, T + 12], [qx + (rt - qx) / 2, T + 12], [L + (qx - L) / 2, h - B - 8], [qx + (rt - qx) / 2, h - B - 8]];
-    q.forEach((lab, i) => { if (lab) String(lab).split("\n").forEach((ln, k) => { s += `<text x="${qa[i][0]}" y="${qa[i][1] + k * 9 - (i >= 2 ? 9 * (String(lab).split("\n").length - 1) : 0)}" text-anchor="middle" font-size="8" fill="${DIM}">${esc(ln)}</text>`; }); });
+    q.forEach((lab, i) => { if (lab) String(lab).split("\n").forEach((ln, k) => { s += `<text x="${qa[i][0]}" y="${qa[i][1] + k * 9 - (i >= 2 ? 9 * (String(lab).split("\n").length - 1) : 0)}" text-anchor="middle" font-size="7.5" fill="${DIM}" opacity="0.85">${esc(ln)}</text>`; }); });
     s += `<line x1="${qx}" x2="${qx}" y1="${T}" y2="${h - B}" stroke="${GRAY}" stroke-dasharray="4 3"/><line x1="${L}" x2="${rt}" y1="${qy}" y2="${qy}" stroke="${GRAY}" stroke-dasharray="4 3"/>`;
     ticks(x0, x1, 6).forEach((v) => { s += `<text x="${X(v)}" y="${h - B + 12}" text-anchor="middle" font-size="8.5" fill="${DIM}">${f(v, dpx)}</text>`; });
     ticks(y0, y1, 5).forEach((v) => { s += `<text x="${L - 5}" y="${Y(v) + 3}" text-anchor="end" font-size="8.5" fill="${DIM}">${f(v, dpy)}</text>`; });
@@ -391,10 +392,11 @@
       s += `<circle cx="${cx}" cy="${cy}" r="${p.r || 5}" fill="${p.color || RED}" stroke="#fff" stroke-width="1.2"/>`;
       if (p.label) {
         let ly = cy + 3, lx = cx + 8, anchor = "start";
-        if (cx > w - R - 90) { lx = cx - 8; anchor = "end"; }
+        if (cx + 8 + p.label.length * 4.4 > w - R) { lx = cx - 8; anchor = "end"; }
+        if (cy < T + 22) ly = cy + 14; // clear of the quadrant label at the top
         while (placed.some((q2) => Math.abs(q2[0] - lx) < 60 && Math.abs(q2[1] - ly) < 10)) ly += 10;
         placed.push([lx, ly]);
-        s += `<text x="${lx}" y="${ly}" text-anchor="${anchor}" font-size="8.5" fill="${INK}">${esc(p.label)}</text>`;
+        s += `<text x="${lx}" y="${ly}" text-anchor="${anchor}" font-size="8.5" font-weight="600" fill="${INK}" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(p.label)}</text>`;
       }
     });
     return `${s}</svg>`;
@@ -402,15 +404,15 @@
   // a horizontal scale with coloured zones and markers (DSI continuum, benchmark windows): HTML
   function scale({ lo, hi, zones, marks, ticksAt, note }) {
     const pc = (v) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
-    return `<div class="scale"><div class="sc-track">${zones.map((z) => `<div class="sc-zone" style="left:${pc(z.from)}%;width:${pc(z.to) - pc(z.from)}%;background:${z.bg};color:${z.fg}">${esc(z.label)}</div>`).join("")}
+    return `<div class="scale"><div class="sc-track">${zones.filter((z) => z.to > z.from).map((z) => `<div class="sc-zone" style="left:${pc(z.from)}%;width:${pc(z.to) - pc(z.from)}%;background:${z.bg};color:${z.fg}">${esc(z.label)}</div>`).join("")}
       ${marks.filter((m) => m.v != null).map((m) => `<div class="sc-mark" style="left:${pc(m.v)}%"><i style="background:${m.color}"></i><span style="color:${m.color}">${esc(m.label)}</span></div>`).join("")}</div>
       ${ticksAt ? `<div class="sc-ticks">${ticksAt.map((t) => `<span style="left:${pc(t)}%">${f(t, 2)}</span>`).join("")}</div>` : ""}${note ? `<div class="sc-note">${note}</div>` : ""}</div>`;
   }
-  const dsiScale = (cur, prior) => scale({
-    lo: 0.4, hi: 1.0, ticksAt: [0.4, 0.6, 0.8, 1.0],
-    zones: [{ from: 0.4, to: 0.6, label: "Ballistic deficit (< 0.60)", bg: "#fdf3e1", fg: WARN }, { from: 0.6, to: 0.8, label: "Optimal (0.60–0.80)", bg: "#eaf6ee", fg: GOOD }, { from: 0.8, to: 1.0, label: "Strength deficit (> 0.80)", bg: "#fdecec", fg: BAD }],
+  const dsiScale = (cur, prior) => { const hi = Math.max(1.0, Math.ceil(((max([cur, prior]) || 0) + 0.05) * 10) / 10), lo = Math.min(0.4, Math.floor(((min([cur, prior]) ?? 1) - 0.05) * 10) / 10); return scale({
+    lo, hi, ticksAt: [lo, 0.6, 0.8, hi],
+    zones: [{ from: lo, to: 0.6, label: "Ballistic deficit (< 0.60)", bg: "#fdf3e1", fg: WARN }, { from: 0.6, to: 0.8, label: "Optimal (0.60–0.80)", bg: "#eaf6ee", fg: GOOD }, { from: 0.8, to: hi, label: "Strength deficit (> 0.80)", bg: "#fdecec", fg: BAD }],
     marks: [{ v: prior, label: prior != null ? `Prior ${f(prior, 2)}` : "", color: GRAY }, { v: cur, label: cur != null ? `Current ${f(cur, 2)}` : "", color: INK }],
-  });
+  }); };
 
   // ---- page parts ----------------------------------------------------------------------------------------------------
   const logo = () => { try { return `${root.location.origin}/assets/dst-logo-light.png`; } catch (e) { return "assets/dst-logo-light.png"; } };
@@ -818,6 +820,7 @@ table.t tr.hi td{background:#fbf3f4}table.t td b{font-weight:800}
       html && h(ReportFrame, { html, frameRef: frame }));
   }
 
-  const api = { TYPES, WINDOWS, windowFor, build, load, profile, priorities, profileLabel, Panel, ReportFrame, isType: (id) => [...TYPES.individual, ...TYPES.group].some((t) => t.id === id) };
+  const nameOf = (id) => ([...TYPES.individual, ...TYPES.group].find((t) => t.id === id) || { name: "Report" }).name;
+  const api = { nameOf, TYPES, WINDOWS, windowFor, build, load, profile, priorities, profileLabel, Panel, ReportFrame, isType: (id) => [...TYPES.individual, ...TYPES.group].some((t) => t.id === id) };
   root.SportsReports = api;
 })(typeof window !== "undefined" ? window : globalThis);
