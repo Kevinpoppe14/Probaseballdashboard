@@ -22,6 +22,7 @@
 
 const crypto = require("crypto");
 const Engine = require("../reports_engine.js");
+const SR = require("../sports_reports.js"); // the sports science reports (Sports Science Report, Sprint Comparison...)
 
 const SUPABASE_URL = "https://avgfxwhxglftftmlydiz.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF2Z2Z4d2h4Z2xmdGZ0bWx5ZGl6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAxMTc3NzcsImV4cCI6MjEwNTY5Mzc3N30.-g6HIvyDfsCIiVt4fIhswKqhLNMY8jqSDFbAN2pOHYs";
@@ -110,15 +111,32 @@ function isDue(s, t) {
 }
 const describe = (s) => (s.freq === "daily" ? "daily" : s.freq === "weekly" ? `every ${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][s.dow] || ""}` : s.freq === "biweekly" ? `every other ${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][s.dow] || ""}` : `monthly on the ${s.dom || 1}`);
 
+// what a schedule or a link builds: the standard report's spec, plus `sport` (a sports_reports.js report) and its window
+const specOf = (s) => ({ kind: s.kind, target: s.target, weeks: s.weeks, throwing: !!s.throwing, layout: s.layout === "table" ? "table" : "metric", template: s.template || null, ...(s.sport ? { sport: s.sport, sportWindow: s.sportWindow || "season" } : {}) });
+// a sports science report: { sport, kind, data: { html, profiles, win, type }, athletes, title }
+async function buildSport(query, spec, today, given) {
+  const athletes = given || (await Engine.athletesFor(query, spec.target));
+  if (!athletes.length) return { sport: true, kind: spec.kind, data: null, athletes };
+  const label = spec.kind === "individual" ? undefined : Engine.titleOf(spec.target, athletes);
+  const data = await SR.buildFull(spec.sport, athletes, { window: spec.sportWindow || "season", label, today, query });
+  return { sport: true, kind: spec.kind, data, athletes, title: `${spec.kind === "individual" ? athletes[0].name : label}: ${SR.nameOf(spec.sport)}` };
+}
+const buildAny = (query, spec, today) => (spec.sport && SR.isType(spec.sport) ? buildSport(query, spec, today) : Engine.build(query, spec, { today }));
+// a sports science report as its own page, with a print button that stays off the paper
+const printable = (html) => html.replace("</body>", `<div class="sr-printbar" style="position:fixed;top:12px;right:12px;z-index:9"><button onclick="window.print()" style="background:#a52a34;color:#fff;border:0;border-radius:7px;padding:10px 16px;font:700 13px Arial,sans-serif;cursor:pointer">Print / Save PDF</button></div><style>@media print{.sr-printbar{display:none}}</style></body>`);
+
 // one report to one address: a link of its own (so a stop request is that address's alone), the summary email
 async function deliver(key, ctx, { built, spec, to, sched, setBy, note, athleteEmail }) {
   const token = crypto.randomBytes(24).toString("hex");
   const now = Date.now();
   ctx.links[token] = { spec, schedId: sched ? sched.id : null, to, created: new Date(now).toISOString(), exp: new Date(now + LINK_DAYS * 864e5).toISOString() };
   const outside = !DST_DOMAIN.test(to) && (!athleteEmail || athleteEmail.toLowerCase() !== to.toLowerCase());
-  const html = Engine.emailSummary({ kind: built.kind, data: built.data, link: `${APP_BASE_URL}/api/reports?t=${token}`, setBy, note, unsubscribe: sched && outside ? `${APP_BASE_URL}/api/reports?unsub=${token}` : null });
-  const title = built.kind === "individual" ? built.data.athlete.name : built.data.title;
-  const subject = `${sched && sched.name ? `${sched.name}: ` : ""}${title} report · ${ctx.today}`;
+  const link = `${APP_BASE_URL}/api/reports?t=${token}`, unsubscribe = sched && outside ? `${APP_BASE_URL}/api/reports?unsub=${token}` : null;
+  const html = built.sport
+    ? Engine.emailSummary({ custom: { title: built.title, body: SR.emailBody(built.data) }, link, setBy, note, unsubscribe })
+    : Engine.emailSummary({ kind: built.kind, data: built.data, link, setBy, note, unsubscribe });
+  const title = built.sport ? built.title : built.kind === "individual" ? built.data.athlete.name : built.data.title;
+  const subject = `${sched && sched.name ? `${sched.name}: ` : ""}${title}${built.sport ? "" : " report"} · ${ctx.today}`;
   await sendEmail({ to, subject, html, replyTo: sched ? sched.createdBy : setBy });
   ctx.log.push({ at: new Date().toISOString(), schedId: sched ? sched.id : null, name: sched ? sched.name : "One-off", report: title, to, outside, by: (sched && sched.createdBy) || setBy });
   await fetch(`${SUPABASE_URL}/rest/v1/email_log`, { method: "POST", headers: sbHeaders(key, { Prefer: "return=minimal" }), body: JSON.stringify([{ sent_by: (sched && sched.createdBy) || setBy || "system", to_email: to, subject, kind: "report" }]) }).catch(() => null);
@@ -128,7 +146,7 @@ async function deliver(key, ctx, { built, spec, to, sched, setBy, note, athleteE
 // every email a schedule (or a one-off) makes
 async function run(key, ctx, { spec, recipients, sched, setBy, note }) {
   const query = queryWith(key);
-  const built = await Engine.build(query, spec, { today: ctx.today });
+  const built = await buildAny(query, spec, ctx.today);
   if (!built.data) return 0;
   const skip = new Set(((sched && sched.unsubscribed) || []).map((e) => e.toLowerCase()));
   const to = new Set();
@@ -137,7 +155,16 @@ async function run(key, ctx, { spec, recipients, sched, setBy, note }) {
   let sent = 0;
   for (const addr of to) if (!skip.has(addr)) sent += await deliver(key, ctx, { built, spec, to: addr, sched, setBy, note });
   // each athlete on the report, his own page, to the email on his profile
-  if (recipients.athletes) {
+  // a sports science report: each athlete gets their own (a group report's athlete version: Sprint Comparison -> Sprint Report)
+  if (recipients.athletes && built.sport) {
+    for (const a of built.athletes || []) {
+      const addr = String(a.email || "").trim().toLowerCase();
+      if (!emailRe.test(addr) || skip.has(addr)) continue;
+      const aspec = { ...spec, kind: "individual", target: { type: "athlete", id: a.id }, sport: SR.individualOf(spec.sport) };
+      const one = spec.kind === "individual" ? built : await buildSport(query, aspec, ctx.today, [a]);
+      if (one.data) sent += await deliver(key, ctx, { built: one, spec: aspec, to: addr, sched, setBy, note, athleteEmail: addr });
+    }
+  } else if (recipients.athletes) {
     // (a group report already has each athlete's own numbers worked out: built.data.people)
     const people = built.kind === "individual" ? [built.data] : built.data.people || [];
     for (const p of people) {
@@ -179,6 +206,9 @@ function clean(s, email, old) {
     recipients: { me: !!(s.recipients && s.recipients.me), athletes: !!(s.recipients && s.recipients.athletes), coaches: list(s.recipients && s.recipients.coaches), emails: list(s.recipients && s.recipients.emails) },
     note: String(s.note || "").slice(0, 500), paused: !!s.paused,
     template: cleanTemplate(s.template),
+    // a sports science report in place of the standard one (sports_reports.js), and how far back it looks
+    sport: SR.isType(s.sport) ? s.sport : null,
+    sportWindow: SR.isType(s.sport) && SR.WINDOWS.some((w) => w.id === s.sportWindow) ? s.sportWindow : SR.isType(s.sport) ? "season" : null,
     createdBy: (old && old.createdBy) || email, createdAt: (old && old.createdAt) || new Date().toISOString(), updatedBy: email,
     lastSent: (old && old.lastSent) || null, unsubscribed: (old && old.unsubscribed) || [],
   };
@@ -200,7 +230,8 @@ module.exports = async (req, res) => {
       const link = /^[0-9a-f]{48}$/.test(String(q.t)) ? links[q.t] : null;
       if (!link) { res.status(404).send(page("Report not found", "This report link isn't valid. Ask your coach to send it again.")); return; }
       if (Date.parse(link.exp) < Date.now()) { res.status(410).send(page("This link has expired", "Report links work for 30 days. Ask your coach for a new one.")); return; }
-      const built = await Engine.build(queryWith(key), link.spec, { today: chicagoToday().day });
+      const built = await buildAny(queryWith(key), link.spec, chicagoToday().day);
+      if (built.sport) { res.status(200).send(built.data ? printable(built.data.html) : page("Nothing to report", "There's nothing in this report for this selection any more.")); return; }
       res.status(200).send(Engine.render(built, { printButton: true, generated: `Generated ${chicagoToday().day} · Dynamic Sports Training` }));
       return;
     }
@@ -224,7 +255,7 @@ module.exports = async (req, res) => {
       const ctx = { today: t.day, links: await meta(key, "reportLinks", {}), log: await meta(key, "reportLog", []) };
       const results = [];
       for (const s of schedules.filter((x) => isDue(x, t))) {
-        try { const n = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, throwing: !!s.throwing, layout: s.layout === "table" ? "table" : "metric", template: s.template || null }, recipients: s.recipients, sched: s, note: s.note }); s.lastSent = new Date().toISOString(); results.push({ id: s.id, name: s.name, sent: n }); }
+        try { const n = await run(key, ctx, { spec: specOf(s), recipients: s.recipients, sched: s, note: s.note }); s.lastSent = new Date().toISOString(); results.push({ id: s.id, name: s.name, sent: n }); }
         catch (e) { results.push({ id: s.id, name: s.name, error: e.message || String(e) }); }
       }
       if (results.length) await setMeta(key, "reportSchedules", schedules);
@@ -282,12 +313,12 @@ module.exports = async (req, res) => {
       if (body.action === "send") {
         const s = schedules.find((x) => x.id === body.id);
         if (!s) { res.status(404).json({ error: "no such schedule" }); return; }
-        sent = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, throwing: !!s.throwing, layout: s.layout === "table" ? "table" : "metric", template: s.template || null }, recipients: s.recipients, sched: s, note: s.note });
+        sent = await run(key, ctx, { spec: specOf(s), recipients: s.recipients, sched: s, note: s.note });
         s.lastSent = new Date().toISOString();
         await setMeta(key, "reportSchedules", schedules);
       } else {
         const s = clean({ ...(body.spec || {}), recipients: body.recipients, note: body.note }, email, null);
-        sent = await run(key, ctx, { spec: { kind: s.kind, target: s.target, weeks: s.weeks, throwing: !!s.throwing, layout: s.layout === "table" ? "table" : "metric", template: s.template || null }, recipients: s.recipients, sched: null, setBy: email, note: s.note });
+        sent = await run(key, ctx, { spec: specOf(s), recipients: s.recipients, sched: null, setBy: email, note: s.note });
       }
       await save(key, ctx);
       res.status(200).json({ sent });

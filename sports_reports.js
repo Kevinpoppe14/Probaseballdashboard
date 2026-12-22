@@ -57,10 +57,12 @@
   }
 
   // ---- loading -------------------------------------------------------------------------------------------------------
-  async function fetchRows(table, ids, from) {
+  // `query` is the server's (reports_engine.js: query(table, columns, filters), every page); without it, the signed-in client
+  async function fetchRows(table, ids, from, query) {
     const sb = root.supabaseClient, out = [];
     for (let i = 0; i < ids.length; i += 40) {
       const chunk = ids.slice(i, i + 40);
+      if (query) { out.push(...(await query(table, "athlete_id,data", [["athlete_id", "in", chunk], ...(from && from > "2000-01-01" ? [["data->>date", "gte", from]] : [])]))); continue; }
       for (let off = 0; ; off += 1000) {
         let q = sb.from(table).select("athlete_id,data").in("athlete_id", chunk);
         if (from && from > "2000-01-01") q = q.gte("data->>date", from);
@@ -73,12 +75,12 @@
     return out;
   }
   // each athlete's force tests and testing results from `from` on: { [id]: { tests, kpis } }
-  async function load(athletes, from) {
+  async function load(athletes, from, query) {
     const ids = athletes.map((a) => String(a.id));
     if (!ids.length) return {};
     // the earlier tests are wanted too (a prior IMTP, the first CMJ): a month before the window
     const since = from > "2000-01-01" ? addDays(from, -31) : from;
-    const [tests, kpis] = await Promise.all([fetchRows("force_tests", ids, since), fetchRows("kpi_entries", ids, since)]);
+    const [tests, kpis] = await Promise.all([fetchRows("force_tests", ids, since, query), fetchRows("kpi_entries", ids, since, query)]);
     const out = {};
     ids.forEach((id) => { out[id] = { tests: [], kpis: [] }; });
     tests.forEach((r) => { const o = out[String(r.athlete_id)]; if (o && r.data && r.data.date) o.tests.push(r.data); });
@@ -415,7 +417,8 @@
   }); };
 
   // ---- page parts ----------------------------------------------------------------------------------------------------
-  const logo = () => { try { return `${root.location.origin}/assets/dst-logo-light.png`; } catch (e) { return "assets/dst-logo-light.png"; } };
+  // the logo by its full address when the report isn't in the dashboard (the emailed link, built on the server)
+  const logo = () => { try { if (root.location && /^https?:/.test(root.location.origin)) return `${root.location.origin}/assets/dst-logo-light.png`; } catch (e) { /* the server */ } return "https://probaseballdashboard.vercel.app/assets/dst-logo-light.png"; };
   const CSS = `
 *{box-sizing:border-box}body{margin:0;background:#ededed;font-family:"Segoe UI",Arial,Helvetica,sans-serif;color:${INK};-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .page{background:#fff;width:8.5in;min-height:11in;margin:14px auto;padding:0.32in 0.36in;box-shadow:0 1px 4px rgba(0,0,0,.1)}
@@ -764,12 +767,14 @@ table.t tr.hi td{background:#fbf3f4}table.t.tight{font-size:9.5px;table-layout:f
     ],
   };
   const groupOf = (a) => a.dstLocation || (a.rosterGroup === "cubs-40man" ? "Chicago Cubs" : a.rosterGroup === "hs-youth" ? "High School & Youth" : "");
-  // type: one of TYPES; athletes: [athlete]; opts: { window: "season" | "8w" ..., label (a group's name) }
-  async function build(type, athletes, opts = {}) {
+  // type: one of TYPES; athletes: [athlete]; opts: { window: "season" | "8w" ..., label (a group's name), today, query
+  // (the server's) }. build gives the HTML; buildFull gives { html, profiles, win, type } (the emails use the profiles).
+  async function build(type, athletes, opts = {}) { return (await buildFull(type, athletes, opts)).html; }
+  async function buildFull(type, athletes, opts = {}) {
     const win = windowFor(opts.window || "season", opts.today);
     const one = athletes[0];
-    if (type === "ash") return doc(`ASH test sheet${one ? ` - ${one.name}` : ""}`, `<div class="page">${ashSheet(one)}</div>`);
-    const data = await load(athletes, win.from);
+    if (type === "ash") return { type, win, profiles: [], html: doc(`ASH test sheet${one ? ` - ${one.name}` : ""}`, `<div class="page">${ashSheet(one)}</div>`) };
+    const data = await load(athletes, win.from, opts.query);
     const ps = athletes.map((a) => profile(a, data[String(a.id)], win));
     const t = [...TYPES.individual, ...TYPES.group].find((x) => x.id === type) || TYPES.individual[0];
     let body;
@@ -777,12 +782,59 @@ table.t tr.hi td{background:#fbf3f4}table.t.tight{font-size:9.5px;table-layout:f
     else if (type === "group-sprint") body = groupSprint(ps, opts.label || "Group", win);
     else {
       const P = ps[0];
-      if (!P) return doc(t.name, `<div class="page">${noData("Pick an athlete.")}</div>`);
+      if (!P) return { type, win, profiles: ps, html: doc(t.name, `<div class="page">${noData("Pick an athlete.")}</div>`) };
       if (type === "sprint") body = sprintReport(P, opts.label || groupOf(P.a));
       else if (!P.hasForce && type !== "sprint") body = header({ name: `${P.a.name} — ${t.name}`, sub: esc(winText(win)) }) + noData("No force-plate tests (CMJ, squat jump or IMTP) in this window. Try a longer window.") + foot(P, "Data: Hawkin Dynamics force plates");
       else body = type === "snapshot" ? snapshot(P) : sportsScience(P);
     }
-    return doc(`${t.name}${athletes.length === 1 ? ` - ${athletes[0].name}` : opts.label ? ` - ${opts.label}` : ""}`, `<div class="page">${body}</div>`);
+    return { type, win, profiles: ps, html: doc(`${t.name}${athletes.length === 1 ? ` - ${athletes[0].name}` : opts.label ? ` - ${opts.label}` : ""}`, `<div class="page">${body}</div>`) };
+  }
+
+  // ---- the email ---------------------------------------------------------------------------------------------------------
+  // a group report's own page for each athlete on it (when the athletes get the email too)
+  const INDIVIDUAL_OF = { "group-science": "science", "group-sprint": "sprint" };
+  // the email's few numbers (the full report is behind its link): an athlete's headline numbers, or a row an athlete
+  function emailBody(r) {
+    const cell = "font-family:Arial,sans-serif;font-size:13px;padding:6px 10px;border-bottom:1px solid #eee";
+    const head = "font-family:Arial,sans-serif;font-size:11px;color:#888;padding:6px 10px;border-bottom:1px solid #eee;text-align:left";
+    const para = (t, c) => `<p style="font-family:Arial;font-size:13px;color:${c || "#333"}">${t}</p>`;
+    const table = (rows) => `<table style="border-collapse:collapse;width:100%">${rows.join("")}</table>`;
+    const tr3 = ([a, b, c]) => `<tr><td style="${cell};color:#555">${esc(a)}</td><td style="${cell};font-weight:700">${esc(b)}</td><td style="${cell};color:#777">${esc(c || "")}</td></tr>`;
+    const winLine = r.win ? `<p style="font-family:Arial;font-size:12px;color:#777;margin:0 0 8px">${esc(winText(r.win))}</p>` : "";
+    if (r.type === "ash") return para("The blank ASH test sheet, ready to print for the force plate.");
+    const ps = r.profiles || [];
+    const best = (x) => (x ? `${f(x.best, 3)} s` : "–");
+    if (r.type === "group-science" || r.type === "group-sprint") {
+      const sprint = r.type === "group-sprint";
+      const list = ps.filter((P) => (sprint ? P.hasSprint : P.hasForce));
+      if (!list.length) return winLine + para(`No ${sprint ? "sprint" : "force-plate"} results for this group in this window yet.`);
+      const cols = sprint ? ["Athlete", "10-yd best", "Flying 10 best", "Reps"] : ["Athlete", "CMJ (in)", "mRSI", "IMTP (N)", "DSI"];
+      const rows = list.slice(0, 40).map((P) => (sprint ? [P.a.name, best(P.sp.peakAccel), best(P.sp.peakFly), f(P.sp.totalReps)] : [P.a.name, f(P.jhCur, 1), f(P.mrsiCur, 2), f(P.iso), f(P.dsi.v, 2)]));
+      return winLine + para(`${list.length} athlete${list.length === 1 ? "" : "s"} with ${sprint ? "sprints" : "force-plate tests"} in this window.`)
+        + table([`<tr>${cols.map((c) => `<td style="${head}">${esc(c)}</td>`).join("")}</tr>`, ...rows.map((x) => `<tr>${x.map((v, i) => `<td style="${cell}${i ? "" : ";font-weight:700"}">${esc(v)}</td>`).join("")}</tr>`)]);
+    }
+    const P = ps[0];
+    if (!P) return "";
+    if (r.type === "sprint") {
+      if (!P.hasSprint) return winLine + para("No sprints in this window yet.");
+      return winLine + table([
+        ["10-yd best", best(P.sp.peakAccel), P.sp.peakAccel ? md(P.sp.peakAccel.date) : ""],
+        ["10-yd average", P.sp.blockMean != null ? `${f(P.sp.blockMean, 3)} s` : "–", `${f(P.sp.accelReps)} reps`],
+        ["Flying 10 best", best(P.sp.peakFly), P.sp.peakFly && P.sp.peakFly.peakMph != null ? `${f(P.sp.peakFly.peakMph, 1)} mph` : ""],
+        ["Sessions", f(P.sp.acc.length + P.sp.fly.length), P.lastDate ? `last ${md(P.lastDate)}` : ""],
+      ].map(tr3));
+    }
+    if (!P.hasForce) return winLine + para("No force-plate tests in this window yet.");
+    const d = dsiZone(P.dsi.v), e = eurZone(P.eur), pr = priorities(P).slice(0, 3);
+    return winLine + table([
+      ["CMJ jump height", P.jhCur != null ? `${f(P.jhCur, 1)} in` : "–", P.jhPeak != null ? `peak ${f(P.jhPeak, 1)} in` : ""],
+      ["mRSI", f(P.mrsiCur, 2), P.mrsiPeak != null ? `peak ${f(P.mrsiPeak, 2)}` : ""],
+      ["IMTP peak force", P.iso != null ? `${f(P.iso)} N` : "–", P.isoPrevV != null ? `prior ${f(P.isoPrevV)} N` : ""],
+      ["DSI", f(P.dsi.v, 2), d ? d.short : ""],
+      ["EUR", f(P.eur, 2), e ? e.short : ""],
+      ...(P.hasSprint ? [["10-yd best", best(P.sp.peakAccel), ""]] : []),
+    ].map(tr3)) + `<p style="font-family:Arial;font-size:12px;color:#333;margin:10px 0 0"><b>${esc(profileLabel(P))}</b>${pr.length ? ` · Priorities: ${pr.map((x) => esc(x.short)).join(", ")}` : ""}</p>`
+      + (P.fatigue ? para("Fatigue flag: time to takeoff up and jump height down in the latest session.", "#b91c1c") : "");
   }
 
   // ---- the Reports tab on a player's Metrics ------------------------------------------------------------------------------------
@@ -821,6 +873,7 @@ table.t tr.hi td{background:#fbf3f4}table.t.tight{font-size:9.5px;table-layout:f
   }
 
   const nameOf = (id) => ([...TYPES.individual, ...TYPES.group].find((t) => t.id === id) || { name: "Report" }).name;
-  const api = { nameOf, TYPES, WINDOWS, windowFor, build, load, profile, priorities, profileLabel, Panel, ReportFrame, isType: (id) => [...TYPES.individual, ...TYPES.group].some((t) => t.id === id) };
+  const api = { nameOf, TYPES, WINDOWS, windowFor, build, buildFull, emailBody, individualOf: (id) => INDIVIDUAL_OF[id] || id, load, profile, priorities, profileLabel, Panel, ReportFrame, isType: (id) => [...TYPES.individual, ...TYPES.group].some((t) => t.id === id) };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.SportsReports = api;
 })(typeof window !== "undefined" ? window : globalThis);

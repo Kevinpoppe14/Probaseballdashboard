@@ -602,10 +602,11 @@ ${sections.length ? sections.join("") : `<div class="muted">No force plate jumps
 </div></body></html>`;
   }
   // ---- the email (no SVG, which most mail apps won't show) --------------------------------------------------------
-  function emailSummary({ kind, data, link, setBy, note, unsubscribe }) {
+  // custom: { title, body } in place of the standard report's numbers (the sports science reports, sports_reports.js)
+  function emailSummary({ kind, data, link, setBy, note, unsubscribe, custom }) {
     const cell = "font-family:Arial,sans-serif;font-size:13px;padding:6px 10px;border-bottom:1px solid #eee";
     let body = "", title = "";
-    if (kind === "individual") {
+    if (custom) { title = custom.title; body = custom.body || ""; } else if (kind === "individual") {
       const R = data; title = `${R.athlete.name}: last ${R.weeks} weeks`;
       const rows = [...R.cmj.slice(0, 3).map((c) => [c.label, `${show(c.latest, c.dp)} ${c.unit}`, c.sinceStart != null ? signed(c.sinceStart, c.dp) : ""]),
         ["Body weight", R.bodyweight.latest != null ? `${show(R.bodyweight.latest, 1)} lb` : "–", R.bodyweight.change != null ? signed(R.bodyweight.change, 1) : ""],
@@ -626,7 +627,7 @@ ${G.people.slice(0, 30).map((p) => `<tr><td style="${cell}">${esc(p.athlete.name
 <tr><td style="background:#1a1a1a;padding:18px 24px;border-bottom:4px solid ${RED}"><div style="font-family:Arial;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#ccc">Dynamic Sports Training · Report</div><div style="font-family:Arial;font-size:21px;font-weight:800;color:#fff;margin-top:4px">${esc(title)}</div></td></tr>
 <tr><td style="padding:16px 24px">${note ? `<p style="font-family:Arial;font-size:13px;color:#333">${esc(note)}</p>` : ""}${body}
 <p style="margin:18px 0 6px"><a href="${esc(link)}" style="display:inline-block;background:${RED};color:#fff;font-family:Arial;font-size:14px;font-weight:700;text-decoration:none;padding:11px 20px;border-radius:7px">Open the full report</a></p>
-<p style="font-family:Arial;font-size:11px;color:#888">The link shows this report only and works for 30 days. It prints as one page.</p></td></tr>
+<p style="font-family:Arial;font-size:11px;color:#888">The link shows this report only and works for 30 days.${custom ? " Print it or save it as a PDF from the page." : " It prints as one page."}</p></td></tr>
 <tr><td style="padding:12px 24px;border-top:1px solid #eee;font-family:Arial;font-size:11px;color:#888">Set up by ${esc(setBy || "a DST coach")}.${unsubscribe ? ` <a href="${esc(unsubscribe)}" style="color:#888">Stop these emails</a>.` : ""}</td></tr>
 </table></td></tr></table></body></html>`;
   }
