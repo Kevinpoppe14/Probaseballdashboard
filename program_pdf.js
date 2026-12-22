@@ -357,4 +357,230 @@
     return { pdf, pages, fits };
   }
   window.buildProgramPdfByDay = buildProgramPdfByDay;
+
+  // ---- Progression Sheet ------------------------------------------------------------------------------------------------
+  // The other program layout (the Calendar Sheet above is weeks down the page with the days side by side). Here each day
+  // is its own table down a portrait page: a row an exercise (A1, A2... under a "Section A · Rest" bar), and a column a
+  // week, so one exercise's progression reads across the row (2x3, 3x3, 4x3...). The warm-up is the first row, and each
+  // day ends with a line for notes. A day is the same place in each week (or the same weekday on a throwing program).
+  // Programs of more than six weeks get a second table under the first (Weeks 7-12). Speed and series programs, laid
+  // out in sections rather than A1/A2, print as the Calendar Sheet. Same arguments and result as buildProgramPdf.
+  async function buildProgramPdfProgression(program, athleteName, cubsLogo = false, into = null) {
+    const weeks = program.weeks || [];
+    const speedish = (window.isSpeedProgram && window.isSpeedProgram(program)) || (window.isSeriesProgram && window.isSeriesProgram(program));
+    if (!weeks.length || speedish) return buildProgramPdf(program, athleteName, cubsLogo, into);
+    const { jsPDF } = window.jspdf;
+    let pdf = into;
+    if (pdf) pdf.addPage("letter", "portrait"); else pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "letter" });
+    const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight(), M = 30;
+    const C = cubsLogo ? { accent: [14, 51, 134], ink: [14, 51, 134], tint: [228, 234, 246] } : { accent: [200, 16, 46], ink: [26, 26, 26], tint: [251, 234, 236] };
+    const loadImg = (src, cors) => new Promise((res, rej) => { const im = new Image(); if (cors) im.crossOrigin = "anonymous"; im.onload = () => res(im); im.onerror = rej; im.src = src; });
+    let logo = null, logoRatio = 1;
+    if (cubsLogo) {
+      try {
+        const im = await loadImg("https://www.mlbstatic.com/team-logos/112.svg", true);
+        const c = document.createElement("canvas"); c.width = 400; c.height = Math.round((400 * (im.naturalHeight || 1)) / (im.naturalWidth || 1));
+        c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); logo = c.toDataURL("image/png"); logoRatio = c.width / c.height;
+      } catch (e) { logo = null; }
+    }
+    if (!logo) { try { const im = await loadImg("assets/dst-logo.png"); logo = im; logoRatio = im.naturalWidth / im.naturalHeight; } catch (e) { /* no logo: still prints */ } }
+    const Rx = window.ProgramRx;
+    const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const clean = (t) => String(t == null ? "" : t).replace(/[×✕]/g, "x").replace(/[–—]/g, "-").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[^\x00-\xFF]/g, "");
+    const pageStart = pdf.internal.getNumberOfPages();
+
+    // the days: each session in the same place (or on the same weekday) in every week
+    const byKey = new Map();
+    weeks.forEach((w, wi) => (w.sessions || []).forEach((s, si) => {
+      const key = s.tpDay != null ? `t${s.tpDay}` : `i${si}`;
+      if (!byKey.has(key)) byKey.set(key, { sort: s.tpDay != null ? s.tpDay : si, cells: [], no: si + 1, tp: s.tpDay });
+      byKey.get(key).cells[wi] = s;
+    }));
+    const days = [...byKey.values()].sort((a, b) => a.sort - b.sort);
+    const dayTitle = (d, i) => {
+      const first = d.cells.find(Boolean) || {};
+      const nm = String(first.name || "").replace(/^\s*day\s*\d+\s*[-–—:·.]*\s*/i, "").trim();
+      return { head: d.tp != null ? DAYS[d.tp].toUpperCase() : `DAY ${i + 1}`, name: nm };
+    };
+
+    // page header: program name (and athlete) top left, logo top right with name and date lines under it, a rule
+    const headH = 54;
+    const drawHeader = (cont) => {
+      const lw = logo ? 26 * logoRatio : 0;
+      if (logo) pdf.addImage(logo, "PNG", W - M - lw, M - 4, lw, 26);
+      pdf.setFont("helvetica", "bold"); pdf.setFontSize(15); pdf.setTextColor(...C.ink);
+      const maxT = W - 2 * M - lw - 20;
+      pdf.text(pdf.splitTextToSize(clean(program.name || "Program").toUpperCase(), maxT)[0], M, M + 10);
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(8.5); pdf.setTextColor(95);
+      const nd = days.length, nw = weeks.length;
+      const sub = cont ? "Continued" : [`${nw} week${nw === 1 ? "" : "s"} · ${nd} day${nd === 1 ? "" : "s"} a week`, clean(program.description || "").split(/\n/)[0]].filter(Boolean).join(" · ");
+      pdf.text(pdf.splitTextToSize(sub, maxT)[0], M, M + 23);
+      pdf.setFont("helvetica", "bold"); pdf.setFontSize(8); pdf.setTextColor(...C.ink);
+      const y = M + 38, xr = W - M;
+      pdf.text("DATE:", xr - 110, y); pdf.setDrawColor(120); pdf.setLineWidth(0.6); pdf.line(xr - 84, y + 1.5, xr, y + 1.5);
+      pdf.text("NAME:", M, y);
+      if (athleteName) { pdf.setFont("helvetica", "normal"); pdf.text(clean(athleteName), M + 32, y); }
+      else pdf.line(M + 32, y + 1.5, M + 210, y + 1.5);
+      pdf.setDrawColor(...C.accent); pdf.setLineWidth(2); pdf.line(M, M + headH - 6, W - M, M + headH - 6);
+    };
+    drawHeader(false);
+    let y = M + headH + 4;
+    const bottom = H - M;
+    const newPage = () => { pdf.addPage("letter", "portrait"); drawHeader(true); y = M + headH + 4; };
+
+    const CHUNK = 6;
+    const fs = 7.6, lh = fs * 1.18, padX = 4, padY = 3.2;
+    const blkW = 30;
+    days.forEach((d, di) => {
+      const t = dayTitle(d, di);
+      for (let w0 = 0; w0 < weeks.length; w0 += CHUNK) {
+        const wks = weeks.slice(w0, w0 + CHUNK).map((w, k) => ({ w, i: w0 + k }));
+        const n = wks.length;
+        const exW = n <= 3 ? 230 : n <= 4 ? 196 : n <= 5 ? 172 : 150;
+        const wkW = (W - 2 * M - blkW - exW) / n;
+        const xEx = M + blkW, xWk = (k) => M + blkW + exW + k * wkW;
+        // the rows: warm-up, then each exercise place, with a section bar where a new letter starts
+        const sess = wks.map(({ i }) => d.cells[i] || null);
+        const rows = [];
+        const warm = sess.map((s) => clean((s && s.warmup) || "").trim());
+        if (warm.some(Boolean)) rows.push({ kind: "warm", cells: warm });
+        const len = Math.max(0, ...sess.map((s) => ((s && s.exercises) || []).length));
+        const ref = sess.reduce((a, s) => (((s && s.exercises) || []).length > ((a && a.exercises) || []).length ? s : a), null) || { exercises: [] };
+        const labels = window.exerciseLabels(ref.exercises);
+        for (let r = 0; r < len; r++) {
+          const ex = sess.map((s) => ((s && s.exercises) || [])[r] || null);
+          const base = ref.exercises[r] || ex.find(Boolean);
+          if (!base || !(String(base.name || "").trim())) continue;
+          const label = (labels[r] || "").replace(/\.$/, "");
+          const letter = label.replace(/\d+$/, "");
+          if (!rows.length || rows[rows.length - 1].letter !== letter) {
+            // the section's rest: the first one written among its exercises
+            let rest = "";
+            for (let q = r; q < len && (labels[q] || "").replace(/\d+\.$/, "") === letter; q++) { const e = ref.exercises[q]; if (e && String(e.rest || "").trim()) { rest = String(e.rest).trim(); break; } }
+            rows.push({ kind: "section", letter, text: `SECTION ${letter}${rest ? `  ·  REST: ${clean(rest).toUpperCase()}` : ""}` });
+          }
+          const note = [base.tempo ? `Tempo ${base.tempo}` : "", String(base.notes || "").trim()].filter(Boolean).join(" · ");
+          const cells = ex.map((e) => {
+            if (!e || !String(e.name || "").trim()) return "";
+            const rx = [Rx.text(e), Rx.extrasText(e)].filter(Boolean).join(" · ");
+            const other = window.exerciseNameKey && window.exerciseNameKey(e.name) !== window.exerciseNameKey(base.name) ? `${e.name}: ` : "";
+            return clean(`${other}${rx}`).replace(/(\d)x(\d)/g, "$1 x $2").trim() || "-";
+          });
+          rows.push({ kind: "ex", letter, label, name: clean(base.name), note: clean(note), cells });
+        }
+        // measure each row
+        const wrap = (txt, w, size, style) => { pdf.setFont("helvetica", style); pdf.setFontSize(size); return txt ? pdf.splitTextToSize(txt, w - 2 * padX) : []; };
+        rows.forEach((row) => {
+          if (row.kind === "section") { row.h = 13; return; }
+          if (row.kind === "warm") {
+            const same = row.cells.every((c) => c === row.cells.find(Boolean));
+            row.same = same;
+            row.nameL = wrap("Warm-up", exW, fs + 0.6, "bold");
+            row.noteL = same ? wrap(row.cells.find(Boolean), exW, fs - 0.6, "normal") : [];
+            row.cellL = row.cells.map((c) => (same ? [] : wrap(c, wkW, fs - 0.4, "bold"))); // the same every week: written once, the cells left to write in
+          } else {
+            row.nameL = wrap(row.name, exW, fs + 0.6, "bold");
+            row.noteL = wrap(row.note, exW, fs - 0.8, "normal");
+            row.cellL = row.cells.map((c) => wrap(c, wkW, fs, "bold"));
+          }
+          const left = row.nameL.length * (fs + 0.6) * 1.18 + row.noteL.length * (fs - 0.8) * 1.2;
+          const right = Math.max(0, ...row.cellL.map((l) => l.length * lh));
+          row.h = Math.max(left, right, lh) + 2 * padY;
+        });
+        const titleH = 17, thH = 14, notesH = 18;
+        // table title bar and the week heading, repeated when the table runs onto a new page
+        const drawTitle = (cont) => {
+          pdf.setDrawColor(...C.ink); pdf.setLineWidth(0.8); pdf.rect(M, y, W - 2 * M, titleH);
+          pdf.setFillColor(...C.accent); pdf.rect(M, y, 5, titleH, "F");
+          pdf.setFont("helvetica", "bold"); pdf.setFontSize(10); pdf.setTextColor(...C.ink);
+          const h1 = `${t.head} -`;
+          pdf.text(h1, M + 11, y + 11.8);
+          const x2 = M + 11 + pdf.getTextWidth(h1) + 4;
+          pdf.text(t.name ? t.name.toUpperCase() : "", x2, y + 11.8);
+          const tail = [weeks.length > CHUNK ? `Weeks ${w0 + 1}-${w0 + n}` : "", cont ? "(continued)" : ""].filter(Boolean).join(" ");
+          if (tail) { pdf.setFont("helvetica", "normal"); pdf.setFontSize(8); pdf.setTextColor(95); pdf.text(tail, W - M - 6, y + 11.5, { align: "right" }); }
+          y += titleH;
+          pdf.setFillColor(242, 242, 242); pdf.rect(M, y, W - 2 * M, thH, "F");
+          pdf.setFont("helvetica", "bold"); pdf.setFontSize(7.5); pdf.setTextColor(...C.ink);
+          pdf.text("BLK", M + blkW / 2, y + 9.6, { align: "center" });
+          pdf.text("EXERCISE", xEx + padX, y + 9.6);
+          wks.forEach(({ w, i }, k) => pdf.text(clean(/^week\s*\d+$/i.test(String(w.name || "").trim()) || !w.name ? `WK ${i + 1}` : String(w.name)).toUpperCase().slice(0, 14), xWk(k) + wkW / 2, y + 9.6, { align: "center" }));
+          pdf.setDrawColor(190); pdf.setLineWidth(0.5); pdf.rect(M, y, W - 2 * M, thH);
+          y += thH;
+        };
+        if (y + titleH + thH + (rows[0] ? rows[0].h : 0) + 14 > bottom) newPage();
+        else if (di > 0 || w0 > 0) y += 10;
+        drawTitle(false);
+        rows.forEach((row) => {
+          if (y + row.h > bottom) { newPage(); drawTitle(true); }
+          if (row.kind === "section") {
+            pdf.setFillColor(...C.tint); pdf.rect(M, y, W - 2 * M, row.h, "F");
+            pdf.setFont("helvetica", "bold"); pdf.setFontSize(7.6); pdf.setTextColor(...C.accent);
+            pdf.text(row.text, M + padX, y + 9.2);
+            pdf.setDrawColor(190); pdf.setLineWidth(0.5); pdf.rect(M, y, W - 2 * M, row.h);
+            y += row.h; return;
+          }
+          // the label cell, the exercise, then a cell a week
+          pdf.setFont("helvetica", "bold"); pdf.setFontSize(row.kind === "warm" ? 6.8 : 8.5); pdf.setTextColor(...C.accent);
+          pdf.text(row.kind === "warm" ? "WARM" : row.label, M + blkW / 2, y + row.h / 2 + 3, { align: "center" });
+          let ty = y + padY + (fs + 0.6) * 0.9;
+          pdf.setFont("helvetica", "bold"); pdf.setFontSize(fs + 0.6); pdf.setTextColor(...C.ink);
+          row.nameL.forEach((l) => { pdf.text(l, xEx + padX, ty); ty += (fs + 0.6) * 1.18; });
+          pdf.setFont("helvetica", "normal"); pdf.setFontSize(fs - 0.8); pdf.setTextColor(105);
+          row.noteL.forEach((l) => { pdf.text(l, xEx + padX, ty - 1); ty += (fs - 0.8) * 1.2; });
+          row.cellL.forEach((lines, k) => {
+            pdf.setFont("helvetica", "bold"); pdf.setFontSize(row.kind === "warm" && !row.same ? fs - 0.4 : fs);
+            if (row.kind === "warm") pdf.setTextColor(...C.accent); else pdf.setTextColor(...C.ink);
+            const blockH = lines.length * lh;
+            let cy = y + (row.h - blockH) / 2 + lh * 0.78;
+            lines.forEach((l) => { pdf.text(l, xWk(k) + padX, cy); cy += lh; });
+          });
+          pdf.setDrawColor(190); pdf.setLineWidth(0.5);
+          pdf.rect(M, y, W - 2 * M, row.h);
+          pdf.line(xEx, y, xEx, y + row.h);
+          wks.forEach((_, k) => pdf.line(xWk(k), y, xWk(k), y + row.h));
+          y += row.h;
+        });
+        // a line for notes under the day
+        if (y + notesH > bottom) { newPage(); drawTitle(true); }
+        pdf.setDrawColor(...C.ink); pdf.setLineWidth(0.8); pdf.rect(M, y, W - 2 * M, notesH);
+        pdf.setFont("helvetica", "bold"); pdf.setFontSize(7.5); pdf.setTextColor(...C.accent);
+        pdf.text("NOTES:", M + padX, y + 11.5);
+        y += notesH;
+      }
+    });
+    // page numbers, once the page count is known
+    const end = pdf.internal.getNumberOfPages(), count = end - pageStart + 1;
+    if (count > 1) for (let p = pageStart; p <= end; p++) {
+      pdf.setPage(p); pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5); pdf.setTextColor(120);
+      pdf.text(`Page ${p - pageStart + 1} of ${count}`, W - M, H - 14, { align: "right" });
+    }
+    pdf.setPage(end);
+    return { pdf, pages: count, fits: true, fontSize: fs };
+  }
+  window.buildProgramPdfProgression = buildProgramPdfProgression;
+
+  // The two layouts by name, for the layout pickers beside Print / Save PDF. The last one picked is remembered on this
+  // computer (localStorage), so Print all and the other print buttons use it too.
+  const PROGRAM_LAYOUTS = [
+    { id: "calendar", name: "Calendar Sheet", hint: "Landscape, usually one page: the weeks down the page, each week's days side by side." },
+    { id: "progression", name: "Progression Sheet", hint: "Portrait: a table a day, exercises down the side and the weeks across, so each exercise's progression reads along its row." },
+  ];
+  const LAYOUT_KEY = "dst-program-pdf-layout";
+  window.PROGRAM_PDF_LAYOUTS = PROGRAM_LAYOUTS;
+  window.programPdfLayout = () => { try { const v = localStorage.getItem(LAYOUT_KEY); return PROGRAM_LAYOUTS.some((l) => l.id === v) ? v : "calendar"; } catch (e) { return "calendar"; } };
+  window.setProgramPdfLayout = (v) => { try { localStorage.setItem(LAYOUT_KEY, v); } catch (e) { /* private mode: just not remembered */ } };
+  window.buildProgramPdfAs = (layout, program, athleteName, cubsLogo, into) => ((layout || window.programPdfLayout()) === "progression" ? buildProgramPdfProgression(program, athleteName, cubsLogo, into) : buildProgramPdf(program, athleteName, cubsLogo, into));
+
+  // The layout picker beside a Print / Save PDF button (dashboard only: the phone page has no React)
+  if (window.React) {
+    window.ProgramLayoutPicker = function ProgramLayoutPicker() {
+      const [v, setV] = window.React.useState(window.programPdfLayout());
+      const cur = PROGRAM_LAYOUTS.find((l) => l.id === v) || PROGRAM_LAYOUTS[0];
+      return window.React.createElement("select", {
+        className: "program-layout-pick", value: v, "aria-label": "PDF layout", title: `PDF layout: ${cur.name}. ${cur.hint}`,
+        onChange: (e) => { setV(e.target.value); window.setProgramPdfLayout(e.target.value); },
+      }, PROGRAM_LAYOUTS.map((l) => window.React.createElement("option", { key: l.id, value: l.id, title: l.hint }, l.name)));
+    };
+  }
 })();

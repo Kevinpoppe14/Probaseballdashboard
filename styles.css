@@ -5008,3 +5008,7 @@ table.roster-with-plans > tbody > tr:not(.roster-plan-row) > td { border-bottom:
 .program-new .pop-menu { display: inline-flex; }
 .program-card-btns { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; }
 .program-card-btns .pop-menu { display: inline-flex; }
+/* the PDF layout picker beside Print / Save PDF (Calendar Sheet / Progression Sheet, program_pdf.js) */
+.program-layout-pick { font-size: 12px; padding: 3px 6px; max-width: 170px; flex: 0 0 auto; }
+.program-modal-layout { margin-right: 8px; }
+.program-modal-layout .program-layout-pick { vertical-align: middle; }

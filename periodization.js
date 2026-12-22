@@ -340,6 +340,7 @@
         <div className="zoom-modal program-modal" onClick={(e) => e.stopPropagation()}>
           <button className="zoom-close" onClick={onClose} aria-label="Close">×</button>
           <h2>{program.name}</h2>
+          {window.buildProgramPdf && window.ProgramLayoutPicker && <span className="program-modal-layout"><window.ProgramLayoutPicker /></span>}
           {window.buildProgramPdf && <button className="btn program-modal-pdf" onClick={exportPdf}>Print / Save PDF{athlete ? ` for ${athlete.name}` : ""}</button>}
           {program.description && <p className="program-modal-desc">{program.description}</p>}
           {(program.weeks || []).map((w, wi) => (
@@ -742,6 +743,7 @@
             </button>
           )}
           <button className={`btn btn-secondary ppt-weekview ${weekView ? "active" : ""}`} title="Every program running in one week, side by side" onClick={() => setWeekView((v) => !v)}>{weekView ? "Hide week view" : "Week view"}</button>
+          {window.openProgramsPdf && window.ProgramLayoutPicker && <window.ProgramLayoutPicker />}
           {window.openProgramsPdf && <button className="btn btn-secondary ppt-printall" title="Every program on this plan in one PDF" onClick={printAll}>Print all</button>}
         </h2>
         <p className="ppt-intro">Every phase on the periodization timeline has its program here, one tab per phase: pick a row, then a phase. Build each one or start from a saved program, and changes save as you go. Week view shows everything running in a week side by side, and Print all exports every phase to one PDF.</p>

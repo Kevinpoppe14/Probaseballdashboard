@@ -1350,7 +1350,8 @@ async function openProgramPdf(program, athleteName, cubsLogo) {
   const tab = window.open("", "_blank");
   if (tab) tab.document.title = `Building ${title}…`;
   try {
-    const built = await buildProgramPdf(program, athleteName, cubsLogo);
+    const layout = window.programPdfLayout ? window.programPdfLayout() : "calendar"; // the layout picked beside the button (program_pdf.js)
+    const built = await (window.buildProgramPdfAs ? window.buildProgramPdfAs(layout, program, athleteName, cubsLogo) : buildProgramPdf(program, athleteName, cubsLogo));
     const { pdf, fits } = built;
     pdf.setProperties({ title });
     const { pages } = built;
@@ -1359,7 +1360,7 @@ async function openProgramPdf(program, athleteName, cubsLogo) {
     // and whether anything had to be cut off, is handed back for the caller to show beside its button instead.
     if (tab) tab.location.href = pdf.output("bloburl");
     else pdf.save(`${title.replace(/[\\/:*?"<>|]/g, "")}.pdf`);
-    return { pages, fits, fontSize: built.fontSize };
+    return { pages, fits, fontSize: built.fontSize, layout };
   } catch (e) {
     if (tab) tab.close();
     throw e;
@@ -1373,7 +1374,7 @@ async function openProgramsPdf(programs, athleteName, cubsLogo, title) {
   try {
     let pdf = null, pages = 0;
     for (const program of programs) {
-      const built = await buildProgramPdf(program, athleteName, cubsLogo, pdf);
+      const built = await (window.buildProgramPdfAs ? window.buildProgramPdfAs(null, program, athleteName, cubsLogo, pdf) : buildProgramPdf(program, athleteName, cubsLogo, pdf));
       pdf = built.pdf;
       pages += built.pages;
     }
@@ -1390,6 +1391,7 @@ window.openProgramsPdf = openProgramsPdf;
 // what to tell the coach after a PDF opens, or "" when it fitted on one page
 function programPdfNote(result) {
   if (!result) return "";
+  if (result.layout === "progression") return result.pages > 1 ? `Progression Sheet, ${result.pages} pages.` : "";
   if (!result.fits) return "One week is too long to fit on a page even at the smallest text size, so part of it is cut off. Try fewer exercises per day.";
   return result.pages > 1 ? `Too long for one page at a readable size, so it is on ${result.pages} pages.` : "";
 }
@@ -1415,6 +1417,7 @@ function ProgramPdfButton({ program, disabled, athlete: fixedAthlete, primary })
 
   return (
     <span className="program-pdf">
+      {window.ProgramLayoutPicker && <window.ProgramLayoutPicker />}
       {!fixedAthlete && (<select value={athleteId} onChange={(e) => setAthleteId(e.target.value)} title="Athlete name to print on the PDF">
         <option value="">No athlete name</option>
         {athletes.map((a) => <option key={a.id} value={String(a.id)}>{a.name}</option>)}
