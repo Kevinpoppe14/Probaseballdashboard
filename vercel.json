@@ -30,7 +30,7 @@
     "api/equipment-alert.js": { "maxDuration": 30 },
     "api/slot-pull.js": { "maxDuration": 20 },
     "api/ideas.js": { "maxDuration": 20 },
-    "api/reports.js": { "maxDuration": 60 },
+    "api/reports.js": { "maxDuration": 300, "includeFiles": "node_modules/@sparticuz/chromium/bin/**" },
     "api/weekly-roster-email.js": { "maxDuration": 60 },
     "api/daily-activity-email.js": { "maxDuration": 60 },
     "api/form-check.js": { "maxDuration": 30 },

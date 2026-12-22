@@ -627,7 +627,7 @@ ${G.people.slice(0, 30).map((p) => `<tr><td style="${cell}">${esc(p.athlete.name
 <tr><td style="background:#1a1a1a;padding:18px 24px;border-bottom:4px solid ${RED}"><div style="font-family:Arial;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#ccc">Dynamic Sports Training · Report</div><div style="font-family:Arial;font-size:21px;font-weight:800;color:#fff;margin-top:4px">${esc(title)}</div></td></tr>
 <tr><td style="padding:16px 24px">${note ? `<p style="font-family:Arial;font-size:13px;color:#333">${esc(note)}</p>` : ""}${body}
 <p style="margin:18px 0 6px"><a href="${esc(link)}" style="display:inline-block;background:${RED};color:#fff;font-family:Arial;font-size:14px;font-weight:700;text-decoration:none;padding:11px 20px;border-radius:7px">Open the full report</a></p>
-<p style="font-family:Arial;font-size:11px;color:#888">The link shows this report only and works for 30 days.${custom ? " Print it or save it as a PDF from the page." : " It prints as one page."}</p></td></tr>
+<p style="font-family:Arial;font-size:11px;color:#888">${custom && custom.attached ? "The full report, charts and all, is attached as a PDF. The link opens it as a page, built with the latest data, for 30 days." : `The link shows this report only and works for 30 days.${custom ? " Print it or save it as a PDF from the page." : " It prints as one page."}`}</p></td></tr>
 <tr><td style="padding:12px 24px;border-top:1px solid #eee;font-family:Arial;font-size:11px;color:#888">Set up by ${esc(setBy || "a DST coach")}.${unsubscribe ? ` <a href="${esc(unsubscribe)}" style="color:#888">Stop these emails</a>.` : ""}</td></tr>
 </table></td></tr></table></body></html>`;
   }

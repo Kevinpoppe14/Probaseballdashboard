@@ -81,13 +81,23 @@ async function signedIn(bearer) {
   } catch (e) { return null; }
 }
 
-async function sendEmail({ to, subject, html, replyTo }) {
+// attachments: [{ filename, content (a Buffer) }]: the email goes as multipart/mixed, the HTML then each file
+async function sendEmail({ to, subject, html, replyTo, attachments }) {
   const { google } = require("googleapis");
   const creds = JSON.parse(requireEnv("GMAIL_SERVICE_ACCOUNT_JSON"));
   const jwt = new google.auth.JWT({ email: creds.client_email, key: creds.private_key, scopes: ["https://www.googleapis.com/auth/gmail.send"], subject: SEND_AS_EMAIL });
   const gmail = google.gmail({ version: "v1", auth: jwt });
   const enc = (s) => `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
-  const lines = [`From: DST Reports <${SEND_AS_EMAIL}>`, `To: ${to}`, replyTo && replyTo !== SEND_AS_EMAIL ? `Reply-To: ${replyTo}` : null, `Subject: ${enc(subject)}`, "MIME-Version: 1.0", 'Content-Type: text/html; charset="UTF-8"', "", html].filter((l) => l !== null);
+  const files = (attachments || []).filter((a) => a && a.content);
+  const boundary = `dst-${crypto.randomBytes(8).toString("hex")}`;
+  const fname = (n) => String(n || "report.pdf").replace(/["\r\n]/g, "");
+  const body = !files.length ? ['Content-Type: text/html; charset="UTF-8"', "", html] : [
+    `Content-Type: multipart/mixed; boundary="${boundary}"`, "",
+    `--${boundary}`, 'Content-Type: text/html; charset="UTF-8"', "", html, "",
+    ...files.flatMap((a) => [`--${boundary}`, `Content-Type: application/pdf; name="${fname(a.filename)}"`, "Content-Transfer-Encoding: base64", `Content-Disposition: attachment; filename="${fname(a.filename)}"`, "", a.content.toString("base64").replace(/.{76}/g, "$&\r\n"), ""]),
+    `--${boundary}--`, "",
+  ];
+  const lines = [`From: DST Reports <${SEND_AS_EMAIL}>`, `To: ${to}`, replyTo && replyTo !== SEND_AS_EMAIL ? `Reply-To: ${replyTo}` : null, `Subject: ${enc(subject)}`, "MIME-Version: 1.0", ...body].filter((l) => l !== null);
   const raw = Buffer.from(lines.join("\r\n"), "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   await gmail.users.messages.send({ userId: "me", requestBody: { raw } });
 }
@@ -122,6 +132,44 @@ async function buildSport(query, spec, today, given) {
   return { sport: true, kind: spec.kind, data, athletes, title: `${spec.kind === "individual" ? athletes[0].name : label}: ${SR.nameOf(spec.sport)}` };
 }
 const buildAny = (query, spec, today) => (spec.sport && SR.isType(spec.sport) ? buildSport(query, spec, today) : Engine.build(query, spec, { today }));
+// ---- the full report as a PDF, attached to the email (charts don't show in an email body: mail apps drop SVG) ----
+// A headless Chrome (@sparticuz/chromium, made for serverless) prints the report page as the browser's Print / Save PDF
+// would. One browser per request, shared by every PDF the request makes, closed when the request ends.
+let browserP = null;
+function browser() {
+  if (!browserP) browserP = (async () => {
+    // Vercel runs on Amazon Linux 2023; this tells the package to unpack the libraries Chrome needs there
+    if (!process.env.AWS_LAMBDA_JS_RUNTIME) process.env.AWS_LAMBDA_JS_RUNTIME = "nodejs22.x";
+    const chromium = require("@sparticuz/chromium");
+    const puppeteer = require("puppeteer-core");
+    return puppeteer.launch({ args: chromium.args, executablePath: await chromium.executablePath(), headless: true, defaultViewport: { width: 1100, height: 1400 } });
+  })().catch((e) => { browserP = null; throw e; });
+  return browserP;
+}
+async function closeBrowser() {
+  if (!browserP) return;
+  const b = await browserP.catch(() => null);
+  browserP = null;
+  if (b) await b.close().catch(() => null);
+}
+// the server's Chrome has no Segoe UI or Arial: Open Sans (a web font) stands in, in the charts too
+const PDF_FONT = `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700;800&display=block"><style>body,body *,svg text{font-family:"Open Sans",Arial,sans-serif !important}</style>`;
+async function pdfOf(html) {
+  const page = await (await browser()).newPage();
+  try {
+    await page.setContent(html.replace("</head>", `${PDF_FONT}</head>`), { waitUntil: "networkidle0", timeout: 25000 });
+    await page.evaluate(() => (document.fonts ? document.fonts.ready : null)).catch(() => null);
+    return Buffer.from(await page.pdf({ format: "Letter", printBackground: true, preferCSSPageSize: true }));
+  } finally { await page.close().catch(() => null); }
+}
+// a built report's PDF, made once and shared by everyone it goes to (null if it couldn't be made: the email still goes)
+async function pdfFor(built) {
+  if (!built.sport || !built.data || !built.data.html) return null;
+  if (built.pdf === undefined) built.pdf = await pdfOf(built.data.html).catch((e) => { console.error("report PDF failed:", e.message || e); return null; });
+  return built.pdf;
+}
+const pdfName = (title, day) => `${String(title).replace(/[^\w\s.,'-]/g, " ").replace(/\s+/g, " ").trim()} ${day}.pdf`;
+
 // a sports science report as its own page, with a print button that stays off the paper
 const printable = (html) => html.replace("</body>", `<div class="sr-printbar" style="position:fixed;top:12px;right:12px;z-index:9"><button onclick="window.print()" style="background:#a52a34;color:#fff;border:0;border-radius:7px;padding:10px 16px;font:700 13px Arial,sans-serif;cursor:pointer">Print / Save PDF</button></div><style>@media print{.sr-printbar{display:none}}</style></body>`);
 
@@ -132,12 +180,13 @@ async function deliver(key, ctx, { built, spec, to, sched, setBy, note, athleteE
   ctx.links[token] = { spec, schedId: sched ? sched.id : null, to, created: new Date(now).toISOString(), exp: new Date(now + LINK_DAYS * 864e5).toISOString() };
   const outside = !DST_DOMAIN.test(to) && (!athleteEmail || athleteEmail.toLowerCase() !== to.toLowerCase());
   const link = `${APP_BASE_URL}/api/reports?t=${token}`, unsubscribe = sched && outside ? `${APP_BASE_URL}/api/reports?unsub=${token}` : null;
+  const pdf = await pdfFor(built);
   const html = built.sport
-    ? Engine.emailSummary({ custom: { title: built.title, body: SR.emailBody(built.data) }, link, setBy, note, unsubscribe })
+    ? Engine.emailSummary({ custom: { title: built.title, body: SR.emailBody(built.data), attached: !!pdf }, link, setBy, note, unsubscribe })
     : Engine.emailSummary({ kind: built.kind, data: built.data, link, setBy, note, unsubscribe });
   const title = built.sport ? built.title : built.kind === "individual" ? built.data.athlete.name : built.data.title;
   const subject = `${sched && sched.name ? `${sched.name}: ` : ""}${title}${built.sport ? "" : " report"} · ${ctx.today}`;
-  await sendEmail({ to, subject, html, replyTo: sched ? sched.createdBy : setBy });
+  await sendEmail({ to, subject, html, replyTo: sched ? sched.createdBy : setBy, attachments: pdf ? [{ filename: pdfName(title, ctx.today), content: pdf }] : [] });
   ctx.log.push({ at: new Date().toISOString(), schedId: sched ? sched.id : null, name: sched ? sched.name : "One-off", report: title, to, outside, by: (sched && sched.createdBy) || setBy });
   await fetch(`${SUPABASE_URL}/rest/v1/email_log`, { method: "POST", headers: sbHeaders(key, { Prefer: "return=minimal" }), body: JSON.stringify([{ sent_by: (sched && sched.createdBy) || setBy || "system", to_email: to, subject, kind: "report" }]) }).catch(() => null);
   return 1;
@@ -328,5 +377,7 @@ module.exports = async (req, res) => {
   } catch (e) {
     console.error("reports failed:", e.message || e);
     res.status(500).json({ error: "Something went wrong with the report. Try again." });
+  } finally {
+    await closeBrowser();
   }
 };
