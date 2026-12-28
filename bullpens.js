@@ -2378,6 +2378,8 @@
     const mark = marks[sel ? sel.key : ""] || (sel && sel.mark) || null;
     const [view, setView] = useState(() => { try { return localStorage.getItem("pdVideoView") === "front" ? "front" : "behind"; } catch (e) { return "behind"; } });
     const setViewKept = (v) => { setView(v); try { localStorage.setItem("pdVideoView", v); } catch (e) { /* not kept */ } };
+    // a ball release / grip clip is filmed from behind him: its clock reads that way
+    useEffect(() => { if (sel && sel.id && sel.view !== "mechanics") setView("behind"); }, [sel && sel.key]); // eslint-disable-line
     const [showClock, setShowClock] = useState(true);
     const saveTimer = useRef(null);
     const putMark = (m) => {
@@ -2609,6 +2611,324 @@
     return cv.toDataURL("image/png");
   }
 
+  // ---- the grip: the seams under his fingers, and the ball turned in his hand ----------------------------------------
+  // From one frame of a ball release / grip clip (filmed from behind him, the ball still in his fingers): the coach
+  // marks the ball and his finger pads, the seam is fitted to what shows between the fingers and turned by eye until it
+  // sits on the stitches, and TrackMan's spin axis for the pitch is drawn through the ball as this camera sees it. The
+  // seam orientation is where that axis comes out of the ball (u = Rᵀw, R the ball's turn in the camera's frame). In
+  // design, the ball turns under the finger pads and the axis, both kept where they are: a new pitch shape from the
+  // same hand. Kept on the pitch type's seams record as grip: { clipKey, label, t, circle, dots, R, tilt, eff,
+  // readingId, setAt }, with the seam orientation it gives saved as one of the readings (quality "grip").
+  const GRIP_PADS = [["I", "Index"], ["M", "Middle"], ["T", "Thumb"], ["R", "Ring"]];
+  const GRIP_S = 280; // the pictures (CSS pixels); the ball's radius in them is 0.38 of that, as drawBall draws it
+  const trM3 = (M) => [[M[0][0], M[1][0], M[2][0]], [M[0][1], M[1][1], M[2][1]], [M[0][2], M[1][2], M[2][2]]];
+  const turnDeg = (A, B) => { const M = mulM(A, trM3(B)); return (Math.acos(Math.max(-1, Math.min(1, (M[0][0] + M[1][1] + M[2][2] - 1) / 2))) * 180) / Math.PI; };
+  const r4 = (v) => Math.round(v * 10000) / 10000;
+  // on a picture of the ball (S across, the ball 0.38·S in radius, in the middle): the seam turned by R (yellow), the
+  // spin axis w (red: the near end solid, the far end dashed), the ball's rim and the finger pads
+  function paintGripMarks(ctx, S, { R = null, w = null, dots = [], rim = false }) {
+    const cx = S / 2, cy = S / 2, r = S * 0.38;
+    const X = (v) => cx + v[0] * r, Y = (v) => cy - v[1] * r;
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    if (rim) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, 2 * Math.PI); ctx.strokeStyle = "rgba(255, 255, 255, 0.55)"; ctx.lineWidth = 1; ctx.setLineDash([3, 4]); ctx.stroke(); ctx.setLineDash([]); }
+    if (R) {
+      ctx.beginPath();
+      let pen = false;
+      SEAM.line.forEach(({ p }) => { const q = app(R, p); if (q[2] < 0.02) { pen = false; return; } if (pen) ctx.lineTo(X(q), Y(q)); else { ctx.moveTo(X(q), Y(q)); pen = true; } });
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.45)"; ctx.lineWidth = 4; ctx.stroke();
+      ctx.strokeStyle = "rgba(255, 196, 0, 0.95)"; ctx.lineWidth = 2; ctx.stroke();
+    }
+    if (w) {
+      const f = w[2] >= 0 ? w : w.map((v) => -v), L = 1.32;
+      ctx.setLineDash([4, 4]); ctx.strokeStyle = "rgba(215, 38, 61, 0.8)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx - f[0] * r * L, cy + f[1] * r * L); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + f[0] * r * L, cy - f[1] * r * L);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.8)"; ctx.lineWidth = 5; ctx.stroke();
+      ctx.strokeStyle = "#d7263d"; ctx.lineWidth = 3; ctx.stroke();
+      ctx.beginPath(); ctx.arc(X(f), Y(f), 4.5, 0, 2 * Math.PI); ctx.fillStyle = "#d7263d"; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    dots.forEach((d) => {
+      const x = cx + d.x * r, y = cy + d.y * r, rad = r * 0.13;
+      ctx.beginPath(); ctx.arc(x, y, rad, 0, 2 * Math.PI);
+      ctx.fillStyle = "rgba(30, 110, 220, 0.6)"; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = "#fff"; ctx.font = `700 ${Math.round(rad * 1.1)}px "Open Sans", Arial, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(d.k, x, y + 0.5);
+    });
+  }
+
+  function GripLab({ clip, type, tilt, eff, rec, saveSeams, saveGoalU, uGoal, flightU, statAt, gradeOf, ref0 }) {
+    const SL = window.SeamLab;
+    const saved = rec.grip && rec.grip.clipKey === clip.key ? rec.grip : null;
+    // TrackMan's spin axis, as the camera behind him sees it (x to the right, y up, z back toward the camera)
+    const wCam = app(POV_M.pitcher, spinAxis(tilt, eff));
+    const uOf = (R) => (R ? SL.unit(app(trM3(R), wCam)) : null);
+    const [open, setOpen] = useState(!!saved);
+    const [url, setUrl] = useState("");
+    const [step, setStep] = useState(saved ? "seams" : "video");
+    const [frameT, setFrameT] = useState(saved ? saved.t : null);
+    const [frameOk, setFrameOk] = useState(0);
+    const [clicks, setClicks] = useState([]);
+    const [circle, setCircle] = useState(saved ? saved.circle : null); // the ball in the frame, in the video's pixels
+    const [dots, setDots] = useState(saved ? saved.dots || [] : []);
+    const [pad, setPad] = useState("I");
+    const [showDots, setShowDots] = useState(true);
+    const [gripR, setGripR] = useState(saved ? saved.R : null);
+    const [designR, setDesignR] = useState(null);
+    const [mode, setMode] = useState("grip");
+    const [cands, setCands] = useState(null);
+    const [ci, setCi] = useState(0);
+    const [busy, setBusy] = useState("");
+    const [err, setErr] = useState("");
+    const [, setDecals] = useState(0);
+    const vref = useRef(null), frameRef = useRef(null), wholeRef = useRef(null), cropRef = useRef(null), ballRef = useRef(null), drag = useRef(null);
+    useEffect(() => {
+      if (!open || url) return undefined;
+      let off = false;
+      window.BullpenCut.linkOf(clip.file).then((u) => { if (!off) setUrl(u); }).catch((e) => { if (!off) setErr(`The clip wouldn't open: ${e.message || e}`); });
+      return () => { off = true; };
+    }, [open]); // eslint-disable-line
+    useEffect(() => { const f = () => setDecals((n) => n + 1); window.addEventListener("bp-ball-decals", f); loadDecals(); return () => window.removeEventListener("bp-ball-decals", f); }, []);
+    // the frame: the video's picture now, kept whole at its own size
+    const grab = () => {
+      const v = vref.current;
+      if (!v || !v.videoWidth) return false;
+      const c = frameRef.current || (frameRef.current = document.createElement("canvas"));
+      c.width = v.videoWidth; c.height = v.videoHeight;
+      const g = c.getContext("2d", { willReadFrequently: true });
+      g.drawImage(v, 0, 0);
+      try { g.getImageData(0, 0, 1, 1); } catch (e) { setErr("The browser won't let this page read the video's frames (it's stored somewhere that doesn't allow it)."); return false; }
+      setFrameOk((n) => n + 1);
+      return true;
+    };
+    const onLoaded = () => {
+      const v = vref.current;
+      if (!v || frameT == null || frameOk) return;
+      v.addEventListener("seeked", () => grab(), { once: true });
+      v.currentTime = frameT;
+    };
+    const stepFrame = (n) => { const v = vref.current; if (!v) return; v.pause(); v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + n / 30)); };
+    const useFrame = () => { const v = vref.current; if (!v) return; v.pause(); setErr(""); if (grab()) { setFrameT(Math.round(v.currentTime * 1000) / 1000); setClicks([]); setStep("ball"); } };
+    // the whole frame, to click the ball on: its middle, then its edge
+    useEffect(() => {
+      const cv = wholeRef.current, src = frameRef.current;
+      if (step !== "ball" || !cv || !src) return;
+      cv.width = src.width; cv.height = src.height;
+      const g = cv.getContext("2d");
+      g.drawImage(src, 0, 0);
+      if (clicks[0]) { const s = Math.max(4, src.width / 160); g.strokeStyle = "#ffd400"; g.lineWidth = s / 2; g.beginPath(); g.moveTo(clicks[0].x - 2 * s, clicks[0].y); g.lineTo(clicks[0].x + 2 * s, clicks[0].y); g.moveTo(clicks[0].x, clicks[0].y - 2 * s); g.lineTo(clicks[0].x, clicks[0].y + 2 * s); g.stroke(); }
+    }, [step, frameOk, clicks]);
+    const ballClick = (ev) => {
+      const cv = wholeRef.current, b = cv.getBoundingClientRect();
+      const p = { x: ((ev.clientX - b.left) / b.width) * cv.width, y: ((ev.clientY - b.top) / b.height) * cv.height };
+      if (!clicks.length) { setClicks([p]); return; }
+      const o = clicks[0], r = Math.hypot(p.x - o.x, p.y - o.y);
+      if (r < 6) return;
+      const c = SL.gripCircle(frameRef.current, { x: o.x, y: o.y, r });
+      setCircle(c.edge >= 6 ? { x: r3(c.x), y: r3(c.y), r: r3(c.r) } : { x: r3(o.x), y: r3(o.y), r: r3(r) });
+      setClicks([]); setStep("fingers");
+    };
+    // the ball close up, from the frame, and the same ball drawn: the seam, the axis and the finger pads on both
+    const Rshown = mode === "design" && designR ? designR : gripR;
+    useEffect(() => {
+      const dpr = window.devicePixelRatio || 1;
+      const ready = (cv) => { cv.width = GRIP_S * dpr; cv.height = GRIP_S * dpr; const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); return g; };
+      const marks = { w: wCam, dots: showDots || step === "fingers" ? dots : [] };
+      const cv = cropRef.current, src = frameRef.current;
+      if (cv && src && circle && (step === "fingers" || step === "seams")) {
+        const g = ready(cv), k = circle.r / (GRIP_S * 0.38), half = (GRIP_S / 2) * k;
+        g.fillStyle = "#000"; g.fillRect(0, 0, GRIP_S, GRIP_S);
+        g.drawImage(src, circle.x - half, circle.y - half, 2 * half, 2 * half, 0, 0, GRIP_S, GRIP_S);
+        paintGripMarks(g, GRIP_S, { ...marks, R: step === "seams" ? Rshown : null, rim: step === "fingers" });
+      }
+      const bc = ballRef.current;
+      if (bc && Rshown && step === "seams") {
+        const g = ready(bc);
+        drawBall(g, GRIP_S, Rshown, colorOf(type), null, false);
+        paintGripMarks(g, GRIP_S, marks);
+      }
+    });
+    // finger pads: pick the finger, click its pad on the ball
+    const placeDot = (ev) => {
+      const b = cropRef.current.getBoundingClientRect(), rr = b.width * 0.38;
+      const x = (ev.clientX - b.left - b.width / 2) / rr, y = (ev.clientY - b.top - b.height / 2) / rr;
+      if (x * x + y * y > 1.3) return;
+      const next = [...dots.filter((d) => d.k !== pad), { k: pad, x: r3(x), y: r3(y) }];
+      setDots(next);
+      const free = GRIP_PADS.map(([k]) => k).find((k) => !next.some((d) => d.k === k));
+      if (free && GRIP_PADS.findIndex(([k]) => k === free) < 3) setPad(free);
+    };
+    // turning the ball: drag it (or the arrow keys); the finger pads and the axis stay where they are
+    const turn = (Q) => {
+      if (mode === "design") setDesignR((R) => mulM(Q, R || gripR));
+      else setGripR((R) => (R ? mulM(Q, R) : R));
+    };
+    const down = (ev) => {
+      if (step === "fingers" && ev.currentTarget === cropRef.current) { placeDot(ev); return; }
+      if (step !== "seams" || !Rshown) return;
+      ev.preventDefault();
+      ev.currentTarget.setPointerCapture(ev.pointerId);
+      drag.current = { x: ev.clientX, y: ev.clientY };
+    };
+    const move = (ev) => {
+      if (!drag.current) return;
+      const dx = ev.clientX - drag.current.x, dy = ev.clientY - drag.current.y, l = Math.hypot(dx, dy);
+      if (l < 0.5) return;
+      drag.current = { x: ev.clientX, y: ev.clientY };
+      const rr = ev.currentTarget.getBoundingClientRect().width * 0.38;
+      turn(rotM([dy / l, dx / l, 0], l / rr));
+    };
+    const up = () => { drag.current = null; };
+    const key = (ev) => {
+      if (step !== "seams" || !Rshown) return;
+      const a = (3 * Math.PI) / 180, m = { ArrowLeft: [[0, 1, 0], -a], ArrowRight: [[0, 1, 0], a], ArrowUp: [[1, 0, 0], -a], ArrowDown: [[1, 0, 0], a] }[ev.key];
+      if (!m) return;
+      ev.preventDefault();
+      turn(rotM(m[0], m[1]));
+    };
+    // the seam fitted to what shows between his fingers; the usual orientation when nothing fits
+    const usual = () => { const s = isTwoSeam(type) ? SEAM_AXIS.two : SEAM_AXIS.four; return mulM(alignM(s, wCam), rotM(s, 0.6)); };
+    const findSeams = async () => {
+      setErr(""); setBusy("Fitting the seam between his fingers…"); setMode("grip");
+      try {
+        const res = await SL.gripFit({ src: frameRef.current, circle, dots });
+        setCands(res.cands); setCi(0); setGripR(res.cands[0].R);
+      } catch (e) { setErr(e.message || String(e)); setCands(null); setGripR((R) => R || usual()); }
+      setBusy(""); setStep("seams");
+    };
+    const nextFit = () => { if (!cands || !cands.length) return; const i = (ci + 1) % cands.length; setCi(i); setGripR(cands[i].R); setMode("grip"); };
+    const saveGrip = () => {
+      if (!gripR) return;
+      const id = (saved && saved.readingId) || uid(), at = new Date().toISOString(), u = uOf(gripR).map(r3);
+      const g = { clipKey: clip.key, label: clip.label, t: frameT, circle, dots, R: gripR.map((row) => row.map(r4)), tilt, eff, readingId: id, setAt: at, setBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "" };
+      saveSeams(type, (x) => ({ ...x, grip: g, readings: [...(x.readings || []).filter((y) => y.id !== id), { id, date: clip.date || dayKey(Date.now()), at, clipKey: clip.key, label: `Grip · ${clip.label}`, u, quality: "grip", source: "grip" }] }));
+      setDesignR(null); setMode("design");
+    };
+    const isSaved = !!(saved && gripR && saved.R && turnDeg(gripR, saved.R) < 0.5 && JSON.stringify(saved.dots || []) === JSON.stringify(dots) && saved.t === frameT);
+    // design: start from the goal, if there is one (the smallest turn in his hand that puts it on the axis)
+    const startDesign = () => {
+      setMode("design");
+      if (designR || !gripR) return;
+      if (rec.goal && rec.goal.R) { setDesignR(rec.goal.R); return; }
+      if (uGoal) { const g = SL.nearestCopy(uGoal, uOf(gripR)); setDesignR(mulM(alignM(app(gripR, g), wCam), gripR)); }
+    };
+    // the numbers
+    const uGrip = uOf(gripR), uDesign = mode === "design" && designR ? uOf(designR) : null;
+    const sign = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`;
+    const dDesign = uGrip && uDesign ? SL.predictChange(uGrip, uDesign, tilt, eff) : null;
+    const gGrip = uGrip ? gradeOf(statAt(uGrip)) : null, gDesign = uDesign ? gradeOf(statAt(uDesign)) : null;
+    const turned = designR && gripR && mode === "design" ? Math.round(turnDeg(designR, gripR)) : 0;
+    // checked against TrackMan: the seams' push this grip implies, as a turn of the movement off the spin direction,
+    // beside the turn TrackMan shows between its spin direction (tilt) and the movement
+    const wrap = (m) => { let x = m % 720; if (x > 360) x -= 720; if (x < -360) x += 720; return x; };
+    const ssw = uGrip ? SL.sswBreak(uGrip, tilt, eff) : null;
+    const gripOff = ssw && ref0 && ref0.hb != null && ref0.ivb != null ? Math.round(wrap(((Math.atan2(ref0.hb, ref0.ivb) - Math.atan2(ref0.hb - ssw.hb, ref0.ivb - ssw.ivb)) / (2 * Math.PI)) * 720)) : null;
+    const tmOff = ref0 && ref0.hb != null && ref0.ivb != null && tilt != null ? seamOf({ hb: ref0.hb, ivb: ref0.ivb, tilt }) : null;
+    const flightGap = uGrip && flightU ? Math.round(SL.gapDeg(uGrip, flightU)) : null;
+    const offText = (m) => (m === 0 ? "none" : `${Math.abs(m)} min ${m > 0 ? "clockwise" : "counterclockwise"}`);
+    const STEPS = [["video", "1 · Release frame"], ["ball", "2 · The ball"], ["fingers", "3 · Finger pads"], ["seams", "4 · Seams"]];
+    const can = (s) => s === "video" || (s === "ball" && frameOk > 0) || (s === "fingers" && frameOk > 0 && circle) || (s === "seams" && frameOk > 0 && circle && gripR);
+    return (
+      <details className="sl-grip" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary><b>Grip: the seams under his fingers</b> <small>mark his finger pads on the release frame, line the seam up, then turn the ball in his hand</small></summary>
+        {open && (
+          <div className="sl-grip-body">
+            <div className="sl-grip-steps" role="tablist" aria-label="Grip steps">
+              {STEPS.map(([s, l]) => <button key={s} type="button" role="tab" aria-selected={step === s} className={`sl-grip-step${step === s ? " on" : ""}`} disabled={!can(s)} onClick={() => setStep(s)}>{l}</button>)}
+            </div>
+            {err && <p className="assess-row-note sl-err" role="alert">{err}</p>}
+            <div className="sl-grip-video" hidden={step !== "video"}>
+              {url ? <video ref={vref} src={url} controls muted playsInline preload="auto" crossOrigin="anonymous" onLoadedData={onLoaded} /> : <p className="timestamp-note">Opening the clip…</p>}
+              <span className="sl-actions">
+                <button type="button" className="btn btn-small-grey" onClick={() => stepFrame(-1)}>◀ 1 frame</button>
+                <button type="button" className="btn btn-small-grey" onClick={() => stepFrame(1)}>1 frame ▶</button>
+                <button type="button" className="btn btn-primary" disabled={!url} onClick={useFrame}>Use this frame</button>
+              </span>
+              <p className="timestamp-note">Stop on the last frame with the ball still in his fingers, where some stitches show between them.</p>
+            </div>
+            {step === "ball" && (
+              <div className="sl-grip-whole">
+                <p className="timestamp-note"><b>{clicks.length ? "Now click the edge of the ball." : "Click the middle of the ball."}</b> It's then fitted to the ball's edge.</p>
+                <canvas ref={wholeRef} onClick={ballClick} role="img" aria-label="The release frame: click the middle of the ball, then its edge" />
+              </div>
+            )}
+            {(step === "fingers" || step === "seams") && (
+              <div className="sl-grip-pics">
+                <figure>
+                  <canvas ref={cropRef} tabIndex={0} style={{ width: GRIP_S, height: GRIP_S }} className={step === "fingers" ? "placing" : "turning"}
+                    onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key}
+                    role="img" aria-label={step === "fingers" ? "The ball in his hand: click each finger pad" : "The ball in his hand with the fitted seam: drag to turn the ball"} />
+                  <figcaption>{step === "fingers" ? "The release frame: click each finger pad" : mode === "design" ? "The design's seams under his fingers" : "The release frame: drag until the yellow seam sits on the stitches"}</figcaption>
+                </figure>
+                {step === "seams" && Rshown && (
+                  <figure>
+                    <canvas ref={ballRef} tabIndex={0} style={{ width: GRIP_S, height: GRIP_S }} className="turning" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key}
+                      role="img" aria-label="The ball drawn as the camera sees it: drag to turn it under the finger pads" />
+                    <figcaption>{mode === "design" ? "Design: drag to turn the ball in his hand" : "His grip, drawn"}</figcaption>
+                  </figure>
+                )}
+                <div className="sl-grip-side">
+                  {step === "fingers" && (
+                    <React.Fragment>
+                      <p className="timestamp-note">Pick a finger, then click the middle of its pad on the ball.</p>
+                      <span className="sl-actions sl-grip-pads">
+                        {GRIP_PADS.map(([k, l]) => <button key={k} type="button" className={`bp-tag${pad === k ? " on" : ""}`} aria-pressed={pad === k} onClick={() => setPad(k)}>{l}{dots.some((d) => d.k === k) ? " ✓" : ""}</button>)}
+                      </span>
+                      <span className="sl-actions">
+                        {dots.length > 0 && <button type="button" className="btn btn-small-grey" onClick={() => setDots([])}>Clear pads</button>}
+                        <button type="button" className="btn btn-primary" disabled={!!busy} onClick={findSeams}>{busy ? "Fitting…" : "Find the seams"}</button>
+                      </span>
+                      {busy && <span className="assess-row-note" role="status">{busy}</span>}
+                    </React.Fragment>
+                  )}
+                  {step === "seams" && (
+                    <React.Fragment>
+                      <label className="sl-grip-check"><input type="checkbox" checked={showDots} onChange={(e) => setShowDots(e.target.checked)} /> Show finger placement</label>
+                      <div className="sl-grip-modes" role="group" aria-label="What dragging turns">
+                        <button type="button" className={`bp-tag${mode === "grip" ? " on" : ""}`} aria-pressed={mode === "grip"} onClick={() => setMode("grip")}>His grip (match the video)</button>
+                        <button type="button" className={`bp-tag${mode === "design" ? " on" : ""}`} aria-pressed={mode === "design"} disabled={!saved} title={saved ? undefined : "Save his grip first"} onClick={startDesign}>Design (turn the ball)</button>
+                      </div>
+                      {mode === "grip" ? (
+                        <React.Fragment>
+                          <p className="timestamp-note">Drag either ball (or use the arrow keys) until the yellow seam sits on the stitches showing between his fingers. {cands && cands.length > 1 ? `Fit ${ci + 1} of ${cands.length} (score ${cands[ci].z}): with so much of the ball covered, another fit can be the right one.` : ""}</p>
+                          <span className="sl-actions">
+                            {cands && cands.length > 1 && <button type="button" className="btn btn-small-grey" onClick={nextFit}>Next fit</button>}
+                            <button type="button" className="btn btn-small-grey" disabled={!!busy} onClick={findSeams}>{busy ? "Fitting…" : "Fit again"}</button>
+                            <button type="button" className="btn btn-primary" disabled={isSaved} onClick={saveGrip}>{isSaved ? "Grip saved" : "Save his grip"}</button>
+                          </span>
+                        </React.Fragment>
+                      ) : (
+                        <React.Fragment>
+                          <p className="timestamp-note">Drag the ball to turn it in his hand. His finger pads and TrackMan's spin axis stay put, so only the seams move under them.</p>
+                          {dDesign ? <p className="sl-mix">Turned {turned}° · {sign(dDesign.ivb)}" IVB · {sign(dDesign.hb)}" HB{gGrip != null && gDesign != null ? ` · grade ${gGrip} → ${gDesign}` : ""}</p> : <p className="sl-mix">Drag the ball to design.</p>}
+                          <span className="sl-actions">
+                            <button type="button" className="btn btn-primary" disabled={!uDesign} onClick={() => saveGoalU(uDesign, designR)}>Set as the goal</button>
+                            <button type="button" className="btn btn-small-grey" disabled={!designR} onClick={() => setDesignR(null)}>Back to his grip</button>
+                          </span>
+                        </React.Fragment>
+                      )}
+                    </React.Fragment>
+                  )}
+                </div>
+              </div>
+            )}
+            {step === "seams" && uGrip && (
+              <div className="sl-grip-check-tm">
+                <b>Checked against TrackMan</b>
+                <ul>
+                  <li>The red line is TrackMan's spin axis for his {type.toLowerCase()} ({tilt != null ? tiltText(tilt) : "no tilt"}, {Math.round(eff)}% efficient, {gyroOf(eff)}% gyro), drawn through the ball as this camera sees it. With the seam on the stitches, where it comes out of the ball is his seam orientation.</li>
+                  {gripOff != null && <li>This grip's seams should push the pitch <b>{offText(gripOff)}</b> off its spin direction ({sign(ssw.ivb)}" IVB, {sign(ssw.hb)}" HB, a DST estimate). {tmOff == null ? "" : Math.abs(tmOff) <= 4 ? "TrackMan's tilt on file follows the movement (the observed tilt), so it can't show that gap by itself: a report with the measured spin axis can." : `TrackMan shows ${offText(tmOff)} between its tilt and the movement: ${Math.sign(tmOff) === Math.sign(gripOff) ? "the same way as the grip says" : "the other way from the grip, so check the seam line"}.`}</li>}
+                  {flightGap != null && <li>The seam reading from the ball in flight is {flightGap}° from this grip{flightGap <= 25 ? ": they agree." : ": check that the seam sits on the stitches."}</li>}
+                  <li className="timestamp-note">Taken as the camera looking straight down the line he throws on, from behind him.</li>
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </details>
+    );
+  }
+
   // The seam orientation of one pitch type: readings from his clips, where it sits on the ball now, a goal, and what
   // turning the ball in his hand to the goal would do (the same spin direction, efficiency and rate). Kept on his
   // pitch design record: seams: { [type]: { readings: [{ id, date, at, clipKey, label, u, quality, z, frames,
@@ -2729,6 +3049,13 @@
       saveSeams(type, (x) => ({ ...x, goal: { u: uGoal.map(r3), setAt: new Date().toISOString(), setBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "", note: (x.goal && x.goal.note) || "" } }));
       setDraft(null);
     };
+    // a goal designed on the grip: the seam orientation, and the ball's turn in his hand that shows it
+    const saveGoalU = (u, R) => {
+      if (!u) return;
+      saveSeams(type, (x) => ({ ...x, goal: { u: u.map(r3), R: R ? R.map((row) => row.map((v) => Math.round(v * 10000) / 10000)) : undefined, setAt: new Date().toISOString(), setBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "", note: (x.goal && x.goal.note) || "" } }));
+      setDraft(null); setMix(1);
+    };
+    const flightU = SL.meanAxis(usable(readings.filter((r) => r.source !== "grip")).map((r) => r.u));
     const clearGoal = async () => {
       const ok = await window.askConfirm({ title: `Clear the ${type.toLowerCase()} seam goal?`, text: "The readings stay.", ok: "Clear", danger: true });
       if (ok) { saveSeams(type, (x) => { const rest = { ...x }; delete rest.goal; return rest; }); setDraft(null); }
@@ -2838,10 +3165,11 @@ tr.trend td { padding: 3px; }
           <details className="sl-readings">
             <summary>{readings.length} reading{readings.length === 1 ? "" : "s"} saved</summary>
             <table className="assess-table bp-table"><thead><tr><th>Date</th><th>Clip</th><th>Read</th><th>Spin a frame</th><th>Camera</th>{uGoal && <th>To goal</th>}<th></th></tr></thead>
-              <tbody>{readings.slice().reverse().map((r) => <tr key={r.id}><td>{shortDate(r.date)}</td><td>{r.label}</td><td>{r.quality}</td><td>{r.degPerFrame}°</td><td>{r.fps ? `≈${r.fps.toLocaleString()} fps` : "—"}</td>{uGoal && <td>{Math.round(SL.gapDeg(r.u, uGoal))}°</td>}<td><button type="button" className="bp-mod-btn" title="Remove this reading" onClick={() => dropReading(r)}>✕</button></td></tr>)}</tbody>
+              <tbody>{readings.slice().reverse().map((r) => <tr key={r.id}><td>{shortDate(r.date)}</td><td>{r.label}</td><td>{r.quality === "grip" ? "grip, by eye" : r.quality}</td><td>{r.degPerFrame != null ? `${r.degPerFrame}°` : "—"}</td><td>{r.fps ? `≈${r.fps.toLocaleString()} fps` : "—"}</td>{uGoal && <td>{Math.round(SL.gapDeg(r.u, uGoal))}°</td>}<td><button type="button" className="bp-mod-btn" title="Remove this reading" onClick={() => dropReading(r)}>✕</button></td></tr>)}</tbody>
             </table>
           </details>
         )}
+        {clip && <GripLab key={`grip-${type}-${clip.key}`} clip={clip} type={type} tilt={tilt} eff={eff} rec={rec} saveSeams={saveSeams} saveGoalU={saveGoalU} uGoal={uGoal} flightU={flightU} statAt={at} gradeOf={gradeOf} ref0={ref} />}
         <div className="sl-grid">
           <div className="sl-card">
             <h4>Seam orientation <small>click to set the goal</small></h4>

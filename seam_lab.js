@@ -644,6 +644,59 @@
     }
   }
 
+  // ---- the grip: the seams under his fingers, in one frame of a ball release / grip clip -------------------------
+  // src: a canvas (or video) holding the frame; circle: the ball's middle and radius there, in its pixels, as the coach
+  // marked it. Resolves the circle made exact (the ring where the brightness changes most).
+  function gripCircle(src, circle) {
+    const CW = 160, half = circle.r * 1.3, crop = document.createElement("canvas");
+    crop.width = CW; crop.height = CW;
+    const cg = crop.getContext("2d", { willReadFrequently: true });
+    cg.drawImage(src, circle.x - half, circle.y - half, 2 * half, 2 * half, 0, 0, CW, CW);
+    const L = lumOf(cg.getImageData(0, 0, CW, CW).data, CW * CW);
+    const c = refineCircle(L, CW, { x: CW / 2, y: CW / 2, r: CW / 2.6 }), k = (2 * half) / CW;
+    return { x: circle.x - half + c.x * k, y: circle.y - half + c.y * k, r: c.r * k, edge: Math.round(c.s * 10) / 10 };
+  }
+  // The seam fitted to what shows between his fingers. dots: the finger pads ({ x, y } in ball radii from the middle, y
+  // down). The hand is left out: round each pad, and anywhere on the ball much darker than the leather around it.
+  // Resolves to { cands: [{ R, z }], covered (the share of the ball left out) }, the best first: R turns the ball's own
+  // frame into the camera's (x right, y up, z toward the camera). With so much of the ball covered, several fits can
+  // look alike: the coach picks, and turns it by eye until the seam sits on the stitches.
+  async function gripFit({ src, circle, dots = [] }) {
+    const CW = 160, half = circle.r * 1.3, crop = document.createElement("canvas");
+    crop.width = CW; crop.height = CW;
+    const cg = crop.getContext("2d", { willReadFrequently: true });
+    cg.drawImage(src, circle.x - half, circle.y - half, 2 * half, 2 * half, 0, 0, CW, CW);
+    const L = lumOf(cg.getImageData(0, 0, CW, CW).data, CW * CW);
+    const ball = resample(L, CW, { x: CW / 2, y: CW / 2, r: CW / 2.6 });
+    const sm = boxBlur(ball, 5), vals = [];
+    for (let i = 0; i < G * G; i++) if (!Number.isNaN(ball[i])) vals.push(sm[i]);
+    vals.sort((a, b) => a - b);
+    const q = (f) => vals[Math.floor(vals.length * f)] || 0, thr = q(0.5) - Math.max(10, 0.8 * (q(0.75) - q(0.25)));
+    const hand = new Uint8Array(G * G);
+    for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) {
+      const i = y * G + x;
+      if (Number.isNaN(ball[i])) continue;
+      const px = (x + 0.5 - G / 2) / GR, py = (y + 0.5 - G / 2) / GR;
+      if (sm[i] < thr || dots.some((d) => (px - d.x) ** 2 + (py - d.y) ** 2 < 0.3 * 0.3)) hand[i] = 1;
+    }
+    const masked = new Float32Array(ball);
+    let left = 0, all = 0;
+    for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) {
+      const i = y * G + x;
+      if (Number.isNaN(ball[i])) continue;
+      all++;
+      let near = false;
+      for (let dy = -3; dy <= 3 && !near; dy++) for (let dx = -3; dx <= 3; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < G && yy < G && hand[yy * G + xx]) { near = true; break; } }
+      if (near) { masked[i] = NaN; left++; }
+    }
+    const covered = all ? left / all : 1;
+    if (covered > 0.75) throw new Error("His hand covers almost all of the ball in this frame: pick a frame where some leather and stitches show between or around his fingers.");
+    await sleep(0);
+    const fit = frameFit(evidence(masked));
+    if (!fit.cands.length) throw new Error("No seam showed between his fingers in this frame. Turn the ball by hand until the yellow seam sits on the stitches.");
+    return { cands: fit.cands.map((d) => ({ R: d.R, z: Math.round(fit.z(d.s) * 10) / 10 })), covered: Math.round(covered * 100) / 100 };
+  }
+
   // ---- for testing: a ball drawn turned by R (G x G brightness), with stitches, shading and noise ------------------
   function synthBall(R, noise = 8, seed = 1) {
     const r = rng(seed), out = new Float32Array(G * G), stitch = seamPoints(400);
@@ -667,7 +720,7 @@
 
   root.SeamLab = {
     FOUR_SEAM, TWO_SEAM, copies, nearestCopy, gapDeg, meanAxis, slerp, toMap, fromMap, hammer, unhammer, spinAxis,
-    sswBreak, predictChange, heatGrid, heatPicture, gradeRgb, mapSvg, mapPick, moveSvg, sparkSvg, readClip, unit,
+    sswBreak, predictChange, heatGrid, heatPicture, gradeRgb, mapSvg, mapPick, moveSvg, sparkSvg, readClip, unit, gripCircle, gripFit,
     _test: { synthBall, frameFit, spinFit, evidence, fitScore, rotM, mulM, app, trM, quatM, axisAngle, at, G, GR },
   };
 })(typeof window !== "undefined" ? window : globalThis);

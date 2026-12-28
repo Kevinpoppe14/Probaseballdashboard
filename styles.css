@@ -5076,3 +5076,32 @@ table.roster-with-plans > tbody > tr:not(.roster-plan-row) > td { border-bottom:
 .sr-bar .sr-print { margin-left: auto; }
 .sr-hint { margin: 6px 0 10px; font-size: 12px; }
 .sr-frame { width: 100%; height: 1150px; border: 1px solid var(--border); border-radius: 10px; display: block; background: #ededed; }
+
+/* Pitch Design > Seam orientation > Grip (bullpens.js GripLab): finger pads, the seam under them, the ball turned in the hand */
+.sl-grip { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin: 6px 0 12px; }
+.sl-grip > summary { cursor: pointer; }
+.sl-grip > summary small { color: var(--text-dim); font-weight: 400; margin-left: 4px; }
+.sl-grip-body { margin-top: 10px; }
+.sl-grip-steps { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.sl-grip-step { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 4px 12px; font-size: 13px; cursor: pointer; }
+.sl-grip-step.on { background: var(--dst-red); border-color: var(--dst-red); color: #fff; }
+.sl-grip-step:disabled { opacity: 0.45; cursor: default; }
+.sl-grip-video { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.sl-grip-video[hidden] { display: none; }
+.sl-grip-video video { width: 100%; max-width: 720px; max-height: 420px; background: #000; border-radius: 8px; }
+.sl-grip-whole canvas { width: 100%; max-width: 720px; height: auto; display: block; cursor: crosshair; border-radius: 8px; background: #000; }
+.sl-grip-pics { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+.sl-grip-pics figure { margin: 0; text-align: center; }
+.sl-grip-pics canvas { display: block; border-radius: 10px; background: #111; touch-action: none; }
+.sl-grip-pics canvas.placing { cursor: crosshair; }
+.sl-grip-pics canvas.turning { cursor: grab; }
+.sl-grip-pics canvas.turning:active { cursor: grabbing; }
+.sl-grip-pics figcaption { font-size: 12px; color: var(--text-dim); margin-top: 4px; max-width: 280px; }
+.sl-grip-side { flex: 1 1 240px; min-width: 220px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.sl-grip-side .sl-actions { justify-content: flex-start; }
+.sl-grip-pads .bp-tag.on, .sl-grip-modes .bp-tag.on { background: var(--dst-red); color: #fff; border-color: var(--dst-red); }
+.sl-grip-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.sl-grip-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; cursor: pointer; }
+.sl-grip-check-tm { margin-top: 10px; font-size: 13px; }
+.sl-grip-check-tm ul { margin: 4px 0 0; padding-left: 18px; }
+.sl-grip-check-tm li { margin: 2px 0; }
