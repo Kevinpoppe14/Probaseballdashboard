@@ -632,6 +632,9 @@
       const quality = zMean >= 3.2 && good >= 0.7 && usable.length >= 8 ? "strong" : zMean >= 2.2 && good >= 0.5 ? "fair" : "weak";
       const u = unit(app(trM(spin.R0), spin.w));
       const degPerFrame = spin.a / DEG, fps = rpm ? Math.round((rpm * 6) / degPerFrame) : null;
+      // A pitch turns several degrees a frame even at a few thousand frames a second (2,500 rpm at 2,000 fps is 7.5°).
+      // Barely turning means the "seams" fitted are only the ball's blur and shading, the same in every frame.
+      if (degPerFrame < 1) throw new Error("The ball looks the same in every frame, so its seams aren't showing: it's out of focus, too small or too far from the camera. Seams read best from a camera beside the pitcher or facing him, focused on the release point, with the ball big and sharp for the first few feet of flight.");
       const showIdx = [0, Math.floor(usable.length / 3), Math.floor((2 * usable.length) / 3), usable.length - 1];
       const pictures = [...new Set(showIdx)].map((i) => overlayPicture(usable[i].ball, at(spin, usable[i].t)));
       onProgress("Done", 1);
