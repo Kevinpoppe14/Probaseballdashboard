@@ -465,31 +465,60 @@
   function track(frames, W, H, mark) {
     const n = frames.length, pick = Math.max(1, Math.floor(n / 41)), bg = new Float32Array(W * H), col = [];
     for (let i = 0; i < W * H; i++) { col.length = 0; for (let f = 0; f < n; f += pick) col.push(frames[f].L[i]); col.sort((a, b) => a - b); bg[i] = col[col.length >> 1]; }
-    const cands = frames.map((f) => blobs(f.L, bg, W, H, 24).filter((b) => b.aspect > 0.62 && b.fill > 0.5 && b.r >= 2 && b.r < W * 0.25).map((b) => ({ ...b, q: b.aspect * b.fill * Math.sqrt(b.area) * (0.4 + b.lum / 255) })));
-    // where to start: the clearest ball (near the spin clock, when it's been put on the ball)
-    let seed = null;
-    cands.forEach((cs, i) => cs.forEach((b) => {
-      if (mark) { const d = Math.hypot(b.x - mark.x * W, b.y - mark.y * H); if (d > Math.max(3 * mark.r * W, 12) || b.r < 0.45 * mark.r * W || b.r > 1.8 * mark.r * W) return; }
-      if (!seed || b.q > seed.b.q) seed = { i, b };
-    }));
-    if (!seed) return [];
-    const path = [{ i: seed.i, ...seed.b }];
-    const follow = (dir) => {
-      let prev = seed.b, vel = null, miss = 0;
-      for (let i = seed.i + dir; i >= 0 && i < n && miss < 3; i += dir) {
-        const guess = vel ? { x: prev.x + vel.x * (miss + 1), y: prev.y + vel.y * (miss + 1) } : prev;
-        const reach = Math.max(prev.r * 3, 6) + (vel ? Math.hypot(vel.x, vel.y) : prev.r * 4);
-        const ok = cands[i].filter((b) => Math.hypot(b.x - guess.x, b.y - guess.y) < reach && b.r > prev.r * 0.6 && b.r < prev.r * 1.5);
-        if (!ok.length) { miss++; continue; }
-        const b = ok.reduce((m, c) => (c.q - Math.hypot(c.x - guess.x, c.y - guess.y) * 0.3 > m.q - Math.hypot(m.x - guess.x, m.y - guess.y) * 0.3 ? c : m));
-        vel = { x: (b.x - prev.x) / (miss + 1), y: (b.y - prev.y) / (miss + 1) };
-        prev = b; miss = 0;
-        path.push({ i, ...b });
-      }
+    // ball-shaped things that aren't in the background; nothing wider than ~30% of the picture (a body, a shirt)
+    const cands = frames.map((f) => blobs(f.L, bg, W, H, 24).filter((b) => b.aspect > 0.62 && b.fill > 0.5 && b.r >= 2 && b.r < W * 0.15).map((b) => ({ ...b, q: b.aspect * b.fill * Math.sqrt(b.area) * (0.4 + b.lum / 255) })));
+    const followFrom = (seed) => {
+      const path = [{ i: seed.i, ...seed.b }];
+      const follow = (dir) => {
+        let prev = seed.b, vel = null, miss = 0;
+        for (let i = seed.i + dir; i >= 0 && i < n && miss < 3; i += dir) {
+          const guess = vel ? { x: prev.x + vel.x * (miss + 1), y: prev.y + vel.y * (miss + 1) } : prev;
+          const reach = Math.max(prev.r * 3, 6) + (vel ? Math.hypot(vel.x, vel.y) : prev.r * 4);
+          const ok = cands[i].filter((b) => Math.hypot(b.x - guess.x, b.y - guess.y) < reach && b.r > prev.r * 0.6 && b.r < prev.r * 1.5);
+          if (!ok.length) { miss++; continue; }
+          const b = ok.reduce((m, c) => (c.q - Math.hypot(c.x - guess.x, c.y - guess.y) * 0.3 > m.q - Math.hypot(m.x - guess.x, m.y - guess.y) * 0.3 ? c : m));
+          vel = { x: (b.x - prev.x) / (miss + 1), y: (b.y - prev.y) / (miss + 1) };
+          prev = b; miss = 0;
+          path.push({ i, ...b });
+        }
+      };
+      follow(1); follow(-1);
+      return path.sort((a, b) => a.i - b.i);
     };
-    follow(1); follow(-1);
-    path.sort((a, b) => a.i - b.i);
-    return path.map((p) => ({ t: frames[p.i].t, x: p.x, y: p.y, r: p.r }));
+    // A ball in flight moves across the picture or, filmed from behind the mound or the plate, shrinks or grows as it
+    // flies: something that stays put at one size (a light on the wall, a logo) is not the ball.
+    const moves = (path) => {
+      const rs = path.map((p) => p.r), rMean = rs.reduce((s, r) => s + r, 0) / rs.length;
+      const travel = Math.max(...path.map((p) => Math.hypot(p.x - path[0].x, p.y - path[0].y)));
+      return travel + (Math.max(...rs) - Math.min(...rs)) >= 0.8 * rMean;
+    };
+    // where to start: with the spin clock on the ball, the clearest ball near it; otherwise each of the clearest
+    // ball-like things in turn, keeping the one that is followed furthest and moves like a pitch
+    if (mark) {
+      let seed = null;
+      cands.forEach((cs, i) => cs.forEach((b) => {
+        const d = Math.hypot(b.x - mark.x * W, b.y - mark.y * H);
+        if (d > Math.max(3 * mark.r * W, 12) || b.r < 0.45 * mark.r * W || b.r > 1.8 * mark.r * W) return;
+        if (!seed || b.q > seed.b.q) seed = { i, b };
+      }));
+      return seed ? followFrom(seed).map((p) => ({ t: frames[p.i].t, x: p.x, y: p.y, r: p.r })) : [];
+    }
+    const seeds = [];
+    cands.forEach((cs, i) => cs.forEach((b) => seeds.push({ i, b })));
+    seeds.sort((a, b) => b.b.q - a.b.q);
+    let best = null, tried = 0;
+    const used = new Set();
+    for (const s of seeds) {
+      if (tried >= 24) break;
+      if (used.has(`${s.i}|${Math.round(s.b.x)}|${Math.round(s.b.y)}`)) continue; // already on a path tried
+      tried++;
+      const path = followFrom(s);
+      path.forEach((p) => used.add(`${p.i}|${Math.round(p.x)}|${Math.round(p.y)}`));
+      if (path.length < 4 || !moves(path)) continue;
+      const score = path.reduce((sum, p) => sum + p.q, 0);
+      if (!best || score > best.score) best = { path, score };
+    }
+    return best ? best.path.map((p) => ({ t: frames[p.i].t, x: p.x, y: p.y, r: p.r })) : [];
   }
   // the ball's circle, made exact in a close crop (CW x CW, the ball about CW/2.6 across its radius): the ring where
   // the brightness changes most from inside to out
