@@ -131,19 +131,24 @@
     const n = PHASES * FIT_PTS.length;
     return [fx / n, fy / n];
   }
-  let SSW_K = null; // inches per unit of push: the largest push any orientation makes on a backspinning ball is 4" (more with gyro)
-  const sswK = () => {
-    if (SSW_K == null) {
-      const w = spinAxis(0, 100), N = 500;
+  // Inches per unit of push, for a spin efficiency: the largest push any orientation makes is 4" on a ball spinning
+  // fully efficiently, rising to 6" on pure gyro. (With gyro the seams sit in the same place each turn instead of
+  // averaging out, so the raw push grows several times over; real seam effects on gyro pitches run a few inches more
+  // than on fastballs, not several times as much.) Kept for each 5% of efficiency; the spin direction doesn't change it.
+  const SSW_K = new Map();
+  const sswK = (effPct) => {
+    const e = Math.round(Math.max(0, Math.min(100, effPct != null ? effPct : 100)) / 5) * 5;
+    if (!SSW_K.has(e)) {
+      const w = spinAxis(0, e), N = 400;
       let mx = 0;
       for (let i = 0; i < N; i++) { const z = 1 - (2 * (i + 0.5)) / N, r = Math.sqrt(1 - z * z), t = i * 2.399963; const f = sswRaw([r * Math.cos(t), r * Math.sin(t), z], w); mx = Math.max(mx, Math.hypot(f[0], f[1])); }
-      SSW_K = 4 / (mx || 1);
+      SSW_K.set(e, (4 + 2 * (1 - e / 100)) / (mx || 1));
     }
-    return SSW_K;
+    return SSW_K.get(e);
   };
   // the seams' push on a pitch with this spin direction and efficiency, as break in the pitcher's view (inches)
   function sswBreak(uBody, tiltMin, effPct) {
-    const f = sswRaw(uBody, spinAxis(tiltMin, effPct)), k = sswK();
+    const f = sswRaw(uBody, spinAxis(tiltMin, effPct)), k = sswK(effPct);
     return { hb: -f[0] * k, ivb: f[1] * k }; // the catcher's right is the pitcher's left
   }
   // what turning the ball in the hand from uFrom to uTo would do to the break, the spin kept as it is

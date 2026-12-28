@@ -577,7 +577,9 @@
     const pending = useRef(false);
     const latest = useRef({ rec, onSave });
     latest.current = { rec, onSave };
+    const opened = useRef(false); // opening the form isn't a change: only save once something is
     useEffect(() => {
+      if (!opened.current) { opened.current = true; return undefined; }
       if (saveTimer.current) clearTimeout(saveTimer.current);
       pending.current = true;
       saveTimer.current = setTimeout(() => { pending.current = false; onSave(rec); }, 400);

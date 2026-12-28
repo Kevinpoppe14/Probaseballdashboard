@@ -2797,14 +2797,16 @@
       setBusy(""); setStep("seams");
     };
     const nextFit = () => { if (!cands || !cands.length) return; const i = (ci + 1) % cands.length; setCi(i); setGripR(cands[i].R); setMode("grip"); };
-    const saveGrip = () => {
+    const keepGrip = () => {
       if (!gripR) return;
       const id = (saved && saved.readingId) || uid(), at = new Date().toISOString(), u = uOf(gripR).map(r3);
       const g = { clipKey: clip.key, label: clip.label, t: frameT, circle, dots, R: gripR.map((row) => row.map(r4)), tilt, eff, readingId: id, setAt: at, setBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "" };
       saveSeams(type, (x) => ({ ...x, grip: g, readings: [...(x.readings || []).filter((y) => y.id !== id), { id, date: clip.date || dayKey(Date.now()), at, clipKey: clip.key, label: `Grip · ${clip.label}`, u, quality: "grip", source: "grip" }] }));
-      setDesignR(null); setMode("design");
     };
     const isSaved = !!(saved && gripR && saved.R && turnDeg(gripR, saved.R) < 0.5 && JSON.stringify(saved.dots || []) === JSON.stringify(dots) && saved.t === frameT);
+    const saveGrip = () => { keepGrip(); setDesignR(null); setMode("design"); };
+    // a design set as the goal keeps the grip it was turned from, too
+    const setGoal = () => { if (!isSaved) keepGrip(); saveGoalU(uOf(designR), designR); };
     // design: start from the goal, if there is one (the smallest turn in his hand that puts it on the axis)
     const startDesign = () => {
       setMode("design");
@@ -2875,8 +2877,8 @@
                         {GRIP_PADS.map(([k, l]) => <button key={k} type="button" className={`bp-tag${pad === k ? " on" : ""}`} aria-pressed={pad === k} onClick={() => setPad(k)}>{l}{dots.some((d) => d.k === k) ? " ✓" : ""}</button>)}
                       </span>
                       <span className="sl-actions">
-                        {dots.length > 0 && <button type="button" className="btn btn-small-grey" onClick={() => setDots([])}>Clear pads</button>}
                         <button type="button" className="btn btn-primary" disabled={!!busy} onClick={findSeams}>{busy ? "Fitting…" : "Find the seams"}</button>
+                        <button type="button" className="btn btn-small-grey" disabled={!dots.length} onClick={() => setDots([])}>Clear pads</button>
                       </span>
                       {busy && <span className="assess-row-note" role="status">{busy}</span>}
                     </React.Fragment>
@@ -2886,7 +2888,7 @@
                       <label className="sl-grip-check"><input type="checkbox" checked={showDots} onChange={(e) => setShowDots(e.target.checked)} /> Show finger placement</label>
                       <div className="sl-grip-modes" role="group" aria-label="What dragging turns">
                         <button type="button" className={`bp-tag${mode === "grip" ? " on" : ""}`} aria-pressed={mode === "grip"} onClick={() => setMode("grip")}>His grip (match the video)</button>
-                        <button type="button" className={`bp-tag${mode === "design" ? " on" : ""}`} aria-pressed={mode === "design"} disabled={!saved} title={saved ? undefined : "Save his grip first"} onClick={startDesign}>Design (turn the ball)</button>
+                        <button type="button" className={`bp-tag${mode === "design" ? " on" : ""}`} aria-pressed={mode === "design"} disabled={!gripR} onClick={startDesign}>Design (turn the ball)</button>
                       </div>
                       {mode === "grip" ? (
                         <React.Fragment>
@@ -2902,7 +2904,7 @@
                           <p className="timestamp-note">Drag the ball to turn it in his hand. His finger pads and TrackMan's spin axis stay put, so only the seams move under them.</p>
                           {dDesign ? <p className="sl-mix">Turned {turned}° · {sign(dDesign.ivb)}" IVB · {sign(dDesign.hb)}" HB{gGrip != null && gDesign != null ? ` · grade ${gGrip} → ${gDesign}` : ""}</p> : <p className="sl-mix">Drag the ball to design.</p>}
                           <span className="sl-actions">
-                            <button type="button" className="btn btn-primary" disabled={!uDesign} onClick={() => saveGoalU(uDesign, designR)}>Set as the goal</button>
+                            <button type="button" className="btn btn-primary" disabled={!uDesign} onClick={setGoal}>Set as the goal</button>
                             <button type="button" className="btn btn-small-grey" disabled={!designR} onClick={() => setDesignR(null)}>Back to his grip</button>
                           </span>
                         </React.Fragment>
