@@ -583,7 +583,7 @@
       }
       const path = track(frames, SW, SH, mark);
       if (debug) Object.assign(debug, { pass1: frames.length, path: path.map((p) => [Math.round(p.t * 1000) / 1000, Math.round(p.x), Math.round(p.y), Math.round(p.r * 10) / 10]) });
-      if (path.length < 4) throw new Error("Couldn't follow the ball through this clip. Reading seams needs an Edgertronic close-up of the release, the ball big in the frame and in the air for a few frames: a wide bullpen video shows it far too small. With a close-up, putting the spin clock on the ball (click it in the video above) helps find it.");
+      if (path.length < 4) throw new Error("Couldn't follow the ball through this clip. Reading seams needs an Edgertronic ball release / grip clip, zoomed and focused on his hand and the ball at release: a wide bullpen video shows the ball far too small. With a close-up, putting the spin clock on the ball (click it in the video above) helps find it.");
       const scale = VW / SW, rFull = path.reduce((s, p) => s + p.r, 0) / path.length * scale;
       if (rFull < 14) throw new Error(`The ball is only about ${Math.round(rFull * 2)} pixels across in this clip: too small to see its seams. Zoom the camera in on the release.`);
       // pass 2: full resolution, every distinct frame where the ball is in the air (up to 40)
@@ -634,7 +634,7 @@
       const degPerFrame = spin.a / DEG, fps = rpm ? Math.round((rpm * 6) / degPerFrame) : null;
       // A pitch turns several degrees a frame even at a few thousand frames a second (2,500 rpm at 2,000 fps is 7.5°).
       // Barely turning means the "seams" fitted are only the ball's blur and shading, the same in every frame.
-      if (degPerFrame < 1) throw new Error("The ball looks the same in every frame, so its seams aren't showing: it's out of focus, too small or too far from the camera. Seams read best from a camera beside the pitcher or facing him, focused on the release point, with the ball big and sharp for the first few feet of flight.");
+      if (degPerFrame < 1) throw new Error("The ball looks the same in every frame, so its seams aren't showing: it's out of focus, too small or too far from the camera. Use a ball release / grip clip: from behind him, zoomed and focused on his hand and the ball at release.");
       const showIdx = [0, Math.floor(usable.length / 3), Math.floor((2 * usable.length) / 3), usable.length - 1];
       const pictures = [...new Set(showIdx)].map((i) => overlayPicture(usable[i].ball, at(spin, usable[i].t)));
       onProgress("Done", 1);

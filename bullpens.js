@@ -2325,7 +2325,9 @@
         pen.push({ key: `bp|${s.id}|${p.no}`, label: [`Bullpen ${shortDate(s.date)} · #${p.no}`, p.speed != null && `${p.speed} mph`, p.spin != null && `${p.spin} rpm`, p.tilt && `tilt ${p.tilt}`].filter(Boolean).join(" · "), file: s.video.files[c.f], start: c.start, end: c.end, tilt: tiltMinutes(p.tilt), eff: p.spinEff != null ? p.spinEff : null, date: s.date, rpm: p.spin != null ? p.spin : null });
       });
     });
-    const clips = [...mine.map((v) => ({ key: `up|${v.id}`, id: v.id, label: `${v.label || (v.file && v.file.name) || "Video"} · ${shortDate(v.date)}`, file: v.file, mark: v.mark, date: v.date })), ...pen];
+    // an uploaded clip's view: "release" (the ball and his hand from behind: grip and release) or "mechanics" (the
+    // side view of his delivery); clips uploaded before the choice was asked count as release
+    const clips = [...mine.map((v) => ({ key: `up|${v.id}`, id: v.id, view: v.view === "mechanics" ? "mechanics" : "release", label: `${v.label || (v.file && v.file.name) || "Video"} · ${v.view === "mechanics" ? "Mechanics" : "Release / grip"} · ${shortDate(v.date)}`, file: v.file, mark: v.mark, date: v.date })), ...pen];
     return { mine, pen, clips };
   }
   function DesignVideo({ athlete, type, sessions, videos, onVideos, ballNow, ballNew, ctl, color }) {
@@ -2393,8 +2395,13 @@
     const down = (ev) => { ev.preventDefault(); dragging.current = true; svgRef.current.setPointerCapture(ev.pointerId); putMark({ r: 0.08, ...(mark || {}), ...at(ev) }); };
     const moveTo = (ev) => { if (dragging.current) putMark({ r: 0.08, ...(mark || {}), ...at(ev) }); };
     const up = () => { dragging.current = false; };
-    // uploading: one or more clips, for this pitch type
+    // uploading: one or more clips, for this pitch type, each marked with what it shows (asked before the files
+    // are chosen): the ball and hand from behind (release / grip) or the side view of the delivery (mechanics)
     const fileRef = useRef(null);
+    const upView = useRef("release");
+    const [askView, setAskView] = useState(false);
+    const chooseView = (v) => { upView.current = v; setAskView(false); if (fileRef.current) fileRef.current.click(); };
+    const setClipView = (id, v) => onVideos((vs) => vs.map((x) => (x.id === id ? { ...x, view: v } : x)));
     const [busy, setBusy] = useState("");
     const [msg, setMsg] = useState("");
     const pick = async (e) => {
@@ -2409,7 +2416,7 @@
           const label = `Uploading ${files.length > 1 ? `${i + 1} of ${files.length}` : BC.mb(files[i].size)}${where}`;
           setBusy(`${label}…`);
           const stored = await BC.upload(files[i], athlete, "pitch-design", (f) => setBusy(`${label}… ${Math.round(f * 100)}%`));
-          added.push({ id: uid(), type, file: stored, label: files[i].name.replace(/\.\w{2,4}$/, ""), date: new Date().toISOString().slice(0, 10), addedBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "" });
+          added.push({ id: uid(), type, view: upView.current, file: stored, label: files[i].name.replace(/\.\w{2,4}$/, ""), date: new Date().toISOString().slice(0, 10), addedBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "" });
         }
       } catch (err) {
         setMsg(err.message || String(err));
@@ -2418,7 +2425,9 @@
       if (added.length) {
         onVideos((vs) => [...vs, ...added]);
         setKey(`up|${added[added.length - 1].id}`);
-        setMsg(`Added ${added.length === 1 ? "the video" : `${added.length} videos`} to his ${type.toLowerCase()}. Drag the spin clock onto the ball to compare it with the design.`);
+        setMsg(upView.current === "mechanics"
+          ? `Added ${added.length === 1 ? "the mechanics video" : `${added.length} mechanics videos`} to his ${type.toLowerCase()}.`
+          : `Added ${added.length === 1 ? "the release / grip video" : `${added.length} release / grip videos`} to his ${type.toLowerCase()}. Drag the spin clock onto the ball to compare it with the design, or read its seams below.`);
       }
     };
     const remove = async () => {
@@ -2462,11 +2471,25 @@
         <div className="pd-video-head">
           <h3>Video <small>an Edgertronic clip of his {type.toLowerCase()} beside the design</small></h3>
           <input ref={fileRef} type="file" accept="video/*,.mov,.mp4,.m4v" multiple hidden onChange={pick} />
-          {BC && <button type="button" className="btn btn-secondary" disabled={!!busy} onClick={() => fileRef.current && fileRef.current.click()}>⬆ Upload Edgertronic video</button>}
+          {BC && !askView && <button type="button" className="btn btn-secondary" disabled={!!busy} onClick={() => setAskView(true)}>⬆ Upload Edgertronic video</button>}
+          {BC && askView && (
+            <span className="pd-upload-view" role="group" aria-label="What the video shows">
+              <span className="pd-upload-q">What does it show?</span>
+              <button type="button" className="btn btn-secondary" onClick={() => chooseView("release")} title="The ball and his hand from behind: the grip and the release (used to read the seams)">Ball release / grip <small>from behind</small></button>
+              <button type="button" className="btn btn-secondary" onClick={() => chooseView("mechanics")} title="The side view of his delivery">Mechanics <small>side view</small></button>
+              <button type="button" className="bp-mod-btn" onClick={() => setAskView(false)}>Cancel</button>
+            </span>
+          )}
           {clips.length > 0 && (
             <select className="bp-tag pd-video-pick" value={sel ? sel.key : ""} aria-label="Video to compare" onChange={(e) => setKey(e.target.value)}>
               {mine.length > 0 && <optgroup label="Uploaded to Pitch Design">{clips.filter((c) => c.id).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>}
               {pen.length > 0 && <optgroup label="From his bullpens">{pen.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>}
+            </select>
+          )}
+          {sel && sel.id && (
+            <select className="bp-tag" value={sel.view} aria-label="What this video shows" title="What this video shows: only release / grip clips are used to read the seams" onChange={(e) => setClipView(sel.id, e.target.value)}>
+              <option value="release">Ball release / grip (behind)</option>
+              <option value="mechanics">Mechanics (side)</option>
             </select>
           )}
           {sel && sel.id && <button type="button" className="bp-mod-btn" title="Remove this video" onClick={remove}>✕ Remove</button>}
@@ -2595,7 +2618,8 @@
     const type = base.type, hand = athlete.throws === "L" ? "L" : "R";
     const rec = (plan && plan.seams && plan.seams[type]) || { readings: [] };
     const readings = rec.readings || [];
-    const { clips } = designClips(type, sessions, plan && plan.videos);
+    // mechanics clips (the side view of the delivery) don't show the seams: only release / grip clips and bullpen videos
+    const clips = designClips(type, sessions, plan && plan.videos).clips.filter((c) => c.view !== "mechanics");
     const [clipKey, setClipKey] = useState("");
     const clip = clips.find((c) => c.key === clipKey) || clips[0] || null;
     const [busy, setBusy] = useState("");
@@ -2790,11 +2814,11 @@ tr.trend td { padding: 3px; }
           {clips.length ? (
             <React.Fragment>
               <select className="bp-tag pd-video-pick" value={clip ? clip.key : ""} aria-label="Clip to read" onChange={(e) => { setClipKey(e.target.value); setRead(null); setErr(""); }}>
-                {clips.some((c) => c.id) && <optgroup label="Edgertronic clips uploaded to Pitch Design">{clips.filter((c) => c.id).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>}
+                {clips.some((c) => c.id) && <optgroup label="Edgertronic release / grip clips">{clips.filter((c) => c.id).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>}
                 {clips.some((c) => !c.id) && <optgroup label="Bullpen videos (wide: usually too small to read)">{clips.filter((c) => !c.id).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>}
               </select>
               <button type="button" className="btn btn-primary" disabled={!!busy} onClick={runRead}>{busy ? "Reading…" : "Read the seams"}</button>
-              {!clips.some((c) => c.id) && <span className="timestamp-note">For a good read, upload an Edgertronic close-up of the release above (⬆ Upload Edgertronic video).</span>}
+              {!clips.some((c) => c.id) && <span className="timestamp-note">For a good read, upload an Edgertronic clip of his ball release / grip above (⬆ Upload Edgertronic video, then Ball release / grip).</span>}
             </React.Fragment>
           ) : <span className="timestamp-note">Upload an Edgertronic clip of his {type.toLowerCase()} above (or import a bullpen with video) to read its seams.</span>}
           {busy && <span className="assess-row-note" role="status">{busy}</span>}

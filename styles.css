@@ -4841,6 +4841,10 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
 .pd-video-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 8px; }
 .pd-video-head h3 { margin: 0 auto 0 0; font-size: 15px; }
 .pd-video-head h3 small { font-weight: 400; color: var(--text-dim); margin-left: 4px; }
+/* Upload Edgertronic video: what the clip shows, asked before the files are chosen */
+.pd-upload-view { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.pd-upload-q { font-size: 13px; font-weight: 600; }
+.pd-upload-view .btn small { font-weight: 400; opacity: 0.75; margin-left: 4px; }
 .pd-video-pick { max-width: 100%; }
 .pd-video-grid { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(220px, 1fr); gap: 16px; align-items: start; }
 .pd-video-main { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
