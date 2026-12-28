@@ -466,7 +466,12 @@
                       const unclear = (e.distance || "").trim() && !parsed;
                       return (
                         <div className="spd-drill" key={e.id}>
-                          <input className="spd-name" list="exercise-library-names" value={e.name} placeholder="Drill" onChange={(ev) => setDrill(wi, si, index, { name: ev.target.value })} />
+                          <span className="spd-name-row">
+                            <input className="spd-name" list="exercise-library-names" value={e.name} placeholder="Drill" onChange={(ev) => setDrill(wi, si, index, { name: ev.target.value })} />
+                            {window.openExercise && window.AthleteStore.findExerciseByName(e.name) && (
+                              <button type="button" className="exercise-view-btn" tabIndex={-1} title="View this drill: video, cues and tags" aria-label={`View ${e.name}`} onClick={() => window.openExercise(e.name)}>▶</button>
+                            )}
+                          </span>
                           <input className="spd-num" value={g.sets || ""} placeholder="Sets" title="Sets" onChange={(ev) => setGroup(wi, si, index, { sets: ev.target.value })} />
                           <input className="spd-num" value={g.reps || ""} placeholder="Reps" title="Reps in each set" onChange={(ev) => setGroup(wi, si, index, { reps: ev.target.value })} />
                           <input className={`spd-dist${unclear && !REED ? " unclear" : ""}`} value={e.distance || ""} placeholder={THROW ? "Dist (ft)" : REED ? "Time" : "Dist / time"} title={REED ? "Time for each rep, if it's timed: 30 s, 45 s, 1:00" : unclear ? "Not read as a distance or time, so it isn't in the totals. Try 10 yd, 120 ft, 30 m, 6 s or 1:00." : THROW ? "Distance for each throw (90 ft, 120 ft), or a time (30 s)" : "Distance or time for each rep: 10 yd, 120 ft, 30 m, 6 s, 2 min, 1:00"} onChange={(ev) => setDrill(wi, si, index, { distance: ev.target.value })} />
@@ -820,9 +825,14 @@
         return (
           <tr key={e.id}>
             <td className="spt-name">
-              {Wrap
-                ? <Wrap value={e.name} cell={`${wi}.${si}:${index}:name`} cls={`pt-name${selCls(wi, si, index, "name")}`} list="exercise-library-names" placeholder="Drill" onChange={(v) => setDrill(wi, si, index, { name: v })} />
-                : cell(e, index, "name", e.name, (v) => setDrill(wi, si, index, { name: v }), { className: "pt-name", list: "exercise-library-names", placeholder: "Drill" })}
+              <div className="pt-name-row">
+                {Wrap
+                  ? <Wrap value={e.name} cell={`${wi}.${si}:${index}:name`} cls={`pt-name${selCls(wi, si, index, "name")}`} list="exercise-library-names" placeholder="Drill" onChange={(v) => setDrill(wi, si, index, { name: v })} />
+                  : cell(e, index, "name", e.name, (v) => setDrill(wi, si, index, { name: v }), { className: "pt-name", list: "exercise-library-names", placeholder: "Drill" })}
+                {window.openExercise && window.AthleteStore.findExerciseByName(e.name) && (
+                  <button type="button" className="exercise-view-btn pt-view" tabIndex={-1} title="View this drill: video, cues and tags" aria-label={`View ${e.name}`} onClick={() => window.openExercise(e.name)}>▶</button>
+                )}
+              </div>
             </td>
             <td>{cell(e, index, "sets", g.sets, (v) => setGroup(wi, si, index, { sets: v }), { className: "pt-short", title: "Sets" })}</td>
             <td>{cell(e, index, "reps", g.reps, (v) => setGroup(wi, si, index, { reps: v }), { className: "pt-short", title: "Reps in each set" })}</td>

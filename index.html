@@ -940,15 +940,43 @@ function videoEmbed(url) {
 // Opens an exercise's library entry from anywhere (a program, the plan, the library itself).
 window.openExercise = (name) => window.dispatchEvent(new CustomEvent("dst-open-exercise", { detail: name }));
 
-// One exercise: tags, embedded video, coaching cues.
-function ExerciseDetails({ exercise }) {
+// One exercise: tags, embedded video, coaching cues. With `onTagsChange`, a coach can take a tag off (×) or add
+// one there and then (spelled as the library already has it, so "mobility" joins "Mobility"); the tier, pattern,
+// region, laterality and equipment are changed in the library's own form.
+function ExerciseDetails({ exercise, onTagsChange }) {
   const embed = videoEmbed(exercise.videoUrl);
+  const own = exercise.tags || [];
+  const [tagText, setTagText] = useState("");
+  const addTag = () => {
+    const typed = tagText.trim().replace(/\s+/g, " ");
+    if (!typed || !onTagsChange) return;
+    const tags = typed.split(",").map((t) => t.trim()).filter(Boolean)
+      .map((t) => allExerciseTags().find((x) => x.toLowerCase() === t.toLowerCase()) || t);
+    const next = [...own];
+    tags.forEach((t) => { if (!next.some((x) => x.toLowerCase() === t.toLowerCase())) next.push(t); });
+    onTagsChange(next);
+    setTagText("");
+  };
   return (
     <div className="exercise-details">
       <h2>{exercise.name}</h2>
       <div className="exercise-tags">
-        {exerciseTags(exercise).map((t, i) => <span className={`exercise-tag ${i === 0 && exercise.tier ? "tier" : ""}`} key={t}>{t}</span>)}
+        {exerciseTags(exercise).map((t, i) => (
+          <span className={`exercise-tag ${i === 0 && exercise.tier ? "tier" : ""}`} key={t}>{t}
+            {onTagsChange && own.includes(t) && (
+              <button type="button" className="exercise-alias-x" title={`Take the "${t}" tag off this exercise`} aria-label={`Remove tag ${t}`} onClick={() => onTagsChange(own.filter((x) => x !== t))}>×</button>
+            )}
+          </span>
+        ))}
       </div>
+      {onTagsChange && (
+        <div className="exercise-alias-add exercise-tag-add">
+          <input value={tagText} onChange={(e) => setTagText(e.target.value)} placeholder="Add a tag, e.g. Mobility (or several with commas)" aria-label="Add a tag" list="exercise-viewer-tag-names"
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTag(); } }} />
+          <datalist id="exercise-viewer-tag-names">{allExerciseTags().filter((t) => !own.some((x) => x.toLowerCase() === t.toLowerCase())).map((t) => <option key={t} value={t} />)}</datalist>
+          <button type="button" className="btn btn-secondary" disabled={!tagText.trim()} onClick={addTag}>Add tag</button>
+        </div>
+      )}
       {embed && embed.file ? (
         <video className="exercise-clip" src={embed.src} controls playsInline autoPlay muted loop preload="metadata" />
       ) : embed ? (
@@ -976,13 +1004,16 @@ function ExerciseViewerHost() {
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("dst-open-exercise", onOpen); window.removeEventListener("keydown", onKey); };
   }, []);
+  const [, setSaved] = useState(0);
   const exercise = name ? window.AthleteStore.findExerciseByName(name) : null;
   if (!exercise) return null;
+  // tags added or taken off here are saved to the library straight away, for every program the exercise is in
+  const saveTags = (tags) => { window.AthleteStore.saveExercise({ ...exercise, tags }); setSaved((n) => n + 1); };
   return ReactDOM.createPortal(
     <div className="zoom-overlay exercise-overlay" onClick={() => setName(null)}>
       <div className="zoom-modal exercise-modal" onClick={(e) => e.stopPropagation()}>
         <button className="zoom-close" onClick={() => setName(null)} aria-label="Close">×</button>
-        <ExerciseDetails exercise={exercise} />
+        <ExerciseDetails key={exercise.id} exercise={exercise} onTagsChange={saveTags} />
       </div>
     </div>,
     document.body

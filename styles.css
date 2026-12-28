@@ -2550,6 +2550,14 @@ tbody tr:hover {
 .exercise-open-link { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--text-dim); }
 .exercise-cues { margin-top: 12px; font-size: 14px; white-space: pre-wrap; }
 .exercise-view-btn { flex: 0 0 auto; border: 1px solid var(--dst-red); background: transparent; color: var(--dst-red); border-radius: 4px; font-size: 10px; padding: 3px 5px; cursor: pointer; }
+/* the ▶ beside an exercise or drill name in the table builders and the speed builder's drill cards */
+.pt-name-row, .spd-name-row { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.pt-name-row > :first-child, .spd-name-row > :first-child { flex: 1; min-width: 0; }
+.pt-name-row .pt-view { margin-right: 3px; opacity: 0.75; }
+.pt-name-row .pt-view:hover, .pt-name-row .pt-view:focus-visible { opacity: 1; }
+.exercise-details .exercise-tag .exercise-alias-x { margin-left: 3px; }
+.exercise-tag-add { margin: 6px 0 10px; }
+@media print { .pt-name-row .pt-view { display: none; } }
 .exercise-link { background: none; border: none; padding: 0; font: inherit; color: inherit; text-decoration: underline dotted; cursor: pointer; text-align: left; }
 .exercise-link:hover { color: var(--dst-red); }
 @media (max-width: 700px) { .exercise-row { grid-template-columns: 1fr; gap: 4px; } }

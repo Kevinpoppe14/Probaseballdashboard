@@ -610,7 +610,13 @@
                                 <button className="pt-progress pt-remove" tabIndex={-1} title={`Remove ${lab} (${ex.name || "this row"}). To take off several, pick cells across those rows and press Shift+Delete. Ctrl+Z undoes it.`} aria-label={`Remove row ${lab}`} onClick={() => removeRows(si, [ei])}>✕</button>
                               </td>
                               <td rowSpan={n}>
-                                <WrapCell value={ex.name} cell={`${si}:${ei}.0:name`} cls={`pt-name${sc(`${ei}.0`, "name")}`} list="exercise-library-names" placeholder="Exercise" onChange={(v) => setEx(ei, "name", v)} onFocus={() => onNameFocus && onNameFocus(wi, si, ei, ex.name)} onBlur={() => onNameBlur && onNameBlur(wi, si, ei)} />
+                                {/* ▶ beside a name that's in the exercise library: its video, cues and tags (tags can be added there) */}
+                                <div className="pt-name-row">
+                                  <WrapCell value={ex.name} cell={`${si}:${ei}.0:name`} cls={`pt-name${sc(`${ei}.0`, "name")}`} list="exercise-library-names" placeholder="Exercise" onChange={(v) => setEx(ei, "name", v)} onFocus={() => onNameFocus && onNameFocus(wi, si, ei, ex.name)} onBlur={() => onNameBlur && onNameBlur(wi, si, ei)} />
+                                  {window.openExercise && window.AthleteStore.findExerciseByName(ex.name) && (
+                                    <button type="button" className="exercise-view-btn pt-view" tabIndex={-1} title="View this exercise: video, cues and tags" aria-label={`View ${ex.name}`} onClick={() => window.openExercise(ex.name)}>▶</button>
+                                  )}
+                                </div>
                                 {/* a Re-Ed placeholder ("Re-Ed", "Corrective"…) in an athlete's program: pick one of their re-ed drills */}
                                 {reedPicker && reedPicker(wi, si, ei, ex, "pt-reed")}
                                 {!linked && (edtOn(ex) ? (
