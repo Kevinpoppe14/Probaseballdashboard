@@ -4849,6 +4849,49 @@ svg.bp-ranges { display: block; width: 100%; max-width: 720px; }
 .pd-vk-tm { color: #f5c518; }
 @media (max-width: 900px) { .pd-video-grid { grid-template-columns: 1fr; } }
 
+/* Pitch Design > Seam orientation (bullpens.js SeamPanel, seam_lab.js): readings from video, the map, the goal */
+.sl-read { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 8px; }
+.sl-err { color: var(--dst-red); }
+.sl-result { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px; border: 1px solid var(--border); border-radius: 10px; margin: 6px 0 10px; }
+.sl-result.sl-q-weak { border-color: var(--dst-red); }
+.sl-pics { display: flex; flex-wrap: wrap; gap: 6px; }
+.sl-pics img { width: 96px; height: 96px; border-radius: 8px; background: #000; }
+.sl-result-text { flex: 1 1 260px; min-width: 0; }
+.sl-result-text p { margin: 0 0 6px; }
+.sl-actions { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+.sl-readings { margin: 4px 0 10px; font-size: 13px; }
+.sl-readings summary { cursor: pointer; color: var(--text-dim); margin-bottom: 6px; }
+.sl-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(200px, 0.8fr); gap: 14px; align-items: start; margin: 8px 0 12px; }
+.sl-card { min-width: 0; }
+.sl-card h4 { margin: 0 0 6px; font-size: 14px; }
+.sl-card h4 small { font-weight: 400; color: var(--text-dim); margin-left: 4px; }
+.sl-map-box { cursor: crosshair; line-height: 0; }
+.sl-map-box svg, .sl-move-box svg { width: 100%; height: auto; display: block; }
+.sl-map-box svg text, .sl-move-box svg text { fill: var(--text-dim); }
+.sl-legend, .sl-hover { margin: 4px 0 0; font-size: 12px; color: var(--text-dim); }
+.sl-hover { min-height: 1.3em; color: var(--text); }
+.sl-scale { display: inline-block; width: 90px; height: 8px; margin: 0 4px; vertical-align: middle; border-radius: 4px; background: linear-gradient(90deg, rgb(192, 57, 43), rgb(231, 140, 120), rgb(246, 243, 236), rgb(130, 196, 150), rgb(27, 122, 72)); }
+.sl-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 3px -1px 6px; }
+.sl-dot.season { background: #9db8d6; }
+.sl-dot.recent { background: #13315c; box-shadow: 0 0 0 1px #fff; }
+.sl-dia { display: inline-block; width: 8px; height: 8px; background: #d7263d; transform: rotate(45deg); margin: 0 4px 0 8px; }
+.sl-goal { display: flex; flex-direction: column; align-items: stretch; gap: 4px; text-align: center; }
+.sl-goal .bp-ball { align-self: center; }
+.sl-goal input[type="range"] { width: 100%; accent-color: var(--dst-red); }
+.sl-mix { margin: 2px 0; font-weight: 700; }
+.sl-table th small, .sl-table td small { display: block; font-weight: 400; color: var(--text-dim); font-size: 11px; }
+.sl-table td { text-align: center; }
+.sl-table td:first-child { text-align: left; }
+.sl-row-goal td { background: rgba(165, 42, 52, 0.12); }
+.sl-good { color: #2e9e63; font-weight: 700; }
+.sl-poor { color: var(--dst-red); font-weight: 700; }
+.sl-row-trend svg { display: block; margin: 0 auto; }
+.sl-cues { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.sl-cues p { margin: 4px 0 6px; }
+.sl-note { width: 100%; resize: vertical; }
+@media (max-width: 1100px) { .sl-grid { grid-template-columns: 1fr 1fr; } .sl-goal { grid-column: 1 / -1; } }
+@media (max-width: 700px) { .sl-grid { grid-template-columns: 1fr; } }
+
 /* Team Report: the off-seasons on each player's graphs (index.html SeasonPicker, AthleteSeasonGraphs) */
 .tr-seasons { flex-wrap: wrap; }
 .tr-timeframe { margin: 0 0 8px; font-size: 13px; color: var(--text-dim); }

@@ -454,7 +454,7 @@
       const ctx = cv.getContext("2d");
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const u = spinAxis(s.tilt, s.spinEff);
-      const seamAxis = isTwoSeam(s.type) ? SEAM_AXIS.two : SEAM_AXIS.four;
+      const seamAxis = s.seamAxis || (isTwoSeam(s.type) ? SEAM_AXIS.two : SEAM_AXIS.four); // (a seam orientation read from video, or the usual one)
       const start = mulM(alignM(seamAxis, u), rotM(seamAxis, 0.6)); // the seams set on the axis, turned a little for a good first look
       const thRad = s.tilt != null ? (s.tilt / 720) * 2 * Math.PI : null;
       const revPerSec = s.spinAvg ? s.spinAvg / 9600 : 0; // at 1x, a quarter of a turn a second per 2400 rpm (life is ~40 turns a second)
@@ -488,7 +488,7 @@
       window.addEventListener("bp-ball-decals", decalsIn);
       loadDecals();
       return () => { cancelAnimationFrame(raf); raf = 0; if (io) io.disconnect(); kick.current = null; window.removeEventListener("bp-ball-decals", decalsIn); };
-    }, [s.type, s.spinAvg, s.tilt, s.spinEff, size]); // eslint-disable-line
+    }, [s.type, s.spinAvg, s.tilt, s.spinEff, size, s.seamAxis ? s.seamAxis.map((v) => v.toFixed(3)).join(",") : ""]); // eslint-disable-line
     useEffect(() => { if (kick.current) kick.current(); }, [ctl.paused, ctl.speed, ctl.pov, ctl.flip]);
     const active = s.spinAvg != null && s.spinEff != null ? Math.round((s.spinAvg * s.spinEff) / 100) : null;
     return (
@@ -2314,18 +2314,23 @@
   // line is drawn as long as the axis lies flat (short: gyro), as the ball above shows it. Clips uploaded here go to
   // Google Drive (or storage here) and are kept on his pitch design record: videos: [{ id, type, file, label, date,
   // addedBy, mark }], mark being where the clock sits on the ball ({ x, y, r }, fractions of the picture's width/height).
-  function DesignVideo({ athlete, type, sessions, videos, onVideos, ballNow, ballNew, ctl, color }) {
-    const BC = window.BullpenCut;
+  // The clips Pitch Design has of a pitch type: those uploaded to it (newest first), then his bullpens' clips of it
+  function designClips(type, sessions, videos) {
     const mine = (videos || []).filter((v) => v.type === type).slice().reverse();
     const pen = [];
     sessions.slice().reverse().forEach((s) => {
       if (!s.video || !s.video.clips || !s.video.files || pen.length >= 60) return;
       livePitches(s).filter((p) => p.type === type && s.video.clips[p.no] && s.video.files[s.video.clips[p.no].f]).forEach((p) => {
         const c = s.video.clips[p.no];
-        pen.push({ key: `bp|${s.id}|${p.no}`, label: [`Bullpen ${shortDate(s.date)} · #${p.no}`, p.speed != null && `${p.speed} mph`, p.spin != null && `${p.spin} rpm`, p.tilt && `tilt ${p.tilt}`].filter(Boolean).join(" · "), file: s.video.files[c.f], start: c.start, end: c.end, tilt: tiltMinutes(p.tilt), eff: p.spinEff != null ? p.spinEff : null });
+        pen.push({ key: `bp|${s.id}|${p.no}`, label: [`Bullpen ${shortDate(s.date)} · #${p.no}`, p.speed != null && `${p.speed} mph`, p.spin != null && `${p.spin} rpm`, p.tilt && `tilt ${p.tilt}`].filter(Boolean).join(" · "), file: s.video.files[c.f], start: c.start, end: c.end, tilt: tiltMinutes(p.tilt), eff: p.spinEff != null ? p.spinEff : null, date: s.date, rpm: p.spin != null ? p.spin : null });
       });
     });
-    const clips = [...mine.map((v) => ({ key: `up|${v.id}`, id: v.id, label: `${v.label || (v.file && v.file.name) || "Video"} · ${shortDate(v.date)}`, file: v.file, mark: v.mark })), ...pen];
+    const clips = [...mine.map((v) => ({ key: `up|${v.id}`, id: v.id, label: `${v.label || (v.file && v.file.name) || "Video"} · ${shortDate(v.date)}`, file: v.file, mark: v.mark, date: v.date })), ...pen];
+    return { mine, pen, clips };
+  }
+  function DesignVideo({ athlete, type, sessions, videos, onVideos, ballNow, ballNew, ctl, color }) {
+    const BC = window.BullpenCut;
+    const { mine, pen, clips } = designClips(type, sessions, videos);
     const [key, setKey] = useState("");
     const sel = clips.find((c) => c.key === key) || clips[0] || null;
     const fileId = sel && sel.file ? sel.file.drive || sel.file.path || sel.file.url : "";
@@ -2519,6 +2524,341 @@
     );
   }
 
+  // ---- seam orientation (seam_lab.js): read from his Edgertronic clips, a goal on the map, and the goal sheet -------
+  // DST grade, 20-80: how the MLB pitches most like this one (its type, his hand: the same likeness as the comps)
+  // did, their run value per 100 and whiff rate weighted toward the 25 closest, set against the same worked out for
+  // every MLB pitch of the type. 50 is average; each 10 is a standard deviation.
+  const graders = new Map();
+  function makeGrader(pool) {
+    const ok = pool.filter((p) => p.res && p.res.rv100 != null && p.res.whiff != null);
+    if (ok.length < 40) return null;
+    const zOf = (xs) => { const m = xs.reduce((s, x) => s + x, 0) / xs.length, sd = Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / xs.length) || 1; return (x) => (x - m) / sd; };
+    const zr = zOf(ok.map((p) => p.res.rv100)), zw = zOf(ok.map((p) => p.res.whiff));
+    const val = ok.map((p) => 0.6 * zr(p.res.rv100) + 0.4 * zw(p.res.whiff));
+    const smooth = (me, skip) => {
+      const ms = [];
+      for (let i = 0; i < ok.length; i++) { if (i === skip) continue; const m = matchOf(me, ok[i]); if (m) ms.push([m, val[i]]); }
+      if (ms.length < 10) return null;
+      ms.sort((a, b) => b[0] - a[0]);
+      let s = 0, w = 0;
+      ms.slice(0, 25).forEach(([m, v]) => { s += m * m * v; w += m * m; });
+      return w ? s / w : null;
+    };
+    const zRef = zOf(ok.map((p, i) => smooth(p, i)).filter((x) => x != null));
+    return (me) => { const s = smooth(withSlot(me), -1); return s == null ? null : Math.max(20, Math.min(80, Math.round(50 + 10 * zRef(s)))); };
+  }
+  // a pitch's numbers on the comps' footing (break by arm side, release side from the middle)
+  const compMe = (x, hand, heightIn) => ({
+    velo: x.speedAvg, ivb: x.ivb, hb: x.hb == null ? null : hand === "L" ? -x.hb : x.hb, spin: x.spinAvg, relHeight: x.relHeight,
+    relSide: x.relSide != null ? Math.abs(x.relSide) : null, ext: x.extension, vaa: x.vaa,
+    armAngle: x.armAngle != null ? x.armAngle : armAngleOf([{ relHeight: x.relHeight, relSide: x.relSide }], heightIn || 74),
+  });
+  function useGrader(type, hand, myId) {
+    const codes = codesOf(type), year = defaultSeason(), key = codes ? `${codes.join("+")}|${year}|${hand}` : "";
+    const [g, setG] = useState(() => graders.get(key) || null);
+    const [state, setState] = useState(key && !graders.has(key) ? "loading" : "");
+    useEffect(() => {
+      if (!key) { setG(null); setState(""); return undefined; }
+      if (graders.has(key)) { setG(() => graders.get(key)); setState(graders.get(key) ? "" : "none"); return undefined; }
+      let off = false;
+      setState("loading");
+      mlbPitchers(codes, year).then((list) => {
+        const fn = makeGrader(list.filter((p) => p.hand === hand && p.id !== myId).map(withSlot));
+        graders.set(key, fn);
+        if (!off) { setG(() => fn); setState(fn ? "" : "none"); }
+      }, () => { if (!off) setState("none"); });
+      return () => { off = true; };
+    }, [key]); // eslint-disable-line
+    return [g, state];
+  }
+  // the season, for a pitcher training in the offseason: since October 1st
+  const seasonStartKey = () => { const d = new Date(); return `${d.getMonth() >= 9 ? d.getFullYear() : d.getFullYear() - 1}-10-01`; };
+  const dayKey = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  // a picture of a ball (PNG data), seen from behind the pitcher, its seams set on the axis as `s.seamAxis` says
+  async function ballPicture(s, size) {
+    await loadDecals();
+    const cv = document.createElement("canvas");
+    cv.width = size * 2; cv.height = size * 2;
+    const g = cv.getContext("2d");
+    const u = spinAxis(s.tilt, s.spinEff), seamAxis = s.seamAxis || (isTwoSeam(s.type) ? SEAM_AXIS.two : SEAM_AXIS.four);
+    drawBall(g, size * 2, mulM(POV_M.pitcher, mulM(alignM(seamAxis, u), rotM(seamAxis, 0.6))), colorOf(s.type), s.tilt != null ? (s.tilt / 720) * 2 * Math.PI : null, false);
+    return cv.toDataURL("image/png");
+  }
+
+  // The seam orientation of one pitch type: readings from his clips, where it sits on the ball now, a goal, and what
+  // turning the ball in his hand to the goal would do (the same spin direction, efficiency and rate). Kept on his
+  // pitch design record: seams: { [type]: { readings: [{ id, date, at, clipKey, label, u, quality, z, frames,
+  // degPerFrame, fps }], goal: { u, setAt, setBy, note } } }, u being the spin axis in the ball's own frame.
+  function SeamPanel({ athlete, base, sessions, plan, saveSeams, ctl }) {
+    const SL = window.SeamLab;
+    const type = base.type, hand = athlete.throws === "L" ? "L" : "R";
+    const rec = (plan && plan.seams && plan.seams[type]) || { readings: [] };
+    const readings = rec.readings || [];
+    const { clips } = designClips(type, sessions, plan && plan.videos);
+    const [clipKey, setClipKey] = useState("");
+    const clip = clips.find((c) => c.key === clipKey) || clips[0] || null;
+    const [busy, setBusy] = useState("");
+    const [read, setRead] = useState(null);
+    const [err, setErr] = useState("");
+    const [draft, setDraft] = useState(null);
+    const [mix, setMix] = useState(1);
+    const [hover, setHover] = useState(null);
+    const [heat, setHeat] = useState({ key: "", pic: null });
+    const [printing, setPrinting] = useState("");
+    useEffect(() => { setDraft(null); setRead(null); setErr(""); setMix(1); }, [type]);
+    const [grader, gradeState] = useGrader(type, hand, String(mlbIdOf(athlete)));
+    const today = dayKey(Date.now()), weekAgo = dayKey(Date.now() - 7 * 864e5), monthAgo = dayKey(Date.now() - 30 * 864e5), seasonStart = seasonStartKey();
+    // where the seams sit: the season's readings and the last week's (weak reads only when there's nothing better)
+    const usable = (list) => { const good = list.filter((r) => r.quality !== "weak"); return good.length ? good : list; };
+    const inSeason = readings.filter((r) => (r.date || "") >= seasonStart), recent = readings.filter((r) => (r.date || "") >= weekAgo);
+    const uSeason = SL.meanAxis(usable(inSeason.length ? inSeason : readings).map((r) => r.u));
+    const uRecent = SL.meanAxis(usable(recent).map((r) => r.u));
+    const assumed = !uSeason && !uRecent;
+    const uNow = uRecent || uSeason || (isTwoSeam(type) ? SEAM_AXIS.two : SEAM_AXIS.four);
+    const uRef = uSeason || uNow;
+    const uGoal = draft || (rec.goal && rec.goal.u) || null;
+    // the pitch's numbers: his bullpens this season (all of them, if none since October), the last week's, and the
+    // last 30 days' sessions for the trend; the pitch as Pitch Design has it when there are no bullpens
+    const statOf = (list) => { const st = list.length ? typeStats({ pitches: list.flatMap(livePitches) }).find((s) => s.type === type) : null; return st && st.ivb != null && st.hb != null && st.speedAvg ? st : null; };
+    const seasonSess = sessions.filter((s) => (s.date || "") >= seasonStart);
+    const stSeason = statOf(seasonSess.length ? seasonSess : sessions);
+    const stRecent = statOf(sessions.filter((s) => (s.date || "") >= weekAgo));
+    const ref = stSeason || base;
+    const seasonLabel = stSeason ? (seasonSess.length ? "Season" : "All bullpens") : (base.qty ? "Now" : "Typical");
+    const tilt = ref.tilt != null ? ref.tilt : base.tilt, eff = ref.spinEff != null ? ref.spinEff : base.spinEff != null ? base.spinEff : ASSUMED_EFF;
+    const at = (u) => { const d = SL.predictChange(uRef, u, tilt, eff); return { ...ref, ivb: r1(ref.ivb + d.ivb), hb: r1(ref.hb + d.hb), d }; };
+    const gradeOf = (st) => (grader && st ? grader(compMe(st, hand, athlete.heightIn)) : null);
+    const slotOf = (st) => (st ? armAngleOf([{ relHeight: st.relHeight, relSide: st.relSide }], athlete.heightIn || 74) : null);
+    const goalStat = uGoal ? at(uGoal) : null;
+    const mixU = uGoal ? SL.slerp(uNow, uGoal, mix) : uNow, mixStat = uGoal ? at(mixU) : null;
+    // the heat on the map: the grade of the pitch each orientation would make (worked out a row at a time)
+    const heatKey = grader ? `${type}|${uRef.map((v) => v.toFixed(3))}|${ref.ivb}|${ref.hb}|${tilt}|${eff}|${ref.speedAvg}` : "";
+    useEffect(() => {
+      if (!heatKey || heat.key === heatKey) return undefined;
+      let alive = true;
+      SL.heatGrid((u) => gradeOf(at(u)), 8, () => alive).then((grid) => { if (alive && grid) setHeat({ key: heatKey, pic: SL.heatPicture(grid, 360, 180) }); });
+      return () => { alive = false; };
+    }, [heatKey]); // eslint-disable-line
+    const heatPic = heat.key === heatKey ? heat.pic : null;
+    // the rows of the goal table
+    const rowsOf = () => {
+      const seam = (u) => (u ? SL.sswBreak(u, tilt, eff) : null);
+      const slot0 = slotOf(ref);
+      const out = [];
+      if (goalStat) out.push({ key: "goal", label: "Goal · estimate", st: goalStat, u: uGoal, seam: seam(uGoal), slot: null });
+      out.push({ key: "season", label: seasonLabel, sub: assumed ? "orientation assumed" : `${(inSeason.length ? inSeason : readings).length} read${(inSeason.length ? inSeason : readings).length === 1 ? "" : "s"}`, st: ref, u: assumed ? null : uRef, seam: assumed ? null : seam(uRef), slot: 0 });
+      if (stRecent || uRecent) out.push({ key: "recent", label: "Last 7 days", sub: `${shortDate(weekAgo)}–${shortDate(today)}`, st: stRecent, u: uRecent, seam: seam(uRecent), slot: stRecent && slot0 != null && slotOf(stRecent) != null ? r1(slotOf(stRecent) - slot0) : null });
+      return out;
+    };
+    const rows = rowsOf();
+    const COLS = [
+      ["grade", "DST grade", "20–80", (r) => gradeOf(r.st)],
+      ["gap", "Goal gap", "degrees", (r) => (r.u && uGoal ? r1(SL.gapDeg(r.u, uGoal)) : null)],
+      ["eff", "Spin eff.", "%", (r) => (r.st && r.st.spinEff != null ? r.st.spinEff : null)],
+      ["velo", "Velocity", "mph", (r) => (r.st ? r.st.speedAvg : null)],
+      ["spin", "Spin rate", "rpm", (r) => (r.st ? r.st.spinAvg : null)],
+      ["ivb", "IVB", "in", (r) => (r.st ? r.st.ivb : null)],
+      ["hb", "HB", "in · pitcher's view", (r) => (r.st ? r.st.hb : null)],
+      ["sivb", "Seam IVB", "in · est.", (r) => (r.seam ? r1(r.seam.ivb) : null)],
+      ["shb", "Seam HB", "in · est.", (r) => (r.seam ? r1(r.seam.hb) : null)],
+      ["slot", "Arm slot Δ", "degrees", (r) => r.slot],
+    ];
+    // the last 30 days, a point a bullpen
+    const trendSess = sessions.filter((s) => (s.date || "") >= monthAgo).slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+    const trend = (() => {
+      const slot0 = slotOf(ref);
+      const pts = trendSess.map((s) => {
+        const st = statOf([s]), u = SL.meanAxis(usable(readings.filter((r) => r.date === s.date)).map((r) => r.u));
+        return { key: "t", st, u, seam: u ? SL.sswBreak(u, tilt, eff) : null, slot: st && slot0 != null && slotOf(st) != null ? slotOf(st) - slot0 : null };
+      });
+      return Object.fromEntries(COLS.map(([k, , , f]) => [k, SL.sparkSvg(pts.map((p) => { const v = f(p); return v == null ? null : Number(v); }))]));
+    })();
+    const fmt = (k, v) => (v == null ? "—" : k === "spin" ? Math.round(v).toLocaleString() : k === "grade" || k === "eff" ? String(Math.round(v)) : Number(v).toFixed(1));
+    const gradeClass = (v) => (v == null ? "" : v >= 55 ? " sl-good" : v <= 45 ? " sl-poor" : "");
+    // reading a clip
+    const runRead = async () => {
+      if (!clip) return;
+      setErr(""); setRead(null); setBusy("Opening the video…");
+      try {
+        const url = await window.BullpenCut.linkOf(clip.file);
+        const res = await SL.readClip({ url, start: clip.start, end: clip.end, mark: clip.mark || null, rpm: clip.rpm || base.spinAvg || null, onProgress: (m) => setBusy(m) });
+        setRead({ ...res, clip });
+      } catch (e) { setErr(e.message || String(e)); }
+      setBusy("");
+    };
+    const keepRead = () => {
+      if (!read) return;
+      const r = read;
+      saveSeams(type, (x) => ({ ...x, readings: [...(x.readings || []), { id: uid(), date: r.clip.date || today, at: new Date().toISOString(), clipKey: r.clip.key, label: r.clip.label, u: r.u.map(r3), quality: r.quality, z: r.z, frames: r.frames, degPerFrame: r.degPerFrame, fps: r.fps }] }));
+      setRead(null);
+    };
+    const dropReading = async (r) => {
+      const ok = await window.askConfirm({ title: "Remove this reading?", text: `The seam reading from ${r.label || "this clip"} comes off his ${type.toLowerCase()}. The video stays.`, ok: "Remove", danger: true });
+      if (ok) saveSeams(type, (x) => ({ ...x, readings: (x.readings || []).filter((y) => y.id !== r.id) }));
+    };
+    const saveGoal = () => {
+      if (!uGoal) return;
+      saveSeams(type, (x) => ({ ...x, goal: { u: uGoal.map(r3), setAt: new Date().toISOString(), setBy: (window.AthleteStore.currentUserEmail && window.AthleteStore.currentUserEmail()) || "", note: (x.goal && x.goal.note) || "" } }));
+      setDraft(null);
+    };
+    const clearGoal = async () => {
+      const ok = await window.askConfirm({ title: `Clear the ${type.toLowerCase()} seam goal?`, text: "The readings stay.", ok: "Clear", danger: true });
+      if (ok) { saveSeams(type, (x) => { const rest = { ...x }; delete rest.goal; return rest; }); setDraft(null); }
+    };
+    const noteTimer = useRef(null);
+    const [noteText, setNoteText] = useState(null);
+    useEffect(() => { setNoteText(null); }, [type]);
+    const note = noteText != null ? noteText : (rec.goal && rec.goal.note) || "";
+    const putNote = (v) => { setNoteText(v); clearTimeout(noteTimer.current); noteTimer.current = setTimeout(() => saveSeams(type, (x) => (x.goal ? { ...x, goal: { ...x.goal, note: v } } : x)), 700); };
+    // the map: click to set the goal, hover to see what an orientation would do
+    const mapRef = useRef(null);
+    const pickAt = (ev) => { const b = mapRef.current.getBoundingClientRect(); return SL.mapPick((ev.clientX - b.left) / b.width, (ev.clientY - b.top) / b.height); };
+    const points = [
+      ...readings.filter((r) => !recent.includes(r)).map((r) => ({ u: r.u, kind: "season", label: `${r.label || "Reading"} (${r.quality})` })),
+      ...recent.map((r) => ({ u: r.u, kind: "recent", label: `${r.label || "Reading"} (${r.quality})` })),
+      ...(assumed ? [] : [{ u: uNow, kind: "now", label: uRecent ? "Last 7 days, averaged" : "Season, averaged" }]),
+      ...(uGoal ? [{ u: uGoal, kind: "goal", label: "Goal" }] : []),
+    ];
+    const mapHtml = SL.mapSvg({ W: 520, heat: heatPic, points });
+    const pen = (list) => list.flatMap((s) => livePitches(s).filter((p) => p.type === type && p.ivb != null && p.hb != null));
+    const movePts = [...pen(seasonSess.length ? seasonSess.filter((s) => (s.date || "") < weekAgo) : sessions.filter((s) => (s.date || "") < weekAgo)).map((p) => ({ hb: p.hb, ivb: p.ivb, kind: "season" })), ...pen(sessions.filter((s) => (s.date || "") >= weekAgo)).map((p) => ({ hb: p.hb, ivb: p.ivb, kind: "recent" }))];
+    const moveHtml = SL.moveSvg({ W: 300, pts: movePts, now: { hb: ref.hb, ivb: ref.ivb }, goal: goalStat ? { hb: goalStat.hb, ivb: goalStat.ivb } : null });
+    const hoverStat = hover ? at(hover) : null;
+    const sign = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`;
+    const gap = uGoal ? Math.round(SL.gapDeg(uNow, uGoal)) : null;
+    const cue = !uGoal ? "Click the map to set a goal: where the spin axis should come out of the ball. The heat shows the DST grade the pitch would get with the seams there, his spin, velo and release kept as they are."
+      : `Same grip pressure and release (spin toward ${tiltText(tilt)}, ${Math.round(eff)}% efficient), with the ball turned about ${gap}° in his hand so the seams sit like the goal ball. Estimated: ${sign(goalStat.d.ivb)}" IVB, ${sign(goalStat.d.hb)}" HB. Check it on video: a new reading should close the goal gap.`;
+    const ballOf = (u) => ({ type, spinAvg: ref.spinAvg, tilt, spinEff: eff, speedAvg: ref.speedAvg, seamAxis: u });
+    // the goal sheet, one page, printed from a tab of its own
+    const printSheet = async () => {
+      const tab = window.open("", "_blank");
+      if (!tab) { setPrinting("The browser blocked the new tab: allow pop-ups for this site."); return; }
+      setPrinting("");
+      tab.document.title = "Building the goal sheet…";
+      const [nowPng, goalPng] = await Promise.all([ballPicture(ballOf(uNow), 150), uGoal ? ballPicture(ballOf(uGoal), 150) : null]);
+      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const head = COLS.map(([, l, u]) => `<th>${esc(l)}<small>${esc(u)}</small></th>`).join("");
+      const body = rows.map((r) => `<tr class="${r.key}"><td><b>${esc(r.label)}</b>${r.sub ? `<small>${esc(r.sub)}</small>` : ""}</td>${COLS.map(([k, , , f]) => { const v = f(r); return `<td class="${k === "grade" ? gradeClass(v).trim() : ""}">${fmt(k, v)}</td>`; }).join("")}</tr>`).join("")
+        + `<tr class="trend"><td><b>30-day trend</b></td>${COLS.map(([k]) => `<td>${trend[k] || "<small>—</small>"}</td>`).join("")}</tr>`;
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(athlete.name)} · ${esc(type)} · Pitch goal</title>
+<style>
+@page { size: letter portrait; margin: 0.4in; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "Open Sans", Arial, sans-serif; color: #1a1a1a; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.hd { display: flex; align-items: center; gap: 14px; background: #1a1a1a; color: #fff; padding: 10px 14px; border-bottom: 4px solid #a52a34; }
+.hd img { height: 38px; } .hd h1 { margin: 0; font-size: 22px; letter-spacing: 0.3px; } .hd .t { margin-left: auto; font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; }
+table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 11.5px; }
+th { font-size: 9.5px; text-align: center; padding: 5px 3px; border-bottom: 2px solid #1a1a1a; text-transform: uppercase; letter-spacing: 0.3px; }
+th small, td small { display: block; font-weight: 400; color: #666; text-transform: none; letter-spacing: 0; font-size: 8.5px; }
+td { text-align: center; padding: 7px 3px; border-bottom: 1px solid #e2e2e2; font-weight: 700; font-size: 13px; }
+td:first-child, th:first-child { text-align: left; font-size: 11px; }
+tr.goal td { background: #f6e9ea; } td.sl-good { color: #1b7a48; } td.sl-poor { color: #a52a34; }
+tr.trend td { padding: 3px; }
+.box { border: 1px solid #ddd; border-radius: 6px; padding: 8px 12px; margin-top: 10px; font-size: 11.5px; line-height: 1.45; }
+.box h3, .card h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.row2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 10px; margin-top: 10px; }
+.card { border: 1px solid #ddd; border-radius: 6px; padding: 8px; text-align: center; }
+.card img { width: 150px; height: 150px; } .card svg { width: 100%; height: auto; }
+.legend { font-size: 10px; color: #444; margin-top: 2px; } .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 3px -1px 8px; }
+.scale { display: inline-block; width: 120px; height: 8px; vertical-align: middle; margin: 0 4px; background: linear-gradient(90deg, rgb(192,57,43), rgb(231,140,120), rgb(246,243,236), rgb(130,196,150), rgb(27,122,72)); }
+.foot { margin-top: 8px; font-size: 8.5px; color: #666; line-height: 1.35; }
+</style></head><body onload="setTimeout(function(){window.print()},400)">
+<div class="hd"><img src="${location.origin}/assets/dst-logo.png" alt=""><h1>${esc(athlete.name)}</h1><span class="t">${esc(type)} · Pitch goal</span></div>
+<table><thead><tr><th>Comparison</th>${head}</tr></thead><tbody>${body}</tbody></table>
+<div class="box"><h3>Cues to test</h3>${esc(cue)}${note ? `<br><b>Coach:</b> ${esc(note)}` : ""}</div>
+<div class="row"><div class="card"><h3>${assumed ? "Usual orientation (no video read yet)" : "His seams now"}</h3><img src="${nowPng}" alt=""></div>
+<div class="card"><h3>Goal</h3>${goalPng ? `<img src="${goalPng}" alt="">` : "<p>No goal set.</p>"}</div></div>
+<div class="row2"><div class="card"><h3>Seam orientation</h3>${mapHtml}<div class="legend">DST grade 20<span class="scale"></span>80 <i style="background:#9db8d6"></i>Season <i style="background:#13315c"></i>Last 7 days <i style="background:#d7263d;border-radius:0;transform:rotate(45deg)"></i>Goal</div></div>
+<div class="card"><h3>Total movement</h3>${moveHtml}<div class="legend"><i style="background:#9db8d6"></i>Season <i style="background:#13315c"></i>Last 7 days <i style="background:#d7263d;border-radius:0;transform:rotate(45deg)"></i>Goal</div></div></div>
+<p class="foot">Seam orientation is where the spin axis comes out of the ball, read from Edgertronic video (the map shows the ball's seam; each orientation appears in its symmetric copies). Seam IVB/HB and the goal's movement are DST estimates of the seam-shifted wake, added to his measured movement, with his spin direction, efficiency, rate and velo kept as they are. DST grade: how the MLB pitches most like his (type, hand, shape, release) did by run value and whiff rate, on a 20–80 scale (50 average). Dynamic Sports Training · ${esc(shortDate(today))}</p>
+</body></html>`;
+      tab.document.open(); tab.document.write(html); tab.document.close();
+    };
+    return (
+      <div className="pd-video sl-wrap">
+        <div className="pd-video-head">
+          <h3>Seam orientation <small>read from his Edgertronic clips; set a goal; see what turning the ball in his hand would do</small></h3>
+          <button type="button" className="btn btn-secondary" onClick={printSheet}>🖨 Print goal sheet</button>
+        </div>
+        {printing && <p className="assess-row-note" role="status">{printing}</p>}
+        <div className="sl-read">
+          {clips.length ? (
+            <React.Fragment>
+              <select className="bp-tag pd-video-pick" value={clip ? clip.key : ""} aria-label="Clip to read" onChange={(e) => { setClipKey(e.target.value); setRead(null); setErr(""); }}>
+                {clips.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+              </select>
+              <button type="button" className="btn btn-primary" disabled={!!busy} onClick={runRead}>{busy ? "Reading…" : "Read the seams"}</button>
+            </React.Fragment>
+          ) : <span className="timestamp-note">Upload an Edgertronic clip of his {type.toLowerCase()} above (or import a bullpen with video) to read its seams.</span>}
+          {busy && <span className="assess-row-note" role="status">{busy}</span>}
+        </div>
+        {err && <p className="assess-row-note sl-err" role="alert">{err}</p>}
+        {read && (
+          <div className={`sl-result sl-q-${read.quality}`}>
+            <div className="sl-pics">{read.pictures.map((p, i) => <img key={i} src={p} alt={`Frame ${i + 1} with the fitted seam`} />)}</div>
+            <div className="sl-result-text">
+              <p><b>{read.quality === "strong" ? "Clear read" : read.quality === "fair" ? "Fair read" : "Weak read: check the frames"}</b> · {read.frames} frames · {read.degPerFrame}° a frame{read.fps ? ` (≈${read.fps.toLocaleString()} fps for ${(read.clip.rpm || base.spinAvg || 0).toLocaleString()} rpm)` : ""}{uGoal ? ` · ${Math.round(SL.gapDeg(read.u, uGoal))}° from the goal` : ""}</p>
+              <p className="timestamp-note">The yellow line is the seam where the fit puts it: it should sit on the stitches in each frame. A camera speed far from what it was set to (often 1,000–3,000 fps) means a poor read.</p>
+              <span className="sl-actions"><button type="button" className="btn btn-primary" onClick={keepRead}>Save reading</button><button type="button" className="btn btn-small-grey" onClick={() => setRead(null)}>Discard</button></span>
+            </div>
+          </div>
+        )}
+        {readings.length > 0 && (
+          <details className="sl-readings">
+            <summary>{readings.length} reading{readings.length === 1 ? "" : "s"} saved</summary>
+            <table className="assess-table bp-table"><thead><tr><th>Date</th><th>Clip</th><th>Read</th><th>Spin a frame</th><th>Camera</th>{uGoal && <th>To goal</th>}<th></th></tr></thead>
+              <tbody>{readings.slice().reverse().map((r) => <tr key={r.id}><td>{shortDate(r.date)}</td><td>{r.label}</td><td>{r.quality}</td><td>{r.degPerFrame}°</td><td>{r.fps ? `≈${r.fps.toLocaleString()} fps` : "—"}</td>{uGoal && <td>{Math.round(SL.gapDeg(r.u, uGoal))}°</td>}<td><button type="button" className="bp-mod-btn" title="Remove this reading" onClick={() => dropReading(r)}>✕</button></td></tr>)}</tbody>
+            </table>
+          </details>
+        )}
+        <div className="sl-grid">
+          <div className="sl-card">
+            <h4>Seam orientation <small>click to set the goal</small></h4>
+            <div ref={mapRef} className="sl-map-box" role="button" tabIndex={0} aria-label="Seam orientation map: click to set the goal"
+              onClick={(ev) => { const u = pickAt(ev); if (u) { setDraft(u); setMix(1); } }}
+              onMouseMove={(ev) => setHover(pickAt(ev))} onMouseLeave={() => setHover(null)}
+              dangerouslySetInnerHTML={{ __html: mapHtml }} />
+            <p className="sl-legend">{grader ? <React.Fragment>DST grade 20<span className="sl-scale" />80 · </React.Fragment> : gradeState === "loading" ? "Loading MLB pitches for the grade… · " : "No grade (Baseball Savant didn't load) · "}<i className="sl-dot season" />all reads <i className="sl-dot recent" />last 7 days <i className="sl-dia" />goal</p>
+            <p className="sl-hover">{hoverStat ? `Here: ${sign(hoverStat.d.ivb)}" IVB, ${sign(hoverStat.d.hb)}" HB${gradeOf(hoverStat) != null ? ` · grade ${gradeOf(hoverStat)}` : ""}` : assumed ? `No video read yet: his ${type.toLowerCase()} is taken to sit the usual ${isTwoSeam(type) ? "two" : "four"}-seam way.` : " "}</p>
+          </div>
+          <div className="sl-card">
+            <h4>Total movement <small>his {type.toLowerCase()}s, pitcher's view</small></h4>
+            <div className="sl-move-box" dangerouslySetInnerHTML={{ __html: moveHtml }} />
+          </div>
+          <div className="sl-card sl-goal">
+            <h4>{uGoal ? "Observed → goal" : "As he holds it"}</h4>
+            <SpinBall key={`seam-${type}`} s={ballOf(mixU)} ctl={ctl} size={170} />
+            {uGoal && (
+              <React.Fragment>
+                <input type="range" min={0} max={1} step={0.01} value={mix} aria-label="From his seams now to the goal" onChange={(e) => setMix(Number(e.target.value))} />
+                <span className="pd-slider-ends"><span>Observed</span><span>Goal</span></span>
+                <p className="sl-mix">{mixStat.ivb.toFixed(1)}" IVB · {mixStat.hb.toFixed(1)}" HB{gradeOf(mixStat) != null ? ` · grade ${gradeOf(mixStat)}` : ""}</p>
+                <span className="sl-actions">
+                  {draft ? <button type="button" className="btn btn-primary" onClick={saveGoal}>Save goal</button> : <span className="timestamp-note">Goal saved{rec.goal && rec.goal.setAt ? ` ${shortDate(rec.goal.setAt.slice(0, 10))}` : ""}</span>}
+                  {draft && rec.goal && <button type="button" className="btn btn-small-grey" onClick={() => setDraft(null)}>Back to the saved goal</button>}
+                  {!draft && rec.goal && <button type="button" className="bp-mod-btn" onClick={clearGoal}>✕ Clear goal</button>}
+                </span>
+              </React.Fragment>
+            )}
+          </div>
+        </div>
+        <div className="bp-table-wrap">
+          <table className="assess-table bp-table sl-table">
+            <thead><tr><th>Comparison</th>{COLS.map(([k, l, u]) => <th key={k}>{l}<small>{u}</small></th>)}</tr></thead>
+            <tbody>
+              {rows.map((r) => <tr key={r.key} className={`sl-row-${r.key}`}><td><b>{r.label}</b>{r.sub && <small>{r.sub}</small>}</td>{COLS.map(([k, , , f]) => { const v = f(r); return <td key={k} className={k === "grade" ? gradeClass(v) : ""}>{fmt(k, v)}</td>; })}</tr>)}
+              <tr className="sl-row-trend"><td><b>30-day trend</b></td>{COLS.map(([k]) => <td key={k} dangerouslySetInnerHTML={{ __html: trend[k] || "—" }} />)}</tr>
+            </tbody>
+          </table>
+        </div>
+        <div className="sl-cues"><b>Cues to test</b><p>{cue}</p>{rec.goal && <textarea className="sl-note" rows={2} placeholder="Coach's note for the sheet (optional)" value={note} onChange={(e) => putNote(e.target.value)} />}</div>
+        <p className="timestamp-note">Seam orientation is where the spin axis comes out of the ball, read from the video: the ball is found as it flies, the seam's real curve is fitted to the stitches in each frame, and the frames are fitted together as one steady spin. On the map each orientation shows in its symmetric copies (the ball looks the same turned a half turn three ways). Seam IVB/HB and the goal's movement are a DST estimate of the seam-shifted wake (the seams' time where the air leaves the ball, averaged over a turn), added to his measured movement as a change; spin direction, efficiency, rate and velo are kept as they are. DST grade: how the MLB pitches most like his (type, hand, shape, release, as in the comps) did by run value and whiff rate, 20–80 with 50 average.</p>
+      </div>
+    );
+  }
+
   function PitchDesignTab({ athlete, mlbId }) {
     const id = String(mlbId || mlbIdOf(athlete));
     const sessions = getBullpens(athlete.id);
@@ -2595,6 +2935,8 @@
     const saveGoals = (goals) => savePlan({ goals });
     // the Edgertronic clips uploaded to Pitch Design (DesignVideo): a new list, or a change to the latest one
     const saveVideos = (next) => savePlan({ videos: typeof next === "function" ? next((planNow.current && planNow.current.videos) || []) : next });
+    // a pitch type's seam readings and goal (SeamPanel), changed from what's saved now
+    const saveSeams = (type, fn) => { const cur = (planNow.current && planNow.current.seams) || {}; savePlan({ seams: { ...cur, [type]: fn(cur[type] || { readings: [] }) } }); };
     const putGoal = (g) => saveGoals([...((plan && plan.goals) || []).filter((x) => x.type !== g.type), g].sort((a, b) => byType(a.type, b.type)));
     const removeGoal = async (g) => {
       const ok = await window.askConfirm({ title: `Remove the ${g.type.toLowerCase()} goal?`, text: "It comes off the plan; the pitch itself isn't touched.", ok: "Remove", danger: true });
@@ -2783,6 +3125,7 @@
             </div>
             <DesignVideo athlete={athlete} type={base.type} sessions={sessions} videos={plan && plan.videos} onVideos={saveVideos}
               ballNow={base.isNew ? null : ballNow} ballNew={ballNew} ctl={spinCtl} color={colorOf(base.type)} />
+            {!base.isNew && window.SeamLab && <SeamPanel athlete={athlete} base={base} sessions={sessions} plan={plan} saveSeams={saveSeams} ctl={spinCtl} />}
             <div className="pd-grid pd-results">
               <div className="bp-table-wrap">
                 <table className="assess-table bp-table pd-table">
@@ -2878,7 +3221,7 @@
       loadDecals();
       const tilt = typeof p.tilt === "number" ? p.tilt : tiltMinutes(p.tilt);
       const u = spinAxis(tilt, effOf(p));
-      const seamAxis = isTwoSeam(p.type) ? SEAM_AXIS.two : SEAM_AXIS.four;
+      const seamAxis = p.seamAxis || (isTwoSeam(p.type) ? SEAM_AXIS.two : SEAM_AXIS.four);
       const start = mulM(alignM(seamAxis, u), rotM(seamAxis, 0.6));
       // drawn at the canvas's real resolution (the export draws scaled up for a 1440p or 4K file), so it stays sharp
       const k = (g.getTransform && g.getTransform().a) || 1, n = Math.round(size * k);
