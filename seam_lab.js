@@ -554,7 +554,7 @@
       }
       const path = track(frames, SW, SH, mark);
       if (debug) Object.assign(debug, { pass1: frames.length, path: path.map((p) => [Math.round(p.t * 1000) / 1000, Math.round(p.x), Math.round(p.y), Math.round(p.r * 10) / 10]) });
-      if (path.length < 4) throw new Error(mark ? "Couldn't follow the ball near the spin clock. Pick a clip where the ball is in the air for a few frames." : "Couldn't find the ball moving in this clip. Put the spin clock on the ball (click it in the video) and try again.");
+      if (path.length < 4) throw new Error("Couldn't follow the ball through this clip. Reading seams needs an Edgertronic close-up of the release, the ball big in the frame and in the air for a few frames: a wide bullpen video shows it far too small. With a close-up, putting the spin clock on the ball (click it in the video above) helps find it.");
       const scale = VW / SW, rFull = path.reduce((s, p) => s + p.r, 0) / path.length * scale;
       if (rFull < 14) throw new Error(`The ball is only about ${Math.round(rFull * 2)} pixels across in this clip: too small to see its seams. Zoom the camera in on the release.`);
       // pass 2: full resolution, every distinct frame where the ball is in the air (up to 40)

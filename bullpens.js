@@ -2545,7 +2545,7 @@
       return w ? s / w : null;
     };
     const zRef = zOf(ok.map((p, i) => smooth(p, i)).filter((x) => x != null));
-    return (me) => { const s = smooth(withSlot(me), -1); return s == null ? null : Math.max(20, Math.min(80, Math.round(50 + 10 * zRef(s)))); };
+    return (me, raw) => { const s = smooth(withSlot(me), -1); return s == null ? null : raw ? 50 + 10 * zRef(s) : Math.max(20, Math.min(80, Math.round(50 + 10 * zRef(s)))); };
   }
   // a pitch's numbers on the comps' footing (break by arm side, release side from the middle)
   const compMe = (x, hand, heightIn) => ({
@@ -2632,12 +2632,15 @@
     const slotOf = (st) => (st ? armAngleOf([{ relHeight: st.relHeight, relSide: st.relSide }], athlete.heightIn || 74) : null);
     const goalStat = uGoal ? at(uGoal) : null;
     const mixU = uGoal ? SL.slerp(uNow, uGoal, mix) : uNow, mixStat = uGoal ? at(mixU) : null;
-    // the heat on the map: the grade of the pitch each orientation would make (worked out a row at a time)
+    // the heat on the map: how much the grade would change with the seams sitting there, from how he holds it now
+    // (±10 points spans the colors; worked out a row at a time)
     const heatKey = grader ? `${type}|${uRef.map((v) => v.toFixed(3))}|${ref.ivb}|${ref.hb}|${tilt}|${eff}|${ref.speedAvg}` : "";
     useEffect(() => {
       if (!heatKey || heat.key === heatKey) return undefined;
       let alive = true;
-      SL.heatGrid((u) => gradeOf(at(u)), 8, () => alive).then((grid) => { if (alive && grid) setHeat({ key: heatKey, pic: SL.heatPicture(grid, 360, 180) }); });
+      const g0 = grader(compMe(ref, hand, athlete.heightIn), true);
+      if (g0 == null) return undefined;
+      SL.heatGrid((u) => { const g = grader(compMe(at(u), hand, athlete.heightIn), true); return g == null ? null : 50 + 3 * (g - g0); }, 8, () => alive).then((grid) => { if (alive && grid) setHeat({ key: heatKey, pic: SL.heatPicture(grid, 360, 180) }); });
       return () => { alive = false; };
     }, [heatKey]); // eslint-disable-line
     const heatPic = heat.key === heatKey ? heat.pic : null;
@@ -2727,7 +2730,7 @@
     const hoverStat = hover ? at(hover) : null;
     const sign = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`;
     const gap = uGoal ? Math.round(SL.gapDeg(uNow, uGoal)) : null;
-    const cue = !uGoal ? "Click the map to set a goal: where the spin axis should come out of the ball. The heat shows the DST grade the pitch would get with the seams there, his spin, velo and release kept as they are."
+    const cue = !uGoal ? "Click the map to set a goal: where the spin axis should come out of the ball. The heat shows how the pitch's DST grade would change with the seams sitting there (green better, red worse), his spin, velo and release kept as they are."
       : `Same grip pressure and release (spin toward ${tiltText(tilt)}, ${Math.round(eff)}% efficient), with the ball turned about ${gap}° in his hand so the seams sit like the goal ball. Estimated: ${sign(goalStat.d.ivb)}" IVB, ${sign(goalStat.d.hb)}" HB. Check it on video: a new reading should close the goal gap.`;
     const ballOf = (u) => ({ type, spinAvg: ref.spinAvg, tilt, spinEff: eff, speedAvg: ref.speedAvg, seamAxis: u });
     // the goal sheet, one page, printed from a tab of its own
@@ -2770,7 +2773,7 @@ tr.trend td { padding: 3px; }
 <div class="box"><h3>Cues to test</h3>${esc(cue)}${note ? `<br><b>Coach:</b> ${esc(note)}` : ""}</div>
 <div class="row"><div class="card"><h3>${assumed ? "Usual orientation (no video read yet)" : "His seams now"}</h3><img src="${nowPng}" alt=""></div>
 <div class="card"><h3>Goal</h3>${goalPng ? `<img src="${goalPng}" alt="">` : "<p>No goal set.</p>"}</div></div>
-<div class="row2"><div class="card"><h3>Seam orientation</h3>${mapHtml}<div class="legend">DST grade 20<span class="scale"></span>80 <i style="background:#9db8d6"></i>Season <i style="background:#13315c"></i>Last 7 days <i style="background:#d7263d;border-radius:0;transform:rotate(45deg)"></i>Goal</div></div>
+<div class="row2"><div class="card"><h3>Seam orientation</h3>${mapHtml}<div class="legend">Grade change −10<span class="scale"></span>+10 <i style="background:#9db8d6"></i>Season <i style="background:#13315c"></i>Last 7 days <i style="background:#d7263d;border-radius:0;transform:rotate(45deg)"></i>Goal</div></div>
 <div class="card"><h3>Total movement</h3>${moveHtml}<div class="legend"><i style="background:#9db8d6"></i>Season <i style="background:#13315c"></i>Last 7 days <i style="background:#d7263d;border-radius:0;transform:rotate(45deg)"></i>Goal</div></div></div>
 <p class="foot">Seam orientation is where the spin axis comes out of the ball, read from Edgertronic video (the map shows the ball's seam; each orientation appears in its symmetric copies). Seam IVB/HB and the goal's movement are DST estimates of the seam-shifted wake, added to his measured movement, with his spin direction, efficiency, rate and velo kept as they are. DST grade: how the MLB pitches most like his (type, hand, shape, release) did by run value and whiff rate, on a 20–80 scale (50 average). Dynamic Sports Training · ${esc(shortDate(today))}</p>
 </body></html>`;
@@ -2787,9 +2790,11 @@ tr.trend td { padding: 3px; }
           {clips.length ? (
             <React.Fragment>
               <select className="bp-tag pd-video-pick" value={clip ? clip.key : ""} aria-label="Clip to read" onChange={(e) => { setClipKey(e.target.value); setRead(null); setErr(""); }}>
-                {clips.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+                {clips.some((c) => c.id) && <optgroup label="Edgertronic clips uploaded to Pitch Design">{clips.filter((c) => c.id).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>}
+                {clips.some((c) => !c.id) && <optgroup label="Bullpen videos (wide: usually too small to read)">{clips.filter((c) => !c.id).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>}
               </select>
               <button type="button" className="btn btn-primary" disabled={!!busy} onClick={runRead}>{busy ? "Reading…" : "Read the seams"}</button>
+              {!clips.some((c) => c.id) && <span className="timestamp-note">For a good read, upload an Edgertronic close-up of the release above (⬆ Upload Edgertronic video).</span>}
             </React.Fragment>
           ) : <span className="timestamp-note">Upload an Edgertronic clip of his {type.toLowerCase()} above (or import a bullpen with video) to read its seams.</span>}
           {busy && <span className="assess-row-note" role="status">{busy}</span>}
@@ -2820,7 +2825,7 @@ tr.trend td { padding: 3px; }
               onClick={(ev) => { const u = pickAt(ev); if (u) { setDraft(u); setMix(1); } }}
               onMouseMove={(ev) => setHover(pickAt(ev))} onMouseLeave={() => setHover(null)}
               dangerouslySetInnerHTML={{ __html: mapHtml }} />
-            <p className="sl-legend">{grader ? <React.Fragment>DST grade 20<span className="sl-scale" />80 · </React.Fragment> : gradeState === "loading" ? "Loading MLB pitches for the grade… · " : "No grade (Baseball Savant didn't load) · "}<i className="sl-dot season" />all reads <i className="sl-dot recent" />last 7 days <i className="sl-dia" />goal</p>
+            <p className="sl-legend">{grader ? <React.Fragment>Grade change −10<span className="sl-scale" />+10 · </React.Fragment> : gradeState === "loading" ? "Loading MLB pitches for the grade… · " : "No grade (Baseball Savant didn't load) · "}<i className="sl-dot season" />all reads <i className="sl-dot recent" />last 7 days <i className="sl-dia" />goal</p>
             <p className="sl-hover">{hoverStat ? `Here: ${sign(hoverStat.d.ivb)}" IVB, ${sign(hoverStat.d.hb)}" HB${gradeOf(hoverStat) != null ? ` · grade ${gradeOf(hoverStat)}` : ""}` : assumed ? `No video read yet: his ${type.toLowerCase()} is taken to sit the usual ${isTwoSeam(type) ? "two" : "four"}-seam way.` : " "}</p>
           </div>
           <div className="sl-card">
