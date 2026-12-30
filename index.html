@@ -7729,7 +7729,7 @@ function PositionalProfilePanel({ athlete, planView = false, compact = false }) 
           </select>
         </label>
         <span className="timestamp-note">
-          Hawkin MLB: {profile.groupLabel} · VALD 2025 MLB: {profile.valdGroupLabel || "no matching group"}
+          Hawkin MLB: {profile.groupLabel} · VALD 2026 MLB: {profile.valdGroupLabel || "no matching group"}
         </span>
       </div>
 
@@ -7807,7 +7807,7 @@ function PositionalProfilePanel({ athlete, planView = false, compact = false }) 
             {recs.map((r, i) => <li key={i} style={{ borderLeftColor: PROFILE_TONE[r.tone] }}>{r.text}</li>)}
           </ul>
           <p className="timestamp-note">
-            Norms: Hawkin Dynamics MLB normative data (CMJ hands on hips) and VALD's 2025 MLB ForceDecks report. Profile averages every
+            Norms: Hawkin Dynamics MLB normative data (CMJ hands on hips) and VALD's 2026 MLB ForceDecks report. Profile averages every
             hands-on-hips CMJ in the {N.PROFILE_WINDOW_DAYS} days up to the latest one{profile.excludedVariants ? `; ${profile.excludedVariants} arm-swing/weighted/other CMJ variants are left out` : ""}.
           </p>
         </React.Fragment>

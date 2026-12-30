@@ -3,7 +3,7 @@
 // HAWKIN: "Practical Force & Strength Assessments for Baseball Athletes" (Hawkin Dynamics mini-guide),
 // MLB normative data, CMJ hands-on-hips. Each table lists 20 values from the top of the distribution
 // down, in 5-percentile steps (row 1 = 100th, the "-" median row = 50th, last row = 5th).
-// VALD: "VALD Normative Data Report - 2025 MLB Report", ForceDecks CMJ benchmarks by grouped
+// VALD: "VALD Normative Data Report - 2026 MLB Report", ForceDecks CMJ benchmarks by grouped
 // position, given as the 5th / 25th / 50th / 75th / 95th percentiles.
 //
 // Both are hands-on-hips CMJ only, so only plain "Countermovement Jump" tests are profiled (arm-swing,
@@ -100,13 +100,18 @@
     ),
   };
 
-  // VALD [5th, 25th, 50th, 75th, 95th]. Group 2's printed 25th-percentile body mass reads "0.84",
-  // an obvious typo for 84.0.
+  // VALD [5th, 25th, 50th, 75th, 95th], from the 2026 report (pages 10, 17 and 18): jump height is the
+  // impulse-momentum one, mRSI is RSI-Mod (Imp-Mom), power is Peak Power / BM.
+  // The 2025 report's values, replaced on 2026-12-30:
+  //   jumpHeightCm g1 33.3/38.7/42.8/47.3/53.4 g2 35.1/40.3/44.1/48.0/53.2 g3 35.3/40.7/44.5/48.7/55.4 g4 33.7/39.4/43.3/47.5/54.3
+  //   mRSI g1 .45/.56/.65/.74/.87 g2 .46/.57/.66/.75/.87 g3 .45/.58/.68/.78/.91 g4 .43/.56/.64/.72/.85
+  //   peakPowerBM g1 49/55/59/64/72 g2 50/57/61/66/73 g3 52/58/63/67/74 g4 49/55/59/63/71
+  //   bodyMassKg g1 82.6/90.7/96.1/102.7/114.7 g2 77.0/84.0/89.7/96.0/105.8 g3 78.7/87.7/93.3/98.8/107.5 g4 80.2/89.8/96.9/103.8/113.7
   const VALD_TABLES = {
-    jumpHeightCm: { g1: [33.3, 38.7, 42.8, 47.3, 53.4], g2: [35.1, 40.3, 44.1, 48.0, 53.2], g3: [35.3, 40.7, 44.5, 48.7, 55.4], g4: [33.7, 39.4, 43.3, 47.5, 54.3] },
-    mRSI: { g1: [0.45, 0.56, 0.65, 0.74, 0.87], g2: [0.46, 0.57, 0.66, 0.75, 0.87], g3: [0.45, 0.58, 0.68, 0.78, 0.91], g4: [0.43, 0.56, 0.64, 0.72, 0.85] },
-    peakPowerBM: { g1: [49, 55, 59, 64, 72], g2: [50, 57, 61, 66, 73], g3: [52, 58, 63, 67, 74], g4: [49, 55, 59, 63, 71] },
-    bodyMassKg: { g1: [82.6, 90.7, 96.1, 102.7, 114.7], g2: [77.0, 84.0, 89.7, 96.0, 105.8], g3: [78.7, 87.7, 93.3, 98.8, 107.5], g4: [80.2, 89.8, 96.9, 103.8, 113.7] },
+    jumpHeightCm: { g1: [33.8, 39.2, 43.4, 47.8, 53.6], g2: [35.1, 40.7, 44.6, 48.6, 53.7], g3: [34.7, 40.1, 44.1, 48.2, 54.7], g4: [34.0, 39.7, 43.5, 47.5, 54.4] },
+    mRSI: { g1: [0.42, 0.52, 0.60, 0.68, 0.79], g2: [0.42, 0.52, 0.61, 0.69, 0.82], g3: [0.41, 0.53, 0.62, 0.70, 0.83], g4: [0.40, 0.51, 0.58, 0.65, 0.76] },
+    peakPowerBM: { g1: [48.5, 54.8, 59.5, 64.4, 71.4], g2: [50.2, 56.5, 61.3, 66.0, 73.3], g3: [51.2, 57.3, 62.1, 66.6, 73.6], g4: [48.5, 54.8, 59.1, 63.5, 70.8] },
+    bodyMassKg: { g1: [83.1, 92.8, 98.4, 104.7, 116.4], g2: [78.9, 85.3, 90.5, 96.9, 104.0], g3: [77.8, 87.6, 94.8, 100.4, 107.2], g4: [78.4, 87.8, 95.1, 102.7, 112.2] },
   };
 
   const num = (v) => (typeof v === "number" && isFinite(v) ? v : null);
