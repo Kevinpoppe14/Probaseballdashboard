@@ -1612,7 +1612,16 @@ function reedDrillsFor(athlete) {
   return out;
 }
 
-function StandardProgramEditor({ initial, onSave, onCancel, onDelete, onDirty, cancelLabel, onSaveAndAssign, autoSave, pdfAthlete }) {
+// The dates a program week runs, beside its name, when the builder is open on an athlete's plan (weekDates from
+// the plan's Programs tabs; see periodization.js)
+function ProgramWeekDates({ weekDates, wi, draft }) {
+  const d = weekDates ? weekDates(wi, draft.weeks.length, !!draft.daily) : null;
+  if (!d || !d.text) return null;
+  return <span className={`program-week-dates${d.now ? " now" : ""}`} title="When this week of the program runs on the athlete's plan">{d.text}{d.now ? " · this week" : ""}</span>;
+}
+window.ProgramWeekDates = ProgramWeekDates;
+
+function StandardProgramEditor({ initial, onSave, onCancel, onDelete, onDirty, cancelLabel, onSaveAndAssign, autoSave, pdfAthlete, weekDates }) {
   const [draft, setDraft] = useState(() => { const d = JSON.parse(JSON.stringify(initial || { name: "", description: "", weeks: [newWeek(1)] })); d.weeks = normalizeProgramWeeks(d.weeks); return d; });
   // ---- undo and redo ---------------------------------------------------------------------------------
   // Every change to the program can be stepped back with Ctrl+Z (or the Undo button) and forward again with
@@ -2100,7 +2109,10 @@ function StandardProgramEditor({ initial, onSave, onCancel, onDelete, onDirty, c
           onFocusCapture={() => setFocusWeek(wi)}
         >
           <div className="program-week-head">
-            {input(week.name, (v) => edit((d) => { d.weeks[wi].name = v; }), { className: "program-week-name", "aria-label": "Week name" })}
+            <div className="program-week-title">
+              {input(week.name, (v) => edit((d) => { d.weeks[wi].name = v; }), { className: "program-week-name", "aria-label": "Week name" })}
+              <ProgramWeekDates weekDates={weekDates} wi={wi} draft={draft} />
+            </div>
             {/* week 2 on: make this week a copy of the one before it (days, exercises, sets), keeping its own name */}
             {wi > 0 && (
               <button

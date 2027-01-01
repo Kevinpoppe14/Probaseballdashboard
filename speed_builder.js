@@ -101,7 +101,7 @@
     );
   }
 
-  function SpeedProgramEditor({ initial, onSave, onCancel, onDelete, onDirty, cancelLabel, onSaveAndAssign, autoSave, kind, embedded }) {
+  function SpeedProgramEditor({ initial, onSave, onCancel, onDelete, onDirty, cancelLabel, onSaveAndAssign, autoSave, kind, embedded, weekDates }) {
     const THROW = kind === "throwing" || !!(initial && initial.layout === "throwing");
     const REED = !THROW && (kind === "reed" || !!(initial && initial.layout === "reed"));
     const LAYOUT = THROW ? "throwing" : REED ? "reed" : "speed";
@@ -990,7 +990,10 @@
         {draft.weeks.map((w, wi) => (
           <div className="program-week" key={wi}>
             <div className="program-week-head">
-              <input className="program-week-name" value={w.name || ""} aria-label="Week name" onChange={(e) => edit((d) => { d.weeks[wi].name = e.target.value; })} />
+              <div className="program-week-title">
+                <input className="program-week-name" value={w.name || ""} aria-label="Week name" onChange={(e) => edit((d) => { d.weeks[wi].name = e.target.value; })} />
+                {window.ProgramWeekDates && <window.ProgramWeekDates weekDates={weekDates} wi={wi} draft={draft} />}
+              </div>
               {wi > 0 && <button className="btn btn-small-grey program-copy-prev-week" title={`Replace ${w.name || `week ${wi + 1}`} with a copy of the week before`} onClick={() => copyPrevWeek(wi)}>Copy previous week</button>}
               {window.SeriesInsertDialog && <button className="btn btn-small-grey program-insert-series" title="Put a saved series (Core Stability 1…) into a section of a day this week, or make it a day of its own" onClick={() => setSeriesAt(wi)}>+ Series</button>}
               <button className="btn-link program-remove-week" disabled={draft.weeks.length === 1} title="Remove this week" aria-label="Remove this week" onClick={() => removeWeek(wi)}>✕</button>

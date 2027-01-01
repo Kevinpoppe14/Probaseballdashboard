@@ -5105,3 +5105,10 @@ table.roster-with-plans > tbody > tr:not(.roster-plan-row) > td { border-bottom:
 .sl-grip-check-tm { margin-top: 10px; font-size: 13px; }
 .sl-grip-check-tm ul { margin: 4px 0 0; padding-left: 18px; }
 .sl-grip-check-tm li { margin: 2px 0; }
+
+/* An athlete's program: the dates each week runs on their plan, beside the week's name (ProgramWeekDates) */
+.program-week-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.program-week-dates { font-size: 13px; color: #cbd5e1; white-space: nowrap; }
+.program-week-dates.now { color: #fbbf24; font-weight: 600; }
+.spd-editor .program-week-head .program-week-dates { color: rgba(255, 255, 255, 0.85); }
+.spd-editor .program-week-head .program-week-dates.now { color: #fff; font-weight: 700; }

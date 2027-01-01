@@ -637,6 +637,24 @@
     const block = blocks.find((b) => b.id === nav.blockId) || blocks.find(isNow) || blocks[0];
     const program = block ? programById(block.programId) : null;
     const weeksText = (b) => `Wk ${b.start + 1}${b.len > 1 ? `–${b.start + b.len}` : ""}`;
+    // The dates each week of the open program runs on this athlete's plan, shown beside the week's name in the
+    // builder ("Dec 28 – Jan 3"). The block's first week is the program's week 1. A block follows its program's
+    // length, except a daily re-ed program, which runs (and a program shorter than its block, which starts over)
+    // for the whole block: those weeks list each stretch they run. `n` is the builder's current number of weeks.
+    const weekDates = plan.startDate && block ? (wi, n, daily) => {
+      const f = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      const at = (k) => { const d = parseISO(plan.startDate); d.setDate(d.getDate() + (block.start + k) * 7); return d; };
+      const span = (k0, k1) => { const z = at(k1); z.setDate(z.getDate() + 6); return [at(k0), z]; };
+      const total = daily ? Math.max(block.len, n) : n;
+      const ks = [];
+      for (let k = wi; k < total; k += Math.max(1, n)) ks.push(k);
+      if (!ks.length) return null;
+      const spans = n === 1 ? [span(0, total - 1)] : ks.map((k) => span(k, k));
+      const t = new Date(); t.setHours(0, 0, 0, 0);
+      const now = spans.some(([a, z]) => a <= t && t <= z);
+      const text = spans.slice(0, 3).map(([a, z]) => `${f(a)} – ${f(z)}`).join(" · ") + (spans.length > 3 ? ` +${spans.length - 3} more` : "");
+      return { text, now };
+    } : null;
 
     const last = kit.athleteLastName(athlete.name);
     const withLast = (n) => ((n || "").toLowerCase().startsWith(last.toLowerCase()) ? n : `${last} - ${n}`);
@@ -894,6 +912,7 @@
             onSave={save}
             autoSave={autoSave}
             pdfAthlete={athlete}
+            weekDates={weekDates}
             onCancel={null}
             onDelete={null}
             onDirty={() => { if (!dirty) setDirty(true); }}
