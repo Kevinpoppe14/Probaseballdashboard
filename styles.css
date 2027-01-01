@@ -5112,3 +5112,7 @@ table.roster-with-plans > tbody > tr:not(.roster-plan-row) > td { border-bottom:
 .program-week-dates.now { color: #fbbf24; font-weight: 600; }
 .spd-editor .program-week-head .program-week-dates { color: rgba(255, 255, 255, 0.85); }
 .spd-editor .program-week-head .program-week-dates.now { color: #fff; font-weight: 700; }
+
+/* Group Testing: a session's notes (from a coach or a report, such as T-APEX) under its row */
+.bw-table tr.gt-has-comment td { border-bottom: none; }
+.bw-table tr.gt-comment td { font-size: 12px; line-height: 1.45; color: var(--text-dim); white-space: pre-line; text-align: left; padding-top: 0; }

@@ -8315,7 +8315,11 @@ function GroupTestingPanel({ athleteId, range }) {
                   <thead><tr><th>Date</th><th>Best</th><th>Average</th><th>Reps</th></tr></thead>
                   <tbody>
                     {shown.slice().reverse().map((e) => (
-                      <tr key={e.id || e.date}><td>{shortDate(e.date)}</td><td><b>{fmt(bestOf(e, lower))}</b>{bestOf(e, lower) === pr ? " ★" : ""}</td><td>{fmt(avgOf(e))}</td><td>{trialsOf(e).join(", ")}</td></tr>
+                      <React.Fragment key={e.id || e.date}>
+                        <tr className={e.comment ? "gt-has-comment" : ""}><td>{shortDate(e.date)}</td><td><b>{fmt(bestOf(e, lower))}</b>{bestOf(e, lower) === pr ? " ★" : ""}</td><td>{fmt(avgOf(e))}</td><td>{trialsOf(e).join(", ")}</td></tr>
+                        {/* a coach's or a report's notes on that session (e.comment; e.note only says where the result came from) */}
+                        {e.comment && <tr className="gt-comment"><td colSpan={4}>{e.comment}</td></tr>}
+                      </React.Fragment>
                     ))}
                   </tbody>
                 </table>
